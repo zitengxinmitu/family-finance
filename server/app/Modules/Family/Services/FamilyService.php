@@ -2,6 +2,7 @@
 
 namespace App\Modules\Family\Services;
 
+use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Budget\Models\Budget;
 use App\Modules\Family\Models\Family;
@@ -160,6 +161,10 @@ class FamilyService
             }
 
             $family = Family::query()->findOrFail($invite->family_id);
+
+            if ($family->disabled_at !== null) {
+                throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '该家庭已被停用，暂无法加入', 403);
+            }
 
             $existing = FamilyMember::query()
                 ->where('family_id', $family->id)
@@ -364,14 +369,93 @@ class FamilyService
         });
     }
 
+    public static function disableByAdmin(Family $family, Admin $admin, ?string $ip = null): void
+    {
+        DB::transaction(function () use ($family, $admin, $ip): void {
+            $locked = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
+            $locked->disabled_at = now();
+            $locked->save();
+
+            AuditLogService::recordAdmin(
+                $admin,
+                'family.disable_by_admin',
+                'family',
+                (int) $locked->id,
+                [
+                    'family_id' => (int) $locked->id,
+                    'name' => $locked->name,
+                    'owner_id' => (int) $locked->owner_id,
+                    'disabled_at' => DateHelper::iso($locked->disabled_at),
+                ],
+                (int) $locked->id,
+                $ip,
+            );
+        });
+
+        $family->refresh();
+    }
+
+    public static function enableByAdmin(Family $family, Admin $admin, ?string $ip = null): void
+    {
+        DB::transaction(function () use ($family, $admin, $ip): void {
+            $locked = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
+            $previous = $locked->disabled_at;
+            $locked->disabled_at = null;
+            $locked->save();
+
+            AuditLogService::recordAdmin(
+                $admin,
+                'family.enable_by_admin',
+                'family',
+                (int) $locked->id,
+                [
+                    'family_id' => (int) $locked->id,
+                    'name' => $locked->name,
+                    'owner_id' => (int) $locked->owner_id,
+                    'disabled_at' => null,
+                    'previous_disabled_at' => DateHelper::iso($previous),
+                ],
+                (int) $locked->id,
+                $ip,
+            );
+        });
+
+        $family->refresh();
+    }
+
     public static function transferOwnership(Family $family, User $actor, int $targetUserId, ?string $ip = null): array
     {
         if ((int) $actor->id === $targetUserId) {
             throw new BusinessException(ApiResponse::CODE_CONFLICT, '不能将家庭转让给自己', 409);
         }
 
-        DB::transaction(function () use ($family, $actor, $targetUserId, $ip): void {
+        self::transferOwnershipInternal($family, $actor, null, $targetUserId, $ip);
+
+        $family->refresh();
+        $role = FamilyAccess::role((int) $actor->id, $family);
+
+        return self::presentFamily($family, $role);
+    }
+
+    public static function transferOwnershipByAdmin(Family $family, int $targetUserId, Admin $admin, ?string $ip = null): void
+    {
+        self::transferOwnershipInternal($family, null, $admin, $targetUserId, $ip);
+        $family->refresh();
+    }
+
+    private static function transferOwnershipInternal(
+        Family $family,
+        ?User $actor,
+        ?Admin $admin,
+        int $targetUserId,
+        ?string $ip = null,
+    ): void {
+        DB::transaction(function () use ($family, $actor, $admin, $targetUserId, $ip): void {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
+
+            if ((int) $lockedFamily->owner_id === $targetUserId) {
+                throw new BusinessException(ApiResponse::CODE_CONFLICT, '目标用户已是该家庭创建者', 409);
+            }
 
             $target = FamilyMember::query()
                 ->with('user')
@@ -381,7 +465,11 @@ class FamilyService
                 ->first();
 
             if ($target === null) {
-                throw new BusinessException(ApiResponse::CODE_CONFLICT, '目标用户不是该家庭成员', 400);
+                throw new BusinessException(
+                    $admin !== null ? ApiResponse::CODE_INVALID_PARAM : ApiResponse::CODE_CONFLICT,
+                    '目标用户不是该家庭成员',
+                    $admin !== null ? 422 : 400,
+                );
             }
 
             $oldOwnerId = (int) $lockedFamily->owner_id;
@@ -404,28 +492,49 @@ class FamilyService
                 $oldOwner->save();
             }
 
-            AuditLogService::record(
-                (int) $lockedFamily->id,
-                (int) $actor->id,
-                'family.transfer',
-                'family',
-                (int) $lockedFamily->id,
-                ['owner_id' => ['from' => $oldOwnerId, 'to' => (int) $target->user_id]],
-                $ip,
-            );
+            if ($admin !== null) {
+                AuditLogService::recordAdmin(
+                    $admin,
+                    'family.transfer_by_admin',
+                    'family',
+                    (int) $lockedFamily->id,
+                    [
+                        'family_id' => (int) $lockedFamily->id,
+                        'owner_id' => ['from' => $oldOwnerId, 'to' => (int) $target->user_id],
+                        'target_user_id' => (int) $target->user_id,
+                    ],
+                    (int) $lockedFamily->id,
+                    $ip,
+                );
+            } elseif ($actor !== null) {
+                AuditLogService::record(
+                    (int) $lockedFamily->id,
+                    (int) $actor->id,
+                    'family.transfer',
+                    'family',
+                    (int) $lockedFamily->id,
+                    ['owner_id' => ['from' => $oldOwnerId, 'to' => (int) $target->user_id]],
+                    $ip,
+                );
+            }
         });
-
-        $family->refresh();
-        $role = FamilyAccess::role((int) $actor->id, $family);
-
-        return self::presentFamily($family, $role);
     }
 
     public static function dissolve(Family $family, ?User $actor = null, ?string $ip = null): void
     {
+        self::dissolveInternal($family, $actor, null, $ip);
+    }
+
+    public static function dissolveByAdmin(Family $family, Admin $admin, ?string $ip = null): void
+    {
+        self::dissolveInternal($family, null, $admin, $ip);
+    }
+
+    private static function dissolveInternal(Family $family, ?User $actor, ?Admin $admin, ?string $ip = null): void
+    {
         $files = File::query()->where('family_id', $family->id)->get(['id', 'disk', 'path']);
 
-        DB::transaction(function () use ($family, $actor, $ip) {
+        DB::transaction(function () use ($family, $actor, $admin, $ip) {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
 
             $transactionIds = Transaction::withTrashed()
@@ -446,7 +555,21 @@ class FamilyService
             FamilyMember::query()->where('family_id', $lockedFamily->id)->delete();
             IdempotencyKey::query()->where('family_id', $lockedFamily->id)->delete();
 
-            if ($actor !== null) {
+            if ($admin !== null) {
+                AuditLogService::recordAdmin(
+                    $admin,
+                    'family.dissolve_by_admin',
+                    'family',
+                    (int) $lockedFamily->id,
+                    [
+                        'family_id' => (int) $lockedFamily->id,
+                        'name' => $lockedFamily->name,
+                        'owner_id' => (int) $lockedFamily->owner_id,
+                    ],
+                    (int) $lockedFamily->id,
+                    $ip,
+                );
+            } elseif ($actor !== null) {
                 AuditLogService::record(
                     (int) $lockedFamily->id,
                     (int) $actor->id,

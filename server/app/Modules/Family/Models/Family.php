@@ -18,12 +18,14 @@ class Family extends BaseModel
     protected $fillable = [
         'name',
         'owner_id',
+        'disabled_at',
     ];
 
     protected function casts(): array
     {
         return [
             'owner_id' => 'integer',
+            'disabled_at' => 'datetime',
         ];
     }
 

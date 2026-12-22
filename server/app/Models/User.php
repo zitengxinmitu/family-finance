@@ -22,6 +22,7 @@ class User extends Authenticatable
         'avatar',
         'phone',
         'password',
+        'disabled_at',
     ];
 
     protected $hidden = [
@@ -33,6 +34,7 @@ class User extends Authenticatable
     {
         return [
             'password' => 'hashed',
+            'disabled_at' => 'datetime',
         ];
     }
 

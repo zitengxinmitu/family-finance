@@ -18,7 +18,7 @@ Route::get('/', function () {
 });
 
 // 家庭成员端（session guard: web）
-Route::prefix('portal')->name('portal.')->group(function () {
+Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\EnsureUserNotDisabled::class)->group(function () {
     Route::middleware('throttle:portal-login')->group(function () {
         Route::post('/login', [PortalAuthController::class, 'login'])->name('login.submit');
         Route::post('/register', [PortalAuthController::class, 'register'])->middleware('throttle:portal-register')->name('register.submit');
@@ -42,7 +42,7 @@ Route::prefix('portal')->name('portal.')->group(function () {
         Route::get('/announcements', [PortalAnnouncementController::class, 'index'])->name('announcements.index');
         Route::get('/announcements/{announcement}', [PortalAnnouncementController::class, 'show'])->name('announcements.show');
 
-        Route::prefix('/families/{family}')->group(function () {
+        Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
 
             Route::get('/transactions', [PortalTransactionController::class, 'index'])->name('transactions.index');

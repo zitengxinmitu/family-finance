@@ -3,14 +3,23 @@
 namespace App\Filament\Resources;
 
 use App\Filament\Resources\FamilyResource\Pages;
+use App\Models\Admin;
 use App\Modules\Family\Models\Family;
+use App\Modules\Family\Models\FamilyMember;
+use App\Modules\Family\Services\FamilyService;
+use App\Support\BusinessException;
+use App\Support\Labels;
+use Filament\Forms;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Validation\Rules\Exists;
 
 class FamilyResource extends Resource
 {
@@ -79,11 +88,116 @@ class FamilyResource extends Resource
                 Tables\Columns\TextColumn::make('members_count')->label('成员数')->sortable(),
                 Tables\Columns\TextColumn::make('accounts_count')->label('账户数')->sortable(),
                 Tables\Columns\TextColumn::make('transactions_count')->label('流水数')->sortable(),
+                Tables\Columns\TextColumn::make('disabled_at')
+                    ->label('状态')
+                    ->badge()
+                    ->formatStateUsing(fn ($state): string => $state !== null ? '已停用' : '正常')
+                    ->color(fn ($state): string => $state !== null ? 'danger' : 'success'),
                 Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
             ])
             ->defaultSort('id', 'desc')
             ->actions([
                 Tables\Actions\ViewAction::make()->label('查看'),
+                Tables\Actions\Action::make('disable')
+                    ->label('停用家庭')
+                    ->icon('heroicon-o-no-symbol')
+                    ->color('danger')
+                    ->requiresConfirmation()
+                    ->modalHeading('停用家庭')
+                    ->modalDescription('停用后该家庭在门户与接口的访问将被拒绝。确认停用？')
+                    ->visible(fn (Family $record): bool => $record->disabled_at === null)
+                    ->action(function (Family $record): void {
+                        $admin = Auth::guard('admin')->user();
+                        abort_unless($admin instanceof Admin, 403);
+
+                        FamilyService::disableByAdmin($record, $admin, request()->ip());
+                        Notification::make()->success()->title('家庭已停用')->send();
+                    }),
+                Tables\Actions\Action::make('enable')
+                    ->label('恢复家庭')
+                    ->icon('heroicon-o-check-circle')
+                    ->color('success')
+                    ->requiresConfirmation()
+                    ->modalHeading('恢复家庭')
+                    ->modalDescription('恢复后该家庭可重新在门户与接口访问。确认恢复？')
+                    ->visible(fn (Family $record): bool => $record->disabled_at !== null)
+                    ->action(function (Family $record): void {
+                        $admin = Auth::guard('admin')->user();
+                        abort_unless($admin instanceof Admin, 403);
+
+                        FamilyService::enableByAdmin($record, $admin, request()->ip());
+                        Notification::make()->success()->title('家庭已恢复')->send();
+                    }),
+                Tables\Actions\Action::make('transfer')
+                    ->label('转让创建者')
+                    ->icon('heroicon-o-arrows-right-left')
+                    ->form([
+                        Forms\Components\Select::make('user_id')
+                            ->label('新创建者')
+                            ->options(fn (Family $record): array => $record->members()
+                                ->with('user')
+                                ->where('user_id', '!=', (int) $record->owner_id)
+                                ->orderBy('id')
+                                ->get()
+                                ->mapWithKeys(fn (FamilyMember $member) => [
+                                    (int) $member->user_id => ($member->user?->name ?? '用户 #'.$member->user_id)
+                                        .'（'.Labels::role($member->role).'）',
+                                ])
+                                ->all())
+                            ->searchable()
+                            ->required()
+                            ->exists(
+                                'family_members',
+                                'user_id',
+                                modifyRuleUsing: fn (Exists $rule, Family $record) => $rule
+                                    ->where('family_id', (int) $record->id),
+                            )
+                            ->validationMessages([
+                                'required' => '请选择新的家庭创建者',
+                                'exists' => '只能选择该家庭现有成员',
+                            ]),
+                    ])
+                    ->modalHeading('转让家庭创建者')
+                    ->action(function (Family $record, array $data): void {
+                        $admin = Auth::guard('admin')->user();
+                        abort_unless($admin instanceof Admin, 403);
+
+                        try {
+                            FamilyService::transferOwnershipByAdmin(
+                                $record,
+                                (int) $data['user_id'],
+                                $admin,
+                                request()->ip(),
+                            );
+                        } catch (BusinessException $e) {
+                            Notification::make()->danger()->title('转让失败')->body($e->getMessage())->send();
+
+                            return;
+                        }
+
+                        Notification::make()->success()->title('家庭创建者已转让')->send();
+                    }),
+                Tables\Actions\Action::make('dissolve')
+                    ->label('解散家庭')
+                    ->icon('heroicon-o-trash')
+                    ->color('danger')
+                    ->requiresConfirmation()
+                    ->modalHeading('解散家庭')
+                    ->modalDescription('解散后该家庭及其账户、分类、流水、预算、成员与附件将被永久删除（审计日志保留），确认解散？')
+                    ->action(function (Family $record): void {
+                        $admin = Auth::guard('admin')->user();
+                        abort_unless($admin instanceof Admin, 403);
+
+                        try {
+                            FamilyService::dissolveByAdmin($record, $admin, request()->ip());
+                        } catch (BusinessException $e) {
+                            Notification::make()->danger()->title('解散失败')->body($e->getMessage())->send();
+
+                            return;
+                        }
+
+                        Notification::make()->success()->title('家庭已解散')->send();
+                    }),
             ])
             ->bulkActions([]);
     }
@@ -97,6 +211,15 @@ class FamilyResource extends Resource
                     Infolists\Components\TextEntry::make('name')->label('家庭名称'),
                     Infolists\Components\TextEntry::make('owner.name')->label('创建者')->placeholder('—'),
                     Infolists\Components\TextEntry::make('owner.email')->label('创建者邮箱')->placeholder('—'),
+                    Infolists\Components\TextEntry::make('family_status')
+                        ->label('家庭状态')
+                        ->badge()
+                        ->state(fn (Family $record): string => $record->disabled_at !== null ? '已停用' : '正常')
+                        ->color(fn (Family $record): string => $record->disabled_at !== null ? 'danger' : 'success'),
+                    Infolists\Components\TextEntry::make('disabled_at')
+                        ->label('停用时间')
+                        ->dateTime('Y-m-d H:i:s')
+                        ->placeholder('—'),
                     Infolists\Components\TextEntry::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i'),
                 ])
                 ->columns(2),

@@ -3,6 +3,7 @@
 namespace App\Modules\Notification\Services;
 
 use App\Models\User;
+use App\Modules\Family\Models\Family;
 use App\Modules\Family\Models\FamilyMember;
 use App\Modules\Notification\Models\Announcement;
 use App\Support\DateHelper;
@@ -51,6 +52,7 @@ class AnnouncementService
     {
         $familyIds = FamilyMember::query()
             ->where('user_id', $user->id)
+            ->whereHas('family', fn (Builder $query) => $query->whereNull('disabled_at'))
             ->pluck('family_id')
             ->map(fn ($id) => (int) $id)
             ->all();
@@ -102,7 +104,8 @@ class AnnouncementService
             return true;
         }
 
-        return FamilyAccess::isMember((int) $user->id, (int) $announcement->family_id);
+        return FamilyAccess::isMember((int) $user->id, (int) $announcement->family_id)
+            && ! Family::query()->whereKey((int) $announcement->family_id)->whereNotNull('disabled_at')->exists();
     }
 
     /**

@@ -24,8 +24,30 @@ class DashboardController extends Controller
     {
         $user = Auth::guard('web')->user();
         $families = FamilyService::familiesOf($user);
+        $hadFamilies = $families !== [];
+
+        if ($families !== []) {
+            $familyIds = collect($families)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $disabledIds = Family::query()
+                ->whereIn('id', $familyIds)
+                ->whereNotNull('disabled_at')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            if ($disabledIds !== []) {
+                $families = array_values(array_filter(
+                    $families,
+                    fn (array $family): bool => ! in_array((int) $family['id'], $disabledIds, true),
+                ));
+            }
+        }
 
         if ($families === []) {
+            if ($hadFamilies) {
+                $request->session()->now('error', '当前家庭已被停用，暂无法访问');
+            }
+
             return view('portal.dashboard', [
                 'family' => null,
                 'role' => null,
