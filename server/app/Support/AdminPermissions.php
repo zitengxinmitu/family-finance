@@ -30,6 +30,8 @@ class AdminPermissions
     public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
     public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
     public const VIEW_ANALYTICS = 'analytics.view';
+    public const VIEW_SYSTEM = 'system.view';
+    public const MANAGE_FAILED_JOBS = 'system.failed_jobs.manage';
 
     /**
      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。

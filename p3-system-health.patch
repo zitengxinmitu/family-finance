@@ -1,0 +1,1458 @@
+diff --git a/server/app/Filament/Pages/SystemHealth.php b/server/app/Filament/Pages/SystemHealth.php
+new file mode 100644
+index 0000000..0fa50ff
+--- /dev/null
++++ b/server/app/Filament/Pages/SystemHealth.php
+@@ -0,0 +1,134 @@
++<?php
++
++namespace App\Filament\Pages;
++
++use App\Models\Admin;
++use App\Models\FailedJob;
++use App\Modules\Admin\Services\SystemHealthService;
++use App\Modules\Family\Services\AuditLogService;
++use App\Support\AdminPermissions;
++use Filament\Notifications\Notification;
++use Filament\Pages\Page;
++use Filament\Tables;
++use Filament\Tables\Concerns\InteractsWithTable;
++use Filament\Tables\Contracts\HasTable;
++use Filament\Tables\Table;
++use Illuminate\Support\Facades\Auth;
++
++class SystemHealth extends Page implements HasTable
++{
++    use InteractsWithTable;
++
++    protected static ?string $navigationIcon = 'heroicon-o-server-stack';
++
++    protected static ?string $navigationLabel = '系统健康';
++
++    protected static ?string $title = '系统健康';
++
++    protected static ?int $navigationSort = 16;
++
++    protected static string $view = 'filament.pages.system-health';
++
++    protected static ?string $slug = 'system';
++
++    public string $logFile = '';
++
++    /**
++     * @var array<string, mixed>
++     */
++    public array $health = [];
++
++    public static function canAccess(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_SYSTEM);
++    }
++
++    public function mount(): void
++    {
++        $this->logFile = basename((string) request()->query('log', ''));
++        $this->refreshHealth();
++    }
++
++    public function table(Table $table): Table
++    {
++        return $table
++            ->query(
++                FailedJob::query()
++                    ->orderByDesc('failed_at')
++                    ->orderByDesc('id')
++                    ->limit(10)
++            )
++            ->columns([
++                Tables\Columns\TextColumn::make('uuid')->label('UUID')->limit(18)->copyable(),
++                Tables\Columns\TextColumn::make('queue')->label('队列')->placeholder('—'),
++                Tables\Columns\TextColumn::make('failed_at')->label('失败时间')->dateTime('Y-m-d H:i:s')->placeholder('—'),
++                Tables\Columns\TextColumn::make('exception')
++                    ->label('异常摘要')
++                    ->formatStateUsing(fn (?string $state): string => SystemHealthService::exceptionSummary($state))
++                    ->limit(80),
++            ])
++            ->paginated(false)
++            ->actions([
++                Tables\Actions\Action::make('retry')
++                    ->label('重试')
++                    ->icon('heroicon-o-arrow-path')
++                    ->color('warning')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_FAILED_JOBS))
++                    ->requiresConfirmation()
++                    ->modalHeading('重试失败任务')
++                    ->modalDescription('将重新入队该失败任务，确定重试吗？')
++                    ->action(fn (FailedJob $record) => $this->handleFailedJobAction('retry', $record)),
++                Tables\Actions\Action::make('delete')
++                    ->label('删除')
++                    ->icon('heroicon-o-trash')
++                    ->color('danger')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_FAILED_JOBS))
++                    ->requiresConfirmation()
++                    ->modalHeading('删除失败任务')
++                    ->modalDescription('删除后不可恢复，确定删除该失败任务吗？')
++                    ->action(fn (FailedJob $record) => $this->handleFailedJobAction('delete', $record)),
++            ])
++            ->bulkActions([]);
++    }
++
++    public function handleFailedJobAction(string $action, FailedJob $record): void
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_FAILED_JOBS);
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        $result = $action === 'retry'
++            ? SystemHealthService::retryFailedJob((int) $record->id)
++            : SystemHealthService::deleteFailedJob((int) $record->id);
++
++        if (($result['ok'] ?? false) !== true) {
++            Notification::make()
++                ->danger()
++                ->title('操作失败')
++                ->body((string) ($result['message'] ?? '操作失败，请稍后重试'))
++                ->send();
++        } else {
++            AuditLogService::recordAdmin(
++                $admin,
++                $action === 'retry' ? 'system.failed_job.retry' : 'system.failed_job.delete',
++                'failed_job',
++                (int) $record->id,
++                array_merge(['action' => $action], $result['job'] ?? []),
++                null,
++                request()->ip(),
++            );
++
++            Notification::make()
++                ->success()
++                ->title((string) ($result['message'] ?? '操作成功'))
++                ->send();
++        }
++
++        $this->refreshHealth();
++    }
++
++    public function refreshHealth(): void
++    {
++        $this->health = SystemHealthService::snapshot($this->logFile !== '' ? $this->logFile : null);
++    }
++}
+diff --git a/server/app/Models/FailedJob.php b/server/app/Models/FailedJob.php
+new file mode 100644
+index 0000000..d27f48d
+--- /dev/null
++++ b/server/app/Models/FailedJob.php
+@@ -0,0 +1,21 @@
++<?php
++
++namespace App\Models;
++
++use Illuminate\Database\Eloquent\Model;
++
++class FailedJob extends Model
++{
++    protected $table = 'failed_jobs';
++
++    public $timestamps = false;
++
++    protected $guarded = [];
++
++    protected function casts(): array
++    {
++        return [
++            'failed_at' => 'datetime',
++        ];
++    }
++}
+diff --git a/server/app/Modules/Admin/Services/SystemHealthService.php b/server/app/Modules/Admin/Services/SystemHealthService.php
+new file mode 100644
+index 0000000..460228f
+--- /dev/null
++++ b/server/app/Modules/Admin/Services/SystemHealthService.php
+@@ -0,0 +1,612 @@
++<?php
++
++namespace App\Modules\Admin\Services;
++
++use Illuminate\Support\Facades\Artisan;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
++use Symfony\Component\Process\Process;
++use Throwable;
++
++class SystemHealthService
++{
++    /**
++     * 系统健康只读快照（所有检查失败均降级为中文提示）。
++     *
++     * @return array<string, mixed>
++     */
++    public static function snapshot(?string $selectedLog = null): array
++    {
++        return [
++            'app' => self::appInfo(),
++            'database' => self::databaseInfo(),
++            'queue' => self::queueInfo(),
++            'schedule' => self::scheduleList(),
++            'logs' => self::logsInfo($selectedLog),
++            'storage' => self::storageInfo(),
++            'backup' => self::backupInfo(),
++            'version' => [
++                'git_commit' => self::gitCommit(),
++            ],
++        ];
++    }
++
++    /**
++     * @return array<string, string>
++     */
++    public static function appInfo(): array
++    {
++        try {
++            return [
++                'php_version' => PHP_VERSION,
++                'laravel_version' => (string) app()->version(),
++                'app_env' => (string) config('app.env', '未知'),
++                'app_debug' => filter_var(config('app.debug', false), FILTER_VALIDATE_BOOLEAN) ? '开启' : '关闭',
++                'timezone' => (string) config('app.timezone', '未知'),
++                'cache_driver' => (string) config('cache.default', '未知'),
++                'queue_driver' => (string) config('queue.default', '未知'),
++                'session_driver' => (string) config('session.driver', '未知'),
++            ];
++        } catch (Throwable $e) {
++            return [
++                'php_version' => PHP_VERSION,
++                'laravel_version' => '未知',
++                'app_env' => '未知',
++                'app_debug' => '未知',
++                'timezone' => '未知',
++                'cache_driver' => '未知',
++                'queue_driver' => '未知',
++                'session_driver' => '未知',
++            ];
++        }
++    }
++
++    /**
++     * @return array{connection: string, driver: string, version: string, message: ?string}
++     */
++    public static function databaseInfo(): array
++    {
++        $connection = (string) config('database.default', '未知');
++        $driver = (string) config("database.connections.{$connection}.driver", '未知');
++        $version = '未知';
++        $message = null;
++
++        try {
++            $db = DB::connection();
++
++            if ($driver === 'sqlite') {
++                $row = $db->selectOne('select sqlite_version() as version');
++                $version = (string) ($row->version ?? '未知');
++            } elseif (in_array($driver, ['mysql', 'mariadb'], true)) {
++                $row = $db->selectOne('select version() as version');
++                $version = (string) ($row->version ?? '未知');
++            } else {
++                $value = $db->getPdo()->getAttribute(\PDO::ATTR_SERVER_VERSION);
++                $version = is_string($value) && $value !== '' ? $value : '未知';
++            }
++        } catch (Throwable $e) {
++            $version = '未知';
++            $message = '数据库版本获取失败，已显示为未知';
++        }
++
++        return [
++            'connection' => $connection,
++            'driver' => $driver,
++            'version' => $version,
++            'message' => $message,
++        ];
++    }
++
++    /**
++     * @return array<string, mixed>
++     */
++    public static function queueInfo(): array
++    {
++        $jobsTable = (string) config('queue.connections.database.table', 'jobs');
++        $failedTable = (string) config('queue.failed.table', 'failed_jobs');
++
++        $jobsAvailable = self::tableExists($jobsTable);
++        $pending = 0;
++        $jobsMessage = null;
++
++        if ($jobsAvailable) {
++            try {
++                $pending = (int) DB::table($jobsTable)->count();
++            } catch (Throwable $e) {
++                $jobsAvailable = false;
++                $jobsMessage = '读取待处理任务数失败，已降级为 0';
++            }
++        } else {
++            $jobsMessage = '未检测到 jobs 队列表，待处理数显示为 0';
++        }
++
++        $failedAvailable = self::tableExists($failedTable);
++        $failedCount = 0;
++        $failedMessage = null;
++        $recent = [];
++
++        if ($failedAvailable) {
++            try {
++                $failedCount = (int) DB::table($failedTable)->count();
++                $recent = DB::table($failedTable)
++                    ->orderByDesc('failed_at')
++                    ->orderByDesc('id')
++                    ->limit(10)
++                    ->get(['id', 'uuid', 'connection', 'queue', 'failed_at', 'exception'])
++                    ->map(fn ($row): array => [
++                        'id' => (int) $row->id,
++                        'uuid' => (string) ($row->uuid ?? ''),
++                        'connection' => (string) ($row->connection ?? ''),
++                        'queue' => (string) ($row->queue ?? ''),
++                        'failed_at' => (string) ($row->failed_at ?? ''),
++                        'exception_summary' => self::exceptionSummary($row->exception),
++                    ])
++                    ->all();
++            } catch (Throwable $e) {
++                $failedAvailable = false;
++                $failedCount = 0;
++                $recent = [];
++                $failedMessage = '读取失败任务失败，已降级为空';
++            }
++        } else {
++            $failedMessage = '未检测到 failed_jobs 表，失败任务统计显示为 0';
++        }
++
++        return [
++            'jobs_table' => $jobsTable,
++            'jobs_available' => $jobsAvailable,
++            'pending' => $pending,
++            'jobs_message' => $jobsMessage,
++            'failed_table' => $failedTable,
++            'failed_available' => $failedAvailable,
++            'failed_count' => $failedCount,
++            'failed_message' => $failedMessage,
++            'recent' => $recent,
++        ];
++    }
++
++    public static function exceptionSummary(mixed $exception): string
++    {
++        $text = trim((string) ($exception ?? ''));
++
++        if ($text === '') {
++            return '—';
++        }
++
++        $firstLine = trim(strtok($text, "\n") ?: '');
++
++        return mb_substr($firstLine !== '' ? $firstLine : $text, 0, 160);
++    }
++
++    /**
++     * 调用 schedule:list 并以只读文本返回；失败时返回中文提示。
++     *
++     * @return array{ok: bool, output: string, message: ?string}
++     */
++    public static function scheduleList(): array
++    {
++        try {
++            $exitCode = Artisan::call('schedule:list');
++            $output = trim((string) Artisan::output());
++
++            if ($exitCode !== 0) {
++                return [
++                    'ok' => false,
++                    'output' => '',
++                    'message' => '获取定时任务列表失败，请稍后重试',
++                ];
++            }
++
++            return [
++                'ok' => true,
++                'output' => $output !== '' ? $output : '暂无定时任务',
++                'message' => null,
++            ];
++        } catch (Throwable $e) {
++            return [
++                'ok' => false,
++                'output' => '',
++                'message' => '获取定时任务列表失败，请稍后重试',
++            ];
++        }
++    }
++
++    /**
++     * 日志列表与指定日志最近 200 行（脱敏输出，不提供下载/删除）。
++     *
++     * @return array<string, mixed>
++     */
++    public static function logsInfo(?string $selected = null): array
++    {
++        $directory = storage_path('logs');
++        $files = [];
++
++        try {
++            $paths = glob($directory.'/*.log') ?: [];
++
++            foreach ($paths as $path) {
++                if (! is_file($path)) {
++                    continue;
++                }
++
++                $size = @filesize($path);
++                $mtime = @filemtime($path);
++
++                $files[] = [
++                    'name' => basename($path),
++                    'size' => $size !== false ? (int) $size : 0,
++                    'size_label' => self::formatBytes($size !== false ? (float) $size : null),
++                    'modified_at' => $mtime !== false ? date('Y-m-d H:i:s', $mtime) : '未知',
++                    'mtime' => $mtime !== false ? (int) $mtime : 0,
++                ];
++            }
++
++            usort($files, fn (array $a, array $b): int => $b['mtime'] <=> $a['mtime']);
++
++            foreach ($files as &$file) {
++                unset($file['mtime']);
++            }
++            unset($file);
++        } catch (Throwable $e) {
++            return [
++                'files' => [],
++                'selected' => null,
++                'lines' => [],
++                'message' => '读取日志目录失败，请稍后重试',
++            ];
++        }
++
++        $selectedName = $selected !== null && trim($selected) !== '' ? basename(trim($selected)) : null;
++        $selected = null;
++        $lines = [];
++        $message = null;
++
++        if ($selectedName !== null) {
++            $found = null;
++
++            foreach ($files as $file) {
++                if ($file['name'] === $selectedName) {
++                    $found = $file;
++                    break;
++                }
++            }
++
++            if ($found === null) {
++                $message = '所选日志文件不存在或已被移除';
++            } else {
++                $selected = $found;
++                $lines = self::tailLines($directory.DIRECTORY_SEPARATOR.$found['name'], 200);
++
++                if ($lines === []) {
++                    $message = '日志文件为空或无法读取';
++                }
++            }
++        }
++
++        return [
++            'files' => $files,
++            'selected' => $selected,
++            'lines' => array_map(fn (string $line): string => self::redact($line), $lines),
++            'message' => $message,
++        ];
++    }
++
++    /**
++     * 日志脱敏：密码、token、secret、Authorization 等统一替换为 ***。
++     */
++    public static function redact(string $text): string
++    {
++        $keys = 'password|passwd|pwd|password_confirmation|secret|client_secret|token|access_token|refresh_token|api_key|apikey|authorization';
++
++        $patterns = [
++            // Authorization: Bearer xxx / Authorization=xxx
++            '/(authorization\s*[:=]\s*)(?:(?:bearer|basic|token)\s+)?[^\s,;"\'\]]+/i' => '$1***',
++            // key: "quoted value"（含 JSON）
++            '/(["\']?(?:'.$keys.')["\']?\s*[:=]\s*)(["\'])(?:\\.|(?!\2).)*\2/i' => '$1$2***$2',
++            // key: unquoted value
++            '/(["\']?(?:'.$keys.')["\']?\s*[:=]\s*)([^"\'\s,;&}\]]+)/i' => '$1***',
++            // 单独出现的 Bearer token
++            '/(bearer\s+)[A-Za-z0-9\-\._~+\/=]+/i' => '$1***',
++        ];
++
++        foreach ($patterns as $pattern => $replacement) {
++            $text = preg_replace($pattern, $replacement, $text) ?? $text;
++        }
++
++        return $text;
++    }
++
++    /**
++     * @return array<string, mixed>
++     */
++    public static function storageInfo(): array
++    {
++        $total = null;
++        $free = null;
++        $used = null;
++        $message = null;
++
++        try {
++            $base = base_path();
++            $rawTotal = @disk_total_space($base);
++            $rawFree = @disk_free_space($base);
++
++            if ($rawTotal !== false) {
++                $total = (float) $rawTotal;
++            }
++            if ($rawFree !== false) {
++                $free = (float) $rawFree;
++            }
++            if ($total !== null && $free !== null) {
++                $used = max(0.0, $total - $free);
++            }
++
++            if ($total === null || $free === null) {
++                $message = '磁盘空间信息获取失败，已降级为未知';
++            }
++        } catch (Throwable $e) {
++            $message = '磁盘空间信息获取失败，已降级为未知';
++        }
++
++        $checks = [];
++
++        try {
++            $paths = [
++                ['label' => 'storage 目录', 'path' => 'storage', 'target' => storage_path()],
++                ['label' => 'public 上传目录', 'path' => 'storage/app/public', 'target' => storage_path('app/public')],
++            ];
++
++            foreach ($paths as $item) {
++                $exists = @is_dir($item['target']);
++                $writable = $exists && @is_writable($item['target']);
++
++                $checks[] = [
++                    'label' => $item['label'],
++                    'path' => $item['path'],
++                    'exists' => $exists,
++                    'writable' => $writable,
++                    'status' => ! $exists ? '目录不存在' : ($writable ? '可写' : '不可写'),
++                ];
++            }
++        } catch (Throwable $e) {
++            $checks[] = [
++                'label' => '目录写入检查',
++                'path' => '—',
++                'exists' => false,
++                'writable' => false,
++                'status' => '检查失败',
++            ];
++        }
++
++        return [
++            'total' => self::formatBytes($total),
++            'free' => self::formatBytes($free),
++            'used' => self::formatBytes($used),
++            'message' => $message,
++            'checks' => $checks,
++        ];
++    }
++
++    /**
++     * 备份状态：当前未配置时如实显示「未配置」，不伪造备份结果。
++     *
++     * @return array{configured: bool, status: string, detail: string}
++     */
++    public static function backupInfo(): array
++    {
++        $configured = filter_var(config('backup.enabled', false), FILTER_VALIDATE_BOOLEAN);
++
++        return [
++            'configured' => $configured,
++            'status' => $configured ? '已配置' : '未配置',
++            'detail' => $configured
++                ? '已检测到备份配置，请通过备份服务查看执行记录。'
++                : '当前未配置备份方案，暂无备份状态可展示。',
++        ];
++    }
++
++    /**
++     * 安全获取 git commit，失败返回「未知」。
++     */
++    public static function gitCommit(): string
++    {
++        try {
++            if (! class_exists(Process::class)) {
++                return '未知';
++            }
++
++            $process = new Process(['git', 'rev-parse', 'HEAD'], base_path());
++            $process->setTimeout(3);
++            $process->run();
++
++            if (! $process->isSuccessful()) {
++                return '未知';
++            }
++
++            $commit = trim($process->getOutput());
++
++            return preg_match('/^[0-9a-f]{7,40}$/i', $commit) ? $commit : '未知';
++        } catch (Throwable $e) {
++            return '未知';
++        }
++    }
++
++    /**
++     * 重试单条失败任务：重新写回 jobs 表并删除失败记录。
++     *
++     * @return array{ok: bool, message: string, job?: array<string, mixed>}
++     */
++    public static function retryFailedJob(int $id): array
++    {
++        $failedTable = (string) config('queue.failed.table', 'failed_jobs');
++        $jobsTable = (string) config('queue.connections.database.table', 'jobs');
++
++        try {
++            if (! self::tableExists($failedTable)) {
++                return ['ok' => false, 'message' => '失败任务表不存在，无法重试'];
++            }
++
++            $row = DB::table($failedTable)->where('id', $id)->first();
++
++            if ($row === null) {
++                return ['ok' => false, 'message' => '失败任务不存在或已被处理'];
++            }
++
++            if (! self::tableExists($jobsTable)) {
++                return ['ok' => false, 'message' => '队列表（jobs）不存在，无法重新入队'];
++            }
++
++            $payload = (string) ($row->payload ?? '');
++
++            if (trim($payload) === '') {
++                return ['ok' => false, 'message' => '失败任务载荷为空，无法重试'];
++            }
++
++            $snapshot = [
++                'uuid' => (string) ($row->uuid ?? ''),
++                'connection' => (string) ($row->connection ?? ''),
++                'queue' => (string) ($row->queue ?? ''),
++                'failed_at' => (string) ($row->failed_at ?? ''),
++            ];
++
++            DB::transaction(function () use ($failedTable, $jobsTable, $row, $id, $payload, $snapshot): void {
++                $now = now()->timestamp;
++                $job = [
++                    'queue' => $snapshot['queue'] !== '' ? $snapshot['queue'] : 'default',
++                    'payload' => $payload,
++                    'attempts' => 0,
++                    'available_at' => $now,
++                    'created_at' => $now,
++                ];
++
++                if (Schema::hasColumn($jobsTable, 'reserve_at')) {
++                    $job['reserve_at'] = null;
++                }
++
++                DB::table($jobsTable)->insert($job);
++                DB::table($failedTable)->where('id', $id)->delete();
++            });
++
++            return ['ok' => true, 'message' => '失败任务已重新入队', 'job' => $snapshot];
++        } catch (Throwable $e) {
++            return ['ok' => false, 'message' => '重试失败任务失败，请稍后重试'];
++        }
++    }
++
++    /**
++     * 删除单条失败任务。
++     *
++     * @return array{ok: bool, message: string, job?: array<string, mixed>}
++     */
++    public static function deleteFailedJob(int $id): array
++    {
++        $failedTable = (string) config('queue.failed.table', 'failed_jobs');
++
++        try {
++            if (! self::tableExists($failedTable)) {
++                return ['ok' => false, 'message' => '失败任务表不存在，无法删除'];
++            }
++
++            $row = DB::table($failedTable)->where('id', $id)->first();
++
++            if ($row === null) {
++                return ['ok' => false, 'message' => '失败任务不存在或已被处理'];
++            }
++
++            $snapshot = [
++                'uuid' => (string) ($row->uuid ?? ''),
++                'connection' => (string) ($row->connection ?? ''),
++                'queue' => (string) ($row->queue ?? ''),
++                'failed_at' => (string) ($row->failed_at ?? ''),
++            ];
++
++            DB::table($failedTable)->where('id', $id)->delete();
++
++            return ['ok' => true, 'message' => '失败任务已删除', 'job' => $snapshot];
++        } catch (Throwable $e) {
++            return ['ok' => false, 'message' => '删除失败任务失败，请稍后重试'];
++        }
++    }
++
++    public static function formatBytes(?float $bytes): string
++    {
++        if ($bytes === null) {
++            return '未知';
++        }
++
++        if ($bytes < 1024) {
++            return (int) $bytes.' B';
++        }
++
++        $units = ['KB', 'MB', 'GB', 'TB', 'PB'];
++        $value = $bytes;
++        $index = -1;
++
++        do {
++            $value /= 1024;
++            $index++;
++        } while ($value >= 1024 && $index < count($units) - 1);
++
++        return number_format($value, 2).' '.$units[$index];
++    }
++
++    private static function tableExists(string $table): bool
++    {
++        try {
++            return $table !== '' && Schema::hasTable($table);
++        } catch (Throwable $e) {
++            return false;
++        }
++    }
++
++    /**
++     * 读取文件末尾指定行数（避免整文件读入大日志）。
++     *
++     * @return array<int, string>
++     */
++    private static function tailLines(string $path, int $maxLines = 200): array
++    {
++        try {
++            $size = @filesize($path);
++
++            if ($size === false || $size === 0) {
++                return [];
++            }
++
++            $handle = @fopen($path, 'rb');
++
++            if ($handle === false) {
++                return [];
++            }
++
++            $chunkSize = 8192;
++            $buffer = '';
++            $position = $size;
++
++            while ($position > 0 && substr_count($buffer, "\n") <= $maxLines) {
++                $read = min($chunkSize, $position);
++                $position -= $read;
++                fseek($handle, $position);
++                $chunk = fread($handle, $read);
++                if ($chunk === false) {
++                    break;
++                }
++                $buffer = $chunk.$buffer;
++            }
++
++            fclose($handle);
++
++            $lines = preg_split('/\r\n|\r|\n/', $buffer) ?: [];
++
++            if ($position > 0 && $lines !== []) {
++                array_shift($lines);
++            }
++
++            $lines = array_values(array_filter($lines, fn ($line): bool => trim((string) $line) !== ''));
++
++            return array_slice($lines, -$maxLines);
++        } catch (Throwable $e) {
++            return [];
++        }
++    }
++}
+diff --git a/server/app/Providers/Filament/AdminPanelProvider.php b/server/app/Providers/Filament/AdminPanelProvider.php
+index 010da74..a03bf26 100644
+--- a/server/app/Providers/Filament/AdminPanelProvider.php
++++ b/server/app/Providers/Filament/AdminPanelProvider.php
+@@ -5,6 +5,7 @@
+ use App\Filament\Pages\AdminBookkeeping;
+ use App\Filament\Pages\Analytics;
+ use App\Filament\Pages\ReportExport;
++use App\Filament\Pages\SystemHealth;
+ use App\Filament\Widgets\AnalyticsOverview;
+ use App\Filament\Widgets\RecentAuditLogs;
+ use App\Filament\Widgets\RecentFamilies;
+@@ -44,6 +45,7 @@ public function panel(Panel $panel): Panel
+                 Analytics::class,
+                 AdminBookkeeping::class,
+                 ReportExport::class,
++                SystemHealth::class,
+             ])
+             ->widgets([
+                 StatsOverview::class,
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index b0a3d31..ac35713 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -30,6 +30,8 @@ class AdminPermissions
+     public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
+     public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
+     public const VIEW_ANALYTICS = 'analytics.view';
++    public const VIEW_SYSTEM = 'system.view';
++    public const MANAGE_FAILED_JOBS = 'system.failed_jobs.manage';
+ 
+     /**
+      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+diff --git a/server/resources/views/filament/pages/system-health.blade.php b/server/resources/views/filament/pages/system-health.blade.php
+new file mode 100644
+index 0000000..bcaa892
+--- /dev/null
++++ b/server/resources/views/filament/pages/system-health.blade.php
+@@ -0,0 +1,200 @@
++@php
++    $health = $health ?? [];
++    $cardStyle = 'border: 1px solid rgba(0,0,0,.08); border-radius: 12px; padding: 16px; background: #fff;';
++    $gridStyle = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px;';
++    $kvStyle = 'display: grid; grid-template-columns: 140px 1fr; gap: 6px 12px; font-size: 13px;';
++    $labelStyle = 'color: #6b7280;';
++    $valueStyle = 'word-break: break-all;';
++@endphp
++
++<x-filament-panels::page>
++    {{-- 顶部提示 --}}
++    <div style="{{ $cardStyle }}">
++        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; align-items: center;">
++            <div>
++                <div style="font-size: 15px; font-weight: 600;">系统运行状态</div>
++                <div style="font-size: 12px; color: #6b7280; margin-top: 4px;">
++                    本页仅只读展示系统信息；失败任务的重试/删除操作会记录审计日志。
++                </div>
++            </div>
++            <div style="font-size: 12px; color: #6b7280;">
++                Git commit：<span style="font-family: monospace;">{{ $health['version']['git_commit'] ?? '未知' }}</span>
++            </div>
++        </div>
++    </div>
++
++    <div style="{{ $gridStyle }}">
++        {{-- 应用信息 --}}
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">应用信息</div>
++            <div style="{{ $kvStyle }}">
++                <span style="{{ $labelStyle }}">PHP 版本</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['php_version'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">Laravel 版本</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['laravel_version'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">APP_ENV</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['app_env'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">APP_DEBUG</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['app_debug'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">时区</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['timezone'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">缓存驱动</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['cache_driver'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">队列驱动</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['queue_driver'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">会话驱动</span>
++                <span style="{{ $valueStyle }}">{{ $health['app']['session_driver'] ?? '未知' }}</span>
++            </div>
++        </div>
++
++        {{-- 数据库 --}}
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">数据库</div>
++            <div style="{{ $kvStyle }}">
++                <span style="{{ $labelStyle }}">连接名</span>
++                <span style="{{ $valueStyle }}">{{ $health['database']['connection'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">驱动</span>
++                <span style="{{ $valueStyle }}">{{ $health['database']['driver'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">数据库版本</span>
++                <span style="{{ $valueStyle }}">{{ $health['database']['version'] ?? '未知' }}</span>
++            </div>
++            @if (! empty($health['database']['message']))
++                <div style="font-size: 12px; color: #b45309; margin-top: 8px;">{{ $health['database']['message'] }}</div>
++            @endif
++        </div>
++
++        {{-- 存储 --}}
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">存储</div>
++            <div style="{{ $kvStyle }}">
++                <span style="{{ $labelStyle }}">磁盘总计</span>
++                <span style="{{ $valueStyle }}">{{ $health['storage']['total'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">磁盘剩余</span>
++                <span style="{{ $valueStyle }}">{{ $health['storage']['free'] ?? '未知' }}</span>
++                <span style="{{ $labelStyle }}">磁盘已用</span>
++                <span style="{{ $valueStyle }}">{{ $health['storage']['used'] ?? '未知' }}</span>
++            </div>
++            @if (! empty($health['storage']['message']))
++                <div style="font-size: 12px; color: #b45309; margin-top: 8px;">{{ $health['storage']['message'] }}</div>
++            @endif
++            <div style="margin-top: 10px; font-size: 13px;">
++                @foreach ($health['storage']['checks'] ?? [] as $check)
++                    <div style="display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; border-top: 1px solid rgba(0,0,0,.06);">
++                        <span>{{ $check['label'] }}（{{ $check['path'] }}）</span>
++                        <span style="font-weight: 600; color: {{ $check['writable'] ? '#15803d' : '#b91c1c' }};">{{ $check['status'] }}</span>
++                    </div>
++                @endforeach
++            </div>
++        </div>
++
++        {{-- 备份 --}}
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">备份</div>
++            <div style="{{ $kvStyle }}">
++                <span style="{{ $labelStyle }}">备份状态</span>
++                <span style="{{ $valueStyle }}; font-weight: 600; color: {{ ($health['backup']['configured'] ?? false) ? '#15803d' : '#b45309' }};">
++                    {{ $health['backup']['status'] ?? '未配置' }}
++                </span>
++            </div>
++            <div style="font-size: 12px; color: #6b7280; margin-top: 8px;">
++                {{ $health['backup']['detail'] ?? '当前未配置备份方案，暂无备份状态可展示。' }}
++            </div>
++        </div>
++    </div>
++
++    {{-- 队列健康 --}}
++    <div style="{{ $cardStyle }}">
++        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 10px;">
++            <div style="font-size: 15px; font-weight: 600;">队列</div>
++            <div style="font-size: 13px; color: #6b7280;">
++                待处理任务：{{ number_format($health['queue']['pending'] ?? 0) }}
++                · 失败任务：{{ number_format($health['queue']['failed_count'] ?? 0) }}
++            </div>
++        </div>
++
++        @if (! empty($health['queue']['jobs_message']))
++            <div style="font-size: 12px; color: #b45309; margin-bottom: 6px;">{{ $health['queue']['jobs_message'] }}</div>
++        @endif
++        @if (! empty($health['queue']['failed_message']))
++            <div style="font-size: 12px; color: #b45309; margin-bottom: 6px;">{{ $health['queue']['failed_message'] }}</div>
++        @endif
++
++        @if ($health['queue']['failed_available'] ?? false)
++            @if (count($health['queue']['recent'] ?? []) > 0)
++                <div style="font-size: 13px; font-weight: 600; margin: 8px 0 6px;">最近 10 条失败任务</div>
++                <div style="overflow-x: auto;">
++                    {{ $this->table }}
++                </div>
++            @else
++                <div style="font-size: 13px; color: #6b7280; padding: 12px 0;">暂无失败任务。</div>
++            @endif
++        @else
++            <div style="font-size: 13px; color: #6b7280; padding: 12px 0;">
++                未检测到 failed_jobs 表，失败任务统计与列表已安全降级为空。
++            </div>
++        @endif
++    </div>
++
++    {{-- 定时任务 --}}
++    <div style="{{ $cardStyle }}">
++        <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">定时任务</div>
++        @if ($health['schedule']['ok'] ?? false)
++            <pre style="margin: 0; padding: 10px; background: #f9fafb; border-radius: 8px; font-size: 12px; overflow-x: auto; white-space: pre-wrap;">{{ $health['schedule']['output'] ?? '' }}</pre>
++        @else
++            <div style="font-size: 13px; color: #b45309;">{{ $health['schedule']['message'] ?? '获取定时任务列表失败，请稍后重试' }}</div>
++        @endif
++    </div>
++
++    {{-- 日志 --}}
++    <div style="{{ $cardStyle }}">
++        <div style="display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; margin-bottom: 10px;">
++            <div style="font-size: 15px; font-weight: 600;">日志</div>
++            <div style="font-size: 12px; color: #6b7280;">仅支持在线查看最近 200 行，敏感信息已脱敏；不提供下载或删除。</div>
++        </div>
++
++        @if (empty($health['logs']['files']))
++            <div style="font-size: 13px; color: #6b7280;">暂无日志文件。</div>
++        @else
++            <div style="overflow-x: auto;">
++                <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
++                    <thead>
++                    <tr style="text-align: left; color: #6b7280;">
++                        <th style="padding: 6px;">文件名</th>
++                        <th style="padding: 6px;">大小</th>
++                        <th style="padding: 6px;">修改时间</th>
++                        <th style="padding: 6px;">操作</th>
++                    </tr>
++                    </thead>
++                    <tbody>
++                    @foreach ($health['logs']['files'] as $file)
++                        <tr style="border-top: 1px solid rgba(0,0,0,.06);">
++                            <td style="padding: 6px; word-break: break-all;">{{ $file['name'] }}</td>
++                            <td style="padding: 6px;">{{ $file['size_label'] }}</td>
++                            <td style="padding: 6px; white-space: nowrap;">{{ $file['modified_at'] }}</td>
++                            <td style="padding: 6px; white-space: nowrap;">
++                                <a href="{{ \App\Filament\Pages\SystemHealth::getUrl(['log' => $file['name']]) }}"
++                                   style="color: #14532d; font-weight: 600; text-decoration: underline;">
++                                    查看最近 200 行
++                                </a>
++                            </td>
++                        </tr>
++                    @endforeach
++                    </tbody>
++                </table>
++            </div>
++        @endif
++
++        @if (! empty($health['logs']['message']))
++            <div style="font-size: 13px; color: #b45309; margin-top: 8px;">{{ $health['logs']['message'] }}</div>
++        @endif
++
++        @if (! empty($health['logs']['selected']))
++            <div style="margin-top: 12px;">
++                <div style="font-size: 13px; font-weight: 600; margin-bottom: 6px;">
++                    {{ $health['logs']['selected']['name'] }} · 最近 200 行（敏感信息已脱敏）
++                </div>
++                <pre style="margin: 0; padding: 10px; background: #111827; color: #e5e7eb; border-radius: 8px; font-size: 12px; overflow-x: auto; max-height: 480px; white-space: pre-wrap;">{{ implode("\n", $health['logs']['lines'] ?? []) }}</pre>
++            </div>
++        @endif
++    </div>
++</x-filament-panels::page>
+diff --git a/server/tests/Feature/SystemHealthTest.php b/server/tests/Feature/SystemHealthTest.php
+new file mode 100644
+index 0000000..c66e4fb
+--- /dev/null
++++ b/server/tests/Feature/SystemHealthTest.php
+@@ -0,0 +1,428 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Pages\SystemHealth;
++use App\Models\Admin;
++use App\Models\FailedJob;
++use App\Models\User;
++use App\Modules\Admin\Services\SystemHealthService;
++use App\Support\AdminPermissions;
++use Filament\Facades\Filament;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Artisan;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
++use Livewire\Livewire;
++use RuntimeException;
++use Tests\TestCase;
++
++class SystemHealthTest extends TestCase
++{
++    use RefreshDatabase;
++
++    private ?string $tempLogPath = null;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    protected function tearDown(): void
++    {
++        if ($this->tempLogPath !== null && is_file($this->tempLogPath)) {
++            @unlink($this->tempLogPath);
++        }
++
++        parent::tearDown();
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'system'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "system-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function createFailedJobsTable(): void
++    {
++        Schema::create('failed_jobs', function (Blueprint $table) {
++            $table->id();
++            $table->string('uuid')->unique();
++            $table->text('connection');
++            $table->text('queue');
++            $table->longText('payload');
++            $table->longText('exception');
++            $table->timestamp('failed_at')->useCurrent();
++        });
++    }
++
++    private function createJobsTable(): void
++    {
++        Schema::create('jobs', function (Blueprint $table) {
++            $table->id();
++            $table->string('queue')->index();
++            $table->longText('payload');
++            $table->unsignedTinyInteger('attempts');
++            $table->unsignedInteger('reserve_at')->nullable();
++            $table->unsignedInteger('available_at');
++            $table->unsignedInteger('created_at');
++        });
++    }
++
++    public function test_system_page_permissions_matrix(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'perm-super');
++        $this->actingAs($super, 'admin');
++
++        $this->assertTrue(AdminPermissions::allows($super, AdminPermissions::VIEW_SYSTEM));
++        $this->assertTrue(AdminPermissions::allows($super, AdminPermissions::MANAGE_FAILED_JOBS));
++        $this->assertTrue(SystemHealth::canAccess());
++
++        $this->get('/admin/system')
++            ->assertOk()
++            ->assertSee('系统健康')
++            ->assertSee('系统运行状态');
++
++        foreach ([Admin::ROLE_OPERATOR, Admin::ROLE_FINANCE, Admin::ROLE_READ_ONLY] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'perm-deny-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->assertFalse(AdminPermissions::allows($admin, AdminPermissions::VIEW_SYSTEM));
++            $this->assertFalse(AdminPermissions::allows($admin, AdminPermissions::MANAGE_FAILED_JOBS));
++            $this->assertFalse(SystemHealth::canAccess());
++
++            $this->get('/admin/system')
++                ->assertForbidden()
++                ->assertSee('无权限执行此操作');
++        }
++    }
++
++    public function test_guest_and_portal_user_cannot_access_system_page(): void
++    {
++        // 游客被重定向到运营端登录页
++        $this->get('/admin/system')->assertRedirect(route('filament.admin.auth.login'));
++
++        $portalUser = User::create([
++            'name' => '门户用户',
++            'email' => 'system-portal@example.com',
++            'password' => 'secret123',
++        ]);
++        $this->actingAs($portalUser, 'web');
++        $this->get('/admin/system')->assertRedirect(route('filament.admin.auth.login'));
++    }
++
++    public function test_app_database_storage_and_version_sections_render(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'info');
++        $this->actingAs($admin, 'admin');
++
++        $dbInfo = SystemHealthService::databaseInfo();
++        $this->assertNotSame('', $dbInfo['driver']);
++        $this->assertNotSame('', $dbInfo['version']);
++
++        $storageInfo = SystemHealthService::storageInfo();
++        $this->assertCount(2, $storageInfo['checks']);
++        $this->assertSame('storage 目录', $storageInfo['checks'][0]['label']);
++        $this->assertSame('public 上传目录', $storageInfo['checks'][1]['label']);
++
++        $gitCommit = SystemHealthService::gitCommit();
++        $this->assertTrue($gitCommit === '未知' || preg_match('/^[0-9a-f]{7,40}$/i', $gitCommit) === 1);
++
++        $response = $this->get('/admin/system')->assertOk();
++        $response
++            ->assertSee('应用信息')
++            ->assertSee('PHP 版本')
++            ->assertSee(PHP_VERSION)
++            ->assertSee('Laravel 版本')
++            ->assertSee(app()->version())
++            ->assertSee('APP_ENV')
++            ->assertSee((string) config('app.env'))
++            ->assertSee('APP_DEBUG')
++            ->assertSee('时区')
++            ->assertSee((string) config('app.timezone'))
++            ->assertSee('缓存驱动')
++            ->assertSee((string) config('cache.default'))
++            ->assertSee('队列驱动')
++            ->assertSee((string) config('queue.default'))
++            ->assertSee('会话驱动')
++            ->assertSee((string) config('session.driver'))
++            ->assertSee('数据库')
++            ->assertSee('连接名')
++            ->assertSee((string) config('database.default'))
++            ->assertSee((string) $dbInfo['driver'])
++            ->assertSee((string) $dbInfo['version'])
++            ->assertSee('存储')
++            ->assertSee('磁盘总计')
++            ->assertSee('storage 目录')
++            ->assertSee('public 上传目录')
++            ->assertSee($storageInfo['checks'][0]['status'])
++            ->assertSee('版本')
++            ->assertSee($gitCommit);
++    }
++
++    public function test_backup_unconfigured_status_is_shown_truthfully(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'backup');
++        $this->actingAs($admin, 'admin');
++
++        $backup = SystemHealthService::backupInfo();
++        $this->assertFalse($backup['configured']);
++        $this->assertSame('未配置', $backup['status']);
++        $this->assertStringContainsString('未配置', $backup['detail']);
++
++        $this->get('/admin/system')
++            ->assertOk()
++            ->assertSee('备份')
++            ->assertSee('备份状态')
++            ->assertSee('未配置')
++            ->assertSee('当前未配置备份方案')
++            ->assertDontSee('备份成功')
++            ->assertDontSee('最近备份时间');
++    }
++
++    public function test_failed_jobs_stats_retry_and_delete_with_audit(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'failed-jobs');
++        $this->actingAs($admin, 'admin');
++
++        $this->createJobsTable();
++        $this->createFailedJobsTable();
++
++        // jobs 表中已有一条待处理任务
++        DB::table('jobs')->insert([
++            'queue' => 'default',
++            'payload' => '{"displayName":"ExistingJob"}',
++            'attempts' => 0,
++            'reserve_at' => null,
++            'available_at' => now()->timestamp,
++            'created_at' => now()->timestamp,
++        ]);
++
++        $failedAtA = now()->subMinutes(10);
++        $failedAtB = now()->subMinutes(5);
++
++        $jobAId = DB::table('failed_jobs')->insertGetId([
++            'uuid' => 'uuid-failed-a',
++            'connection' => 'database',
++            'queue' => 'default',
++            'payload' => '{"displayName":"App\\\\Jobs\\\\FirstJob"}',
++            'exception' => "RuntimeException: first boom\n#0 trace",
++            'failed_at' => $failedAtA,
++        ]);
++        $jobBId = DB::table('failed_jobs')->insertGetId([
++            'uuid' => 'uuid-failed-b',
++            'connection' => 'database',
++            'queue' => 'emails',
++            'payload' => '{"displayName":"App\\\\Jobs\\\\SecondJob"}',
++            'exception' => "LogicException: second boom\n#0 trace",
++            'failed_at' => $failedAtB,
++        ]);
++
++        $queue = SystemHealthService::queueInfo();
++        $this->assertTrue($queue['jobs_available']);
++        $this->assertSame(1, $queue['pending']);
++        $this->assertTrue($queue['failed_available']);
++        $this->assertSame(2, $queue['failed_count']);
++        $this->assertCount(2, $queue['recent']);
++        $this->assertSame('uuid-failed-b', $queue['recent'][0]['uuid']);
++        $this->assertSame('LogicException: second boom', $queue['recent'][0]['exception_summary']);
++
++        $this->get('/admin/system')
++            ->assertOk()
++            ->assertSee('待处理任务：1')
++            ->assertSee('失败任务：2')
++            ->assertSee('uuid-failed-a')
++            ->assertSee('uuid-failed-b')
++            ->assertSee('RuntimeException: first boom')
++            ->assertSee('LogicException: second boom')
++            ->assertSee('重试')
++            ->assertSee('删除');
++
++        // 重试：重新入队并移除失败记录，写审计
++        $jobA = FailedJob::query()->findOrFail($jobAId);
++        Livewire::test(SystemHealth::class)
++            ->callTableAction('retry', $jobA);
++
++        $this->assertDatabaseMissing('failed_jobs', ['id' => $jobAId]);
++        $this->assertDatabaseHas('failed_jobs', ['id' => $jobBId]);
++        $this->assertSame(2, DB::table('jobs')->count());
++        $this->assertDatabaseHas('jobs', [
++            'queue' => 'default',
++            'payload' => '{"displayName":"App\\\\Jobs\\\\FirstJob"}',
++            'attempts' => 0,
++        ]);
++        $this->assertDatabaseHas('audit_logs', [
++            'admin_id' => $admin->id,
++            'action' => 'system.failed_job.retry',
++            'target_type' => 'failed_job',
++            'target_id' => $jobAId,
++            'family_id' => null,
++        ]);
++
++        // 删除：移除失败记录，写审计
++        $jobB = FailedJob::query()->findOrFail($jobBId);
++        Livewire::test(SystemHealth::class)
++            ->callTableAction('delete', $jobB);
++
++        $this->assertDatabaseMissing('failed_jobs', ['id' => $jobBId]);
++        $this->assertSame(2, DB::table('jobs')->count());
++        $this->assertDatabaseHas('audit_logs', [
++            'admin_id' => $admin->id,
++            'action' => 'system.failed_job.delete',
++            'target_type' => 'failed_job',
++            'target_id' => $jobBId,
++            'family_id' => null,
++        ]);
++    }
++
++    public function test_jobs_and_failed_jobs_tables_missing_degrade_gracefully(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'missing-tables');
++        $this->actingAs($admin, 'admin');
++
++        $this->assertFalse(Schema::hasTable('jobs'));
++        $this->assertFalse(Schema::hasTable('failed_jobs'));
++
++        $queue = SystemHealthService::queueInfo();
++        $this->assertFalse($queue['jobs_available']);
++        $this->assertSame(0, $queue['pending']);
++        $this->assertStringContainsString('jobs', (string) $queue['jobs_message']);
++        $this->assertFalse($queue['failed_available']);
++        $this->assertSame(0, $queue['failed_count']);
++        $this->assertSame([], $queue['recent']);
++        $this->assertStringContainsString('failed_jobs', (string) $queue['failed_message']);
++
++        $this->get('/admin/system')
++            ->assertOk()
++            ->assertSee('待处理任务：0')
++            ->assertSee('失败任务：0')
++            ->assertSee('未检测到 jobs 队列表')
++            ->assertSee('未检测到 failed_jobs 表')
++            ->assertSee('系统运行状态');
++
++        $this->assertFalse(SystemHealthService::retryFailedJob(1)['ok']);
++        $this->assertStringContainsString('失败任务表不存在', SystemHealthService::retryFailedJob(1)['message']);
++        $this->assertFalse(SystemHealthService::deleteFailedJob(1)['ok']);
++        $this->assertStringContainsString('失败任务表不存在', SystemHealthService::deleteFailedJob(1)['message']);
++
++        // 只有 failed_jobs 表、没有 jobs 表时重试优雅失败且不删除记录
++        $this->createFailedJobsTable();
++        $id = DB::table('failed_jobs')->insertGetId([
++            'uuid' => 'uuid-orphan',
++            'connection' => 'database',
++            'queue' => 'default',
++            'payload' => '{"displayName":"OrphanJob"}',
++            'exception' => 'RuntimeException: orphan',
++            'failed_at' => now(),
++        ]);
++
++        $result = SystemHealthService::retryFailedJob($id);
++        $this->assertFalse($result['ok']);
++        $this->assertStringContainsString('jobs', $result['message']);
++        $this->assertDatabaseHas('failed_jobs', ['id' => $id]);
++    }
++
++    public function test_logs_listing_tail_limit_and_redaction(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'logs');
++        $this->actingAs($admin, 'admin');
++
++        $name = 'feature-system-test-'.uniqid().'.log';
++        $path = storage_path('logs/'.$name);
++        $this->tempLogPath = $path;
++
++        $lines = [];
++        for ($i = 1; $i <= 250; $i++) {
++            if ($i === 1) {
++                $lines[] = '2026-12-22 00:00:00 local.INFO OLD_LINE_MARKER first line';
++            } elseif ($i === 246) {
++                $lines[] = '2026-12-22 23:59:55 local.ERROR api_key=raw-api-key';
++            } elseif ($i === 247) {
++                $lines[] = '2026-12-22 23:59:56 local.ERROR client_secret: raw-client-secret';
++            } elseif ($i === 248) {
++                $lines[] = '2026-12-22 23:59:57 local.ERROR Authorization: Bearer raw-bearer-token';
++            } elseif ($i === 249) {
++                $lines[] = '2026-12-22 23:59:58 local.ERROR {"token": "tok-raw-123"}';
++            } elseif ($i === 250) {
++                $lines[] = '2026-12-22 23:59:59 local.ERROR password=super-secret-pass';
++            } else {
++                $lines[] = '2026-12-22 12:00:00 local.INFO filler line '.$i;
++            }
++        }
++        file_put_contents($path, implode("\n", $lines)."\n");
++
++        // 服务层：仅返回最近 200 行且脱敏
++        $logs = SystemHealthService::logsInfo($name);
++        $this->assertNotNull($logs['selected']);
++        $this->assertSame($name, $logs['selected']['name']);
++        $this->assertCount(200, $logs['lines']);
++        $this->assertStringNotContainsString('OLD_LINE_MARKER', implode("\n", $logs['lines']));
++
++        $joined = implode("\n", $logs['lines']);
++        $this->assertStringContainsString('***', $joined);
++        $this->assertStringNotContainsString('super-secret-pass', $joined);
++        $this->assertStringNotContainsString('tok-raw-123', $joined);
++        $this->assertStringNotContainsString('raw-bearer-token', $joined);
++        $this->assertStringNotContainsString('raw-client-secret', $joined);
++        $this->assertStringNotContainsString('raw-api-key', $joined);
++
++        // 页面展示日志列表与脱敏后的最后 200 行
++        $this->get('/admin/system?log='.urlencode($name))
++            ->assertOk()
++            ->assertSee($name)
++            ->assertSee('敏感信息已脱敏')
++            ->assertSee('filler line 60')
++            ->assertSee('***')
++            ->assertDontSee('OLD_LINE_MARKER')
++            ->assertDontSee('super-secret-pass')
++            ->assertDontSee('tok-raw-123')
++            ->assertDontSee('raw-bearer-token')
++            ->assertDontSee('raw-client-secret')
++            ->assertDontSee('raw-api-key');
++
++        // 路径穿越/不存在的日志名安全提示，不读取其他文件
++        $this->get('/admin/system?log='.urlencode('../../.env'))
++            ->assertOk()
++            ->assertSee('所选日志文件不存在或已被移除');
++
++        // 直接测试脱敏规则
++        $redacted = SystemHealthService::redact(
++            'password=abc123 token: xyz Authorization: Bearer eyJhbGciOi secret="my secret value" "api_key": "raw-key"'
++        );
++        $this->assertStringContainsString('***', $redacted);
++        $this->assertStringNotContainsString('abc123', $redacted);
++        $this->assertStringNotContainsString('xyz', $redacted);
++        $this->assertStringNotContainsString('eyJhbGciOi', $redacted);
++        $this->assertStringNotContainsString('my secret value', $redacted);
++        $this->assertStringNotContainsString('raw-key', $redacted);
++    }
++
++    public function test_schedule_list_failure_degrades_with_chinese_message(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'schedule');
++        $this->actingAs($admin, 'admin');
++
++        Artisan::shouldReceive('call')
++            ->andThrow(new RuntimeException('schedule failed'));
++
++        $result = SystemHealthService::scheduleList();
++        $this->assertFalse($result['ok']);
++        $this->assertSame('获取定时任务列表失败，请稍后重试', $result['message']);
++
++        Livewire::test(SystemHealth::class)
++            ->assertOk()
++            ->assertSee('定时任务')
++            ->assertSee('获取定时任务列表失败，请稍后重试')
++            ->assertSee('应用信息')
++            ->assertSee('备份');
++    }
++}
