@@ -6,6 +6,7 @@ use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
 use App\Modules\Portal\Http\Controllers\BudgetController as PortalBudgetController;
 use App\Modules\Portal\Http\Controllers\CategoryController as PortalCategoryController;
 use App\Modules\Portal\Http\Controllers\DashboardController as PortalDashboardController;
+use App\Modules\Portal\Http\Controllers\DataRequestController as PortalDataRequestController;
 use App\Modules\Portal\Http\Controllers\FamilyController as PortalFamilyController;
 use App\Modules\Portal\Http\Controllers\FeedbackController as PortalFeedbackController;
 use App\Modules\Portal\Http\Controllers\HelpController as PortalHelpController;
@@ -54,6 +55,12 @@ Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\Ensure
 
         Route::get('/help', [PortalHelpController::class, 'index'])->name('help.index');
         Route::get('/help/{article}', [PortalHelpController::class, 'show'])->whereNumber('article')->name('help.show');
+
+        Route::get('/data-requests', [PortalDataRequestController::class, 'index'])->name('data-requests.index');
+        Route::post('/data-requests', [PortalDataRequestController::class, 'store'])->name('data-requests.store');
+        Route::get('/data-requests/{dataRequest}/download', [PortalDataRequestController::class, 'download'])
+            ->whereNumber('dataRequest')
+            ->name('data-requests.download');
 
         Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
