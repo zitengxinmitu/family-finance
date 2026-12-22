@@ -6,6 +6,7 @@ use App\Filament\Pages\AdminBookkeeping;
 use App\Filament\Pages\Analytics;
 use App\Filament\Pages\ReportExport;
 use App\Filament\Pages\SystemHealth;
+use App\Filament\Pages\TransactionImport;
 use App\Filament\Widgets\AnalyticsOverview;
 use App\Filament\Widgets\RecentAuditLogs;
 use App\Filament\Widgets\RecentFamilies;
@@ -46,6 +47,7 @@ class AdminPanelProvider extends PanelProvider
                 AdminBookkeeping::class,
                 ReportExport::class,
                 SystemHealth::class,
+                TransactionImport::class,
             ])
             ->widgets([
                 StatsOverview::class,

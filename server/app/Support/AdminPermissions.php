@@ -33,6 +33,7 @@ class AdminPermissions
     public const VIEW_SYSTEM = 'system.view';
     public const MANAGE_FAILED_JOBS = 'system.failed_jobs.manage';
     public const MANAGE_DATA_REQUESTS = 'data_requests.manage';
+    public const MANAGE_IMPORTS = 'imports.manage';
 
     /**
      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
@@ -64,6 +65,7 @@ class AdminPermissions
             self::MANAGE_HELP_ARTICLES,
             self::VIEW_ANALYTICS,
             self::MANAGE_DATA_REQUESTS,
+            self::MANAGE_IMPORTS,
         ],
         Admin::ROLE_FINANCE => [
             self::DASHBOARD,

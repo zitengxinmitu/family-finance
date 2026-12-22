@@ -8,6 +8,7 @@ use App\Models\Admin;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Models\FamilyMember;
 use App\Modules\Family\Services\FamilyService;
+use App\Modules\Ledger\Services\CategoryMaintenanceService;
 use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use App\Support\Labels;
@@ -16,6 +17,7 @@ use Filament\Forms;
 use Filament\Notifications\Notification;
 use Filament\Resources\Pages\ViewRecord;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\Rules\Exists;
 
 class ViewFamily extends ViewRecord
@@ -30,6 +32,60 @@ class ViewFamily extends ViewRecord
                 ->icon('heroicon-o-pencil-square')
                 ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::BOOKKEEPING))
                 ->url(fn (Family $record): string => AdminBookkeeping::getUrl(['family_id' => $record->getKey()])),
+            Actions\Action::make('archiveUnusedCategories')
+                ->label('归档未使用分类')
+                ->icon('heroicon-o-archive-box')
+                ->color('warning')
+                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                ->requiresConfirmation()
+                ->modalHeading('归档未使用分类')
+                ->modalDescription('仅归档无流水、无预算的分类，不会删除分类，也不影响已有流水/预算的分类。确认批量归档？')
+                ->modalSubmitActionLabel('确认归档')
+                ->form([
+                    Forms\Components\Placeholder::make('unused_categories')
+                        ->label('将被归档的分类')
+                        ->content(function (Family $record): HtmlString {
+                            $categories = CategoryMaintenanceService::unusedCategories($record);
+
+                            if ($categories->isEmpty()) {
+                                return new HtmlString('<div>暂无未使用分类，无需归档。</div>');
+                            }
+
+                            $items = '';
+
+                            foreach ($categories as $category) {
+                                $items .= '<li>'.e((string) $category->name)
+                                    .'（'.e(Labels::categoryType($category->type))
+                                    .'，ID: '.(int) $category->id.'）</li>';
+                            }
+
+                            return new HtmlString(
+                                '<div>共 '.$categories->count().' 个分类将被归档：</div><ul>'.$items.'</ul>'
+                            );
+                        }),
+                ])
+                ->action(function (Family $record): void {
+                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                    $admin = Auth::guard('admin')->user();
+                    abort_unless($admin instanceof Admin, 403);
+
+                    $result = CategoryMaintenanceService::archiveUnused($record, $admin, request()->ip());
+
+                    if ($result['count'] === 0) {
+                        Notification::make()
+                            ->warning()
+                            ->title('暂无可归档分类')
+                            ->body('当前没有无流水且无预算的未归档分类')
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->success()
+                        ->title('已批量归档 '.$result['count'].' 个未使用分类')
+                        ->send();
+                }),
             Actions\Action::make('disable')
                 ->label('停用家庭')
                 ->icon('heroicon-o-no-symbol')

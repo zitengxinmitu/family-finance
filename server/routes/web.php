@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Controllers\Admin\ImportController as AdminImportController;
+use App\Http\Middleware\RestrictAdminIp;
 use App\Modules\Portal\Http\Controllers\AccountController as PortalAccountController;
 use App\Modules\Portal\Http\Controllers\AnnouncementController as PortalAnnouncementController;
 use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
@@ -96,6 +98,14 @@ Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\Ensure
             Route::post('/transfer', [PortalMemberController::class, 'transfer'])->name('transfer');
         });
     });
+});
+
+// 平台运营端文件下载（导入模板与错误报告，guard: admin）
+Route::prefix('admin/imports')->name('admin.imports.')->middleware(['auth:admin', RestrictAdminIp::class])->group(function () {
+    Route::get('/template', [AdminImportController::class, 'template'])->name('template');
+    Route::get('/error-report/{file}', [AdminImportController::class, 'errorReport'])
+        ->where('file', '[A-Za-z0-9_\-]+\.csv')
+        ->name('error-report');
 });
 
 // 平台运营端由 Filament 面板提供（AdminPanelProvider，路径 /admin，guard: admin）

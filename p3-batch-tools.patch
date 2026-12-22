@@ -1,0 +1,1784 @@
+diff --git a/server/app/Filament/Pages/TransactionImport.php b/server/app/Filament/Pages/TransactionImport.php
+new file mode 100644
+index 0000000..38d990c
+--- /dev/null
++++ b/server/app/Filament/Pages/TransactionImport.php
+@@ -0,0 +1,262 @@
++<?php
++
++namespace App\Filament\Pages;
++
++use App\Models\Admin;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Services\TransactionImportService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Forms;
++use Filament\Forms\Concerns\InteractsWithForms;
++use Filament\Forms\Contracts\HasForms;
++use Filament\Forms\Form;
++use Filament\Notifications\Notification;
++use Filament\Pages\Page;
++use Illuminate\Support\Facades\Auth;
++use Illuminate\Support\Facades\Storage;
++use Illuminate\Support\Str;
++use Throwable;
++
++class TransactionImport extends Page implements HasForms
++{
++    use InteractsWithForms;
++
++    protected static ?string $navigationIcon = 'heroicon-o-arrow-up-tray';
++
++    protected static ?string $navigationLabel = '流水导入';
++
++    protected static ?string $title = '流水批量导入';
++
++    protected static ?int $navigationSort = 17;
++
++    protected static string $view = 'filament.pages.transaction-import';
++
++    protected static ?string $slug = 'imports';
++
++    public ?array $data = [];
++
++    /**
++     * @var array<string, mixed>|null
++     */
++    public ?array $preview = null;
++
++    public ?string $importToken = null;
++
++    /**
++     * @var array<string, mixed>|null
++     */
++    public ?array $importResult = null;
++
++    public static function canAccess(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_IMPORTS);
++    }
++
++    public function mount(): void
++    {
++        $familyId = request()->integer('family_id');
++
++        $this->form->fill([
++            'family_id' => $familyId > 0 ? $familyId : null,
++            'csv_file' => null,
++        ]);
++    }
++
++    public function form(Form $form): Form
++    {
++        return $form
++            ->schema([
++                Forms\Components\Section::make('选择家庭并上传 CSV')
++                    ->description('导入为追加写入，不会对重复流水自动去重。CSV 支持 UTF-8/GBK 编码，文件不超过 2MB，最多 1000 行数据。')
++                    ->schema([
++                        Forms\Components\Select::make('family_id')
++                            ->label('家庭')
++                            ->options(fn (): array => Family::query()->orderBy('id')->pluck('name', 'id')->all())
++                            ->searchable()
++                            ->required()
++                            ->exists('families', 'id')
++                            ->validationMessages([
++                                'required' => '请选择家庭',
++                                'exists' => '所选家庭不存在',
++                            ]),
++                        Forms\Components\FileUpload::make('csv_file')
++                            ->label('CSV 文件')
++                            ->disk('local')
++                            ->directory('imports')
++                            ->maxSize(2048)
++                            ->helperText('表头字段：type, amount_yuan, account_name, category_name, member_email, occurred_at, note。错误行号对应 CSV 文件行号（表头为第 1 行）。')
++                            ->validationMessages([
++                                'required' => '请上传 CSV 文件',
++                                'max' => 'CSV 文件大小不能超过 2MB',
++                            ]),
++                    ])
++                    ->columns(2),
++            ])
++            ->statePath('data');
++    }
++
++    public function preview(): void
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_IMPORTS);
++        $this->resetErrorBag();
++        $this->preview = null;
++        $this->importToken = null;
++        $this->importResult = null;
++
++        $state = $this->form->getState();
++        $family = Family::query()->find((int) ($state['family_id'] ?? 0));
++
++        if ($family === null) {
++            $this->addError('data.family_id', '所选家庭不存在');
++
++            return;
++        }
++
++        $fileState = $state['csv_file'] ?? null;
++
++        if (is_array($fileState)) {
++            $fileState = reset($fileState);
++        }
++
++        $relativePath = is_string($fileState) ? ltrim($fileState, '/') : '';
++
++        if ($relativePath === '' || ! str_starts_with($relativePath, 'imports/') || str_contains($relativePath, '..')) {
++            $this->addError('data.csv_file', '请上传 CSV 文件');
++
++            return;
++        }
++
++        $disk = Storage::disk('local');
++
++        if (! $disk->exists($relativePath)) {
++            $this->addError('data.csv_file', '上传的 CSV 文件不存在，请重新上传');
++
++            return;
++        }
++
++        $analysis = TransactionImportService::analyzeFile($disk->path($relativePath), $family);
++
++        if (! $analysis['ok']) {
++            Notification::make()
++                ->danger()
++                ->title('预览失败')
++                ->body((string) ($analysis['message'] ?? 'CSV 文件解析失败，请检查文件格式'))
++                ->send();
++
++            return;
++        }
++
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        $token = (string) Str::uuid();
++        session()->put('transaction_import.'.$token, [
++            'path' => $relativePath,
++            'family_id' => (int) $family->id,
++            'admin_id' => (int) $admin->id,
++        ]);
++
++        $errors = [];
++
++        foreach ($analysis['rows'] as $row) {
++            if (! $row['valid']) {
++                $errors[] = [
++                    'line' => (int) $row['line'],
++                    'errors' => $row['errors'],
++                ];
++            }
++        }
++
++        $this->importToken = $token;
++        $this->preview = [
++            'family_id' => (int) $family->id,
++            'family_name' => (string) $family->name,
++            'file_name' => basename($relativePath),
++            'total' => (int) $analysis['total'],
++            'valid' => (int) $analysis['valid'],
++            'invalid' => (int) $analysis['invalid'],
++            'rows' => TransactionImportService::previewRows($analysis['rows']),
++            'errors' => $errors,
++        ];
++
++        Notification::make()
++            ->success()
++            ->title('预览完成')
++            ->body("共 {$analysis['total']} 行，可导入 {$analysis['valid']} 行，异常 {$analysis['invalid']} 行")
++            ->send();
++    }
++
++    public function confirmImport(): void
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_IMPORTS);
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        $token = (string) ($this->importToken ?? '');
++        $meta = $token !== '' ? session()->get('transaction_import.'.$token) : null;
++
++        if (! is_array($meta) || (int) ($meta['admin_id'] ?? 0) !== (int) $admin->id) {
++            Notification::make()->danger()->title('导入失败')->body('预览已失效，请重新上传并预览')->send();
++
++            return;
++        }
++
++        $family = Family::query()->find((int) ($meta['family_id'] ?? 0));
++        $relativePath = (string) ($meta['path'] ?? '');
++        $disk = Storage::disk('local');
++
++        if (
++            $family === null
++            || $relativePath === ''
++            || ! str_starts_with($relativePath, 'imports/')
++            || str_contains($relativePath, '..')
++            || ! $disk->exists($relativePath)
++        ) {
++            Notification::make()->danger()->title('导入失败')->body('预览已失效，请重新上传并预览')->send();
++
++            return;
++        }
++
++        try {
++            $result = TransactionImportService::import(
++                $family,
++                $admin,
++                $disk->path($relativePath),
++                request()->ip(),
++            );
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('导入失败')->body($e->getMessage())->send();
++
++            return;
++        } catch (Throwable $e) {
++            Notification::make()->danger()->title('导入失败')->body('导入失败，请稍后重试')->send();
++
++            return;
++        }
++
++        session()->forget('transaction_import.'.$token);
++
++        try {
++            $disk->delete($relativePath);
++        } catch (Throwable $e) {
++            // 清理临时文件失败不影响导入结果
++        }
++
++        $this->preview = null;
++        $this->importToken = null;
++        $this->importResult = [
++            'family_name' => (string) $family->name,
++            'total' => (int) $result['total'],
++            'success' => (int) $result['success'],
++            'failed' => (int) $result['failed'],
++            'error_report_file' => $result['error_report_file'],
++        ];
++
++        Notification::make()
++            ->success()
++            ->title('导入完成')
++            ->body("成功 {$result['success']} 行，失败 {$result['failed']} 行")
++            ->send();
++    }
++}
+diff --git a/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php b/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
+index cdb2415..2e4f59e 100644
+--- a/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
++++ b/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
+@@ -8,6 +8,7 @@
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Models\FamilyMember;
+ use App\Modules\Family\Services\FamilyService;
++use App\Modules\Ledger\Services\CategoryMaintenanceService;
+ use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\Labels;
+@@ -16,6 +17,7 @@
+ use Filament\Notifications\Notification;
+ use Filament\Resources\Pages\ViewRecord;
+ use Illuminate\Support\Facades\Auth;
++use Illuminate\Support\HtmlString;
+ use Illuminate\Validation\Rules\Exists;
+ 
+ class ViewFamily extends ViewRecord
+@@ -30,6 +32,60 @@ protected function getHeaderActions(): array
+                 ->icon('heroicon-o-pencil-square')
+                 ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::BOOKKEEPING))
+                 ->url(fn (Family $record): string => AdminBookkeeping::getUrl(['family_id' => $record->getKey()])),
++            Actions\Action::make('archiveUnusedCategories')
++                ->label('归档未使用分类')
++                ->icon('heroicon-o-archive-box')
++                ->color('warning')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
++                ->requiresConfirmation()
++                ->modalHeading('归档未使用分类')
++                ->modalDescription('仅归档无流水、无预算的分类，不会删除分类，也不影响已有流水/预算的分类。确认批量归档？')
++                ->modalSubmitActionLabel('确认归档')
++                ->form([
++                    Forms\Components\Placeholder::make('unused_categories')
++                        ->label('将被归档的分类')
++                        ->content(function (Family $record): HtmlString {
++                            $categories = CategoryMaintenanceService::unusedCategories($record);
++
++                            if ($categories->isEmpty()) {
++                                return new HtmlString('<div>暂无未使用分类，无需归档。</div>');
++                            }
++
++                            $items = '';
++
++                            foreach ($categories as $category) {
++                                $items .= '<li>'.e((string) $category->name)
++                                    .'（'.e(Labels::categoryType($category->type))
++                                    .'，ID: '.(int) $category->id.'）</li>';
++                            }
++
++                            return new HtmlString(
++                                '<div>共 '.$categories->count().' 个分类将被归档：</div><ul>'.$items.'</ul>'
++                            );
++                        }),
++                ])
++                ->action(function (Family $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
++                    $admin = Auth::guard('admin')->user();
++                    abort_unless($admin instanceof Admin, 403);
++
++                    $result = CategoryMaintenanceService::archiveUnused($record, $admin, request()->ip());
++
++                    if ($result['count'] === 0) {
++                        Notification::make()
++                            ->warning()
++                            ->title('暂无可归档分类')
++                            ->body('当前没有无流水且无预算的未归档分类')
++                            ->send();
++
++                        return;
++                    }
++
++                    Notification::make()
++                        ->success()
++                        ->title('已批量归档 '.$result['count'].' 个未使用分类')
++                        ->send();
++                }),
+             Actions\Action::make('disable')
+                 ->label('停用家庭')
+                 ->icon('heroicon-o-no-symbol')
+diff --git a/server/app/Http/Controllers/Admin/ImportController.php b/server/app/Http/Controllers/Admin/ImportController.php
+new file mode 100644
+index 0000000..be08d4c
+--- /dev/null
++++ b/server/app/Http/Controllers/Admin/ImportController.php
+@@ -0,0 +1,45 @@
++<?php
++
++namespace App\Http\Controllers\Admin;
++
++use App\Http\Controllers\Controller;
++use App\Modules\Ledger\Services\TransactionImportService;
++use App\Support\AdminPermissions;
++use App\Support\CsvExport;
++use Illuminate\Support\Facades\Storage;
++use Symfony\Component\HttpFoundation\BinaryFileResponse;
++use Symfony\Component\HttpFoundation\StreamedResponse;
++
++class ImportController extends Controller
++{
++    public function template(): StreamedResponse
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_IMPORTS);
++
++        return CsvExport::download(
++            'transaction-import-template.csv',
++            TransactionImportService::TEMPLATE_HEADERS,
++            [],
++        );
++    }
++
++    public function errorReport(string $file): BinaryFileResponse
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_IMPORTS);
++
++        if (preg_match('/^[A-Za-z0-9_\-]+\.csv$/', $file) !== 1) {
++            abort(404);
++        }
++
++        $relativePath = TransactionImportService::ERROR_REPORT_DIRECTORY.'/'.$file;
++        $disk = Storage::disk('local');
++
++        if (! $disk->exists($relativePath)) {
++            abort(404);
++        }
++
++        return response()->download($disk->path($relativePath), 'transaction-import-errors-'.date('Ymd').'.csv', [
++            'Content-Type' => 'text/csv; charset=UTF-8',
++        ]);
++    }
++}
+diff --git a/server/app/Modules/Ledger/Services/CategoryMaintenanceService.php b/server/app/Modules/Ledger/Services/CategoryMaintenanceService.php
+new file mode 100644
+index 0000000..c8751a9
+--- /dev/null
++++ b/server/app/Modules/Ledger/Services/CategoryMaintenanceService.php
+@@ -0,0 +1,107 @@
++<?php
++
++namespace App\Modules\Ledger\Services;
++
++use App\Models\Admin;
++use App\Modules\Budget\Models\Budget;
++use App\Modules\Family\Models\Family;
++use App\Modules\Family\Services\AuditLogService;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\Transaction;
++use Illuminate\Database\Eloquent\Collection;
++use Illuminate\Support\Facades\DB;
++
++class CategoryMaintenanceService
++{
++    public const AUDIT_ACTION = 'category.batch_archive_by_admin';
++
++    /**
++     * 查询家庭中未使用（无流水、无预算）且未归档的分类。
++     *
++     * @return Collection<int, Category>
++     */
++    public static function unusedCategories(Family $family): Collection
++    {
++        $usedCategoryIds = Transaction::withTrashed()
++            ->where('family_id', (int) $family->id)
++            ->whereNotNull('category_id')
++            ->distinct()
++            ->pluck('category_id')
++            ->map(fn ($id): int => (int) $id)
++            ->all();
++
++        $budgetCategoryIds = Budget::query()
++            ->where('family_id', (int) $family->id)
++            ->whereNotNull('category_id')
++            ->distinct()
++            ->pluck('category_id')
++            ->map(fn ($id): int => (int) $id)
++            ->all();
++
++        $excludedIds = array_values(array_unique(array_merge($usedCategoryIds, $budgetCategoryIds)));
++
++        $query = Category::query()
++            ->where('family_id', (int) $family->id)
++            ->where('archived', false)
++            ->orderBy('sort')
++            ->orderBy('id');
++
++        if ($excludedIds !== []) {
++            $query->whereNotIn('id', $excludedIds);
++        }
++
++        return $query->get();
++    }
++
++    /**
++     * 批量归档未使用分类（不删除分类，不触碰有流水/预算的分类）。
++     *
++     * @return array{count: int, category_ids: array<int, int>, categories: array<int, array{id: int, name: string, type: string}>}
++     */
++    public static function archiveUnused(Family $family, Admin $admin, ?string $ip = null): array
++    {
++        return DB::transaction(function () use ($family, $admin, $ip): array {
++            $categories = self::unusedCategories($family);
++            $ids = [];
++            $summary = [];
++
++            foreach ($categories as $category) {
++                $ids[] = (int) $category->id;
++                $summary[] = [
++                    'id' => (int) $category->id,
++                    'name' => (string) $category->name,
++                    'type' => (string) $category->type,
++                ];
++            }
++
++            if ($ids !== []) {
++                Category::query()
++                    ->where('family_id', (int) $family->id)
++                    ->whereIn('id', $ids)
++                    ->where('archived', false)
++                    ->update(['archived' => true]);
++            }
++
++            AuditLogService::recordAdmin(
++                $admin,
++                self::AUDIT_ACTION,
++                'family',
++                (int) $family->id,
++                [
++                    'family_id' => (int) $family->id,
++                    'archived_count' => count($ids),
++                    'category_ids' => $ids,
++                    'categories' => $summary,
++                ],
++                (int) $family->id,
++                $ip,
++            );
++
++            return [
++                'count' => count($ids),
++                'category_ids' => $ids,
++                'categories' => $summary,
++            ];
++        });
++    }
++}
+diff --git a/server/app/Modules/Ledger/Services/TransactionImportService.php b/server/app/Modules/Ledger/Services/TransactionImportService.php
+new file mode 100644
+index 0000000..e07d74d
+--- /dev/null
++++ b/server/app/Modules/Ledger/Services/TransactionImportService.php
+@@ -0,0 +1,573 @@
++<?php
++
++namespace App\Modules\Ledger\Services;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Family\Models\FamilyMember;
++use App\Modules\Family\Services\AuditLogService;
++use App\Modules\Ledger\Models\Account;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\Transaction;
++use App\Support\ApiResponse;
++use App\Support\BusinessException;
++use App\Support\DateHelper;
++use App\Support\Money;
++use Illuminate\Support\Collection;
++use Illuminate\Support\Facades\Storage;
++use Illuminate\Support\Str;
++use Throwable;
++
++class TransactionImportService
++{
++    public const MAX_FILE_SIZE = 2 * 1024 * 1024;
++
++    public const MAX_ROWS = 1000;
++
++    public const PREVIEW_LIMIT = 50;
++
++    public const AUDIT_ACTION = 'transaction.import_by_admin';
++
++    public const ERROR_REPORT_DIRECTORY = 'import-reports';
++
++    public const TEMPLATE_HEADERS = [
++        'type',
++        'amount_yuan',
++        'account_name',
++        'category_name',
++        'member_email',
++        'occurred_at',
++        'note',
++    ];
++
++    /**
++     * 解析并校验 CSV 文件（不写任何业务数据）。
++     *
++     * @return array{
++     *     ok: bool,
++     *     message: ?string,
++     *     rows: array<int, array<string, mixed>>,
++     *     total: int,
++     *     valid: int,
++     *     invalid: int
++     * }
++     */
++    public static function analyzeFile(string $absolutePath, Family $family): array
++    {
++        try {
++            if (! is_file($absolutePath) || ! is_readable($absolutePath)) {
++                return self::fileError('CSV 文件不存在或无法读取');
++            }
++
++            $size = @filesize($absolutePath);
++
++            if ($size === false) {
++                return self::fileError('CSV 文件不存在或无法读取');
++            }
++
++            if ($size > self::MAX_FILE_SIZE) {
++                return self::fileError('CSV 文件大小不能超过 2MB');
++            }
++
++            if ($size === 0) {
++                return self::fileError('CSV 文件为空');
++            }
++
++            $raw = @file_get_contents($absolutePath);
++
++            if ($raw === false || trim($raw) === '') {
++                return self::fileError('CSV 文件为空');
++            }
++
++            $content = self::toUtf8($raw);
++
++            if ($content === null) {
++                return self::fileError('CSV 文件编码无法识别，请使用 UTF-8 或 GBK 编码');
++            }
++
++            $handle = fopen('php://temp', 'r+');
++
++            if ($handle === false) {
++                return self::fileError('CSV 文件解析失败，请检查文件格式');
++            }
++
++            fwrite($handle, $content);
++            rewind($handle);
++
++            $headerRecord = fgetcsv($handle, 0, ',', '"', '');
++
++            if ($headerRecord === false || $headerRecord === [null]) {
++                fclose($handle);
++
++                return self::fileError('CSV 文件缺少表头');
++            }
++
++            $headers = array_map(
++                fn ($value): string => strtolower(trim((string) $value)),
++                $headerRecord,
++            );
++            $headers[0] = ltrim($headers[0], "\xEF\xBB\xBF");
++
++            $missing = array_values(array_diff(self::TEMPLATE_HEADERS, $headers));
++
++            if ($missing !== []) {
++                fclose($handle);
++
++                return self::fileError('CSV 表头缺少列：'.implode('、', $missing));
++            }
++
++            $indexes = [];
++
++            foreach (self::TEMPLATE_HEADERS as $column) {
++                $indexes[$column] = (int) array_search($column, $headers, true);
++            }
++
++            $rawRows = [];
++            $lineNumber = 1;
++
++            while (($record = fgetcsv($handle, 0, ',', '"', '')) !== false) {
++                $lineNumber++;
++
++                if ($record === [null]) {
++                    continue;
++                }
++
++                if (count($record) === 1 && trim((string) $record[0]) === '') {
++                    continue;
++                }
++
++                $data = [];
++
++                foreach (self::TEMPLATE_HEADERS as $column) {
++                    $index = $indexes[$column];
++                    $data[$column] = isset($record[$index]) ? trim((string) $record[$index]) : '';
++                }
++
++                $rawRows[] = [
++                    'line' => $lineNumber,
++                    'data' => $data,
++                ];
++
++                if (count($rawRows) > self::MAX_ROWS) {
++                    fclose($handle);
++
++                    return self::fileError('CSV 数据行数不能超过 1000 行（当前文件超过上限）');
++                }
++            }
++
++            fclose($handle);
++
++            if ($rawRows === []) {
++                return self::fileError('CSV 文件中没有可导入的数据行');
++            }
++
++            $accounts = Account::query()
++                ->where('family_id', (int) $family->id)
++                ->orderBy('id')
++                ->get()
++                ->groupBy(fn (Account $account): string => trim((string) $account->name));
++
++            $categories = Category::query()
++                ->where('family_id', (int) $family->id)
++                ->orderBy('id')
++                ->get()
++                ->groupBy(fn (Category $category): string => trim((string) $category->name));
++
++            $memberIds = FamilyMember::query()
++                ->where('family_id', (int) $family->id)
++                ->pluck('user_id')
++                ->map(fn ($id): int => (int) $id)
++                ->unique()
++                ->values()
++                ->all();
++
++            $members = User::query()
++                ->whereIn('id', $memberIds)
++                ->get()
++                ->filter(fn (User $user): bool => $user->email !== null && trim((string) $user->email) !== '')
++                ->keyBy(fn (User $user): string => mb_strtolower(trim((string) $user->email)));
++
++            $rows = [];
++
++            foreach ($rawRows as $rawRow) {
++                $validation = self::validateRow($rawRow['data'], $accounts, $categories, $members);
++
++                $rows[] = [
++                    'line' => $rawRow['line'],
++                    'data' => $rawRow['data'],
++                    'valid' => $validation['valid'],
++                    'errors' => $validation['errors'],
++                    'resolved' => $validation['resolved'],
++                ];
++            }
++
++            $invalidCount = count(array_filter($rows, fn (array $row): bool => ! $row['valid']));
++
++            return [
++                'ok' => true,
++                'message' => null,
++                'rows' => $rows,
++                'total' => count($rows),
++                'valid' => count($rows) - $invalidCount,
++                'invalid' => $invalidCount,
++            ];
++        } catch (Throwable $e) {
++            return self::fileError('CSV 文件解析失败，请检查文件格式');
++        }
++    }
++
++    /**
++     * 逐行导入流水（追加写入，不做重复流水去重），复用 TransactionService::createByAdmin。
++     *
++     * @return array{
++     *     total: int,
++     *     success: int,
++     *     failed: int,
++     *     failures: array<int, array<string, mixed>>,
++     *     error_report_file: ?string
++     * }
++     */
++    public static function import(Family $family, Admin $admin, string $absolutePath, ?string $ip = null): array
++    {
++        $analysis = self::analyzeFile($absolutePath, $family);
++
++        if (! $analysis['ok']) {
++            throw new BusinessException(
++                ApiResponse::CODE_INVALID_PARAM,
++                (string) ($analysis['message'] ?? 'CSV 文件解析失败，请检查文件格式'),
++                422,
++            );
++        }
++
++        $success = 0;
++        $failures = [];
++
++        foreach ($analysis['rows'] as $row) {
++            $data = $row['data'];
++
++            if (! $row['valid'] || $row['resolved'] === null) {
++                $failures[] = [
++                    'line' => (int) $row['line'],
++                    'data' => $data,
++                    'reason' => implode('；', $row['errors']),
++                ];
++
++                continue;
++            }
++
++            $resolved = $row['resolved'];
++
++            try {
++                TransactionService::createByAdmin(
++                    $family,
++                    (int) $resolved['member_id'],
++                    [
++                        'type' => $resolved['type'],
++                        'amount_cents' => (int) $resolved['amount_cents'],
++                        'account_id' => (int) $resolved['account_id'],
++                        'category_id' => (int) $resolved['category_id'],
++                        'occurred_at' => $resolved['occurred_at'],
++                        'note' => $resolved['note'],
++                    ],
++                    $ip,
++                );
++                $success++;
++            } catch (BusinessException $e) {
++                $failures[] = [
++                    'line' => (int) $row['line'],
++                    'data' => $data,
++                    'reason' => $e->getMessage(),
++                ];
++            } catch (Throwable $e) {
++                $failures[] = [
++                    'line' => (int) $row['line'],
++                    'data' => $data,
++                    'reason' => '导入失败，请稍后重试',
++                ];
++            }
++        }
++
++        $errorReportFile = $failures !== [] ? self::writeErrorReport($failures) : null;
++
++        AuditLogService::recordAdmin(
++            $admin,
++            self::AUDIT_ACTION,
++            'family',
++            (int) $family->id,
++            [
++                'family_id' => (int) $family->id,
++                'total_rows' => (int) $analysis['total'],
++                'success_count' => $success,
++                'failed_count' => count($failures),
++                'error_report_file' => $errorReportFile,
++            ],
++            (int) $family->id,
++            $ip,
++        );
++
++        return [
++            'total' => (int) $analysis['total'],
++            'success' => $success,
++            'failed' => count($failures),
++            'failures' => $failures,
++            'error_report_file' => $errorReportFile,
++        ];
++    }
++
++    /**
++     * 将 CSV 缩略预览数据（前 50 行）。
++     *
++     * @param  array<int, array<string, mixed>>  $rows
++     * @return array<int, array<string, mixed>>
++     */
++    public static function previewRows(array $rows): array
++    {
++        return array_map(fn (array $row): array => [
++            'line' => (int) $row['line'],
++            'data' => $row['data'],
++            'valid' => (bool) $row['valid'],
++            'errors' => $row['errors'],
++        ], array_slice($rows, 0, self::PREVIEW_LIMIT));
++    }
++
++    /**
++     * @return array{ok: false, message: string, rows: array<int, mixed>, total: int, valid: int, invalid: int}
++     */
++    private static function fileError(string $message): array
++    {
++        return [
++            'ok' => false,
++            'message' => $message,
++            'rows' => [],
++            'total' => 0,
++            'valid' => 0,
++            'invalid' => 0,
++        ];
++    }
++
++    private static function toUtf8(string $raw): ?string
++    {
++        if (str_starts_with($raw, "\xEF\xBB\xBF")) {
++            $raw = substr($raw, 3);
++        }
++
++        if (self::isUtf8($raw)) {
++            return $raw;
++        }
++
++        try {
++            $converted = function_exists('mb_convert_encoding')
++                ? @mb_convert_encoding($raw, 'UTF-8', 'GB18030')
++                : (function_exists('iconv') ? @iconv('GB18030', 'UTF-8//IGNORE', $raw) : false);
++
++            if (is_string($converted) && $converted !== '' && self::isUtf8($converted)) {
++                return $converted;
++            }
++        } catch (Throwable $e) {
++            return null;
++        }
++
++        return null;
++    }
++
++    private static function isUtf8(string $value): bool
++    {
++        if (function_exists('mb_check_encoding')) {
++            return mb_check_encoding($value, 'UTF-8');
++        }
++
++        return preg_match('//u', $value) === 1;
++    }
++
++    /**
++     * @param  array<string, string>  $data
++     * @param  Collection<string, Collection<int, Account>>  $accounts
++     * @param  Collection<string, Collection<int, Category>>  $categories
++     * @param  Collection<string, User>  $members
++     * @return array{valid: bool, errors: array<int, string>, resolved: ?array<string, mixed>}
++     */
++    private static function validateRow(array $data, Collection $accounts, Collection $categories, Collection $members): array
++    {
++        $errors = [];
++
++        $type = strtolower(trim((string) ($data['type'] ?? '')));
++
++        if (! in_array($type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)) {
++            $errors[] = '收支类型无效，仅支持 income 或 expense';
++        }
++
++        $amountRaw = trim((string) ($data['amount_yuan'] ?? ''));
++        $amountCents = Money::toCents($amountRaw);
++
++        if ($amountRaw === '') {
++            $errors[] = '金额不能为空';
++        } elseif ($amountCents === null) {
++            $errors[] = '金额格式不正确，最多保留两位小数';
++        } elseif ($amountCents <= 0) {
++            $errors[] = '金额必须大于 0';
++        }
++
++        $accountName = trim((string) ($data['account_name'] ?? ''));
++        $account = null;
++
++        if ($accountName === '') {
++            $errors[] = '账户名称不能为空';
++        } else {
++            $accountCandidates = $accounts->get($accountName);
++
++            if ($accountCandidates === null || $accountCandidates->isEmpty()) {
++                $errors[] = '账户不存在或不属于所选家庭';
++            } elseif ($accountCandidates->count() > 1) {
++                $errors[] = '账户名称不唯一，请先区分账户名称';
++            } else {
++                $account = $accountCandidates->first();
++
++                if ($account->archived) {
++                    $errors[] = '账户已归档，无法使用';
++                    $account = null;
++                }
++            }
++        }
++
++        $categoryName = trim((string) ($data['category_name'] ?? ''));
++        $category = null;
++
++        if ($categoryName === '') {
++            $errors[] = '分类名称不能为空';
++        } else {
++            $categoryCandidates = $categories->get($categoryName);
++
++            if ($categoryCandidates === null || $categoryCandidates->isEmpty()) {
++                $errors[] = '分类不存在或不属于所选家庭';
++            } else {
++                $matching = $categoryCandidates->filter(
++                    fn (Category $item): bool => $item->type === $type,
++                );
++
++                if ($matching->count() > 1) {
++                    $errors[] = '分类名称不唯一，请先区分分类名称';
++                } elseif ($matching->count() === 1) {
++                    $category = $matching->first();
++
++                    if ($category->archived) {
++                        $errors[] = '分类已归档，无法使用';
++                        $category = null;
++                    }
++                } else {
++                    $first = $categoryCandidates->first();
++
++                    if ($first !== null && $first->archived) {
++                        $errors[] = '分类已归档，无法使用';
++                    } elseif (in_array($type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)) {
++                        $errors[] = '分类类型与收支类型不一致';
++                    }
++                }
++            }
++        }
++
++        $memberEmail = trim((string) ($data['member_email'] ?? ''));
++        $member = null;
++
++        if ($memberEmail === '') {
++            $errors[] = '成员邮箱不能为空';
++        } else {
++            $member = $members->get(mb_strtolower($memberEmail));
++
++            if ($member === null) {
++                $errors[] = '成员不存在或不属于所选家庭';
++            }
++        }
++
++        $occurredRaw = trim((string) ($data['occurred_at'] ?? ''));
++        $occurredAt = null;
++
++        if ($occurredRaw === '') {
++            $errors[] = '发生时间不能为空';
++        } else {
++            try {
++                $occurredAt = DateHelper::parse($occurredRaw);
++
++                if ($occurredAt->gt(now())) {
++                    $errors[] = '发生时间不能晚于当前时间';
++                    $occurredAt = null;
++                }
++            } catch (Throwable $e) {
++                $errors[] = '发生时间格式不正确';
++                $occurredAt = null;
++            }
++        }
++
++        $note = trim((string) ($data['note'] ?? ''));
++
++        if (mb_strlen($note) > 500) {
++            $errors[] = '备注不能超过 500 个字符';
++        }
++
++        $valid = $errors === [];
++
++        return [
++            'valid' => $valid,
++            'errors' => $errors,
++            'resolved' => $valid && $account !== null && $category !== null && $member !== null && $occurredAt !== null && $amountCents !== null
++                ? [
++                    'type' => $type,
++                    'amount_cents' => $amountCents,
++                    'account_id' => (int) $account->id,
++                    'category_id' => (int) $category->id,
++                    'member_id' => (int) $member->id,
++                    'occurred_at' => $occurredAt->format('Y-m-d H:i:s'),
++                    'note' => $note !== '' ? $note : null,
++                ]
++                : null,
++        ];
++    }
++
++    /**
++     * @param  array<int, array<string, mixed>>  $failures
++     */
++    private static function writeErrorReport(array $failures): ?string
++    {
++        try {
++            $handle = fopen('php://temp', 'r+');
++
++            if ($handle === false) {
++                return null;
++            }
++
++            fwrite($handle, "\xEF\xBB\xBF");
++            fputcsv($handle, array_merge(self::TEMPLATE_HEADERS, ['line', 'error']), ',', '"', '');
++
++            foreach ($failures as $failure) {
++                $data = $failure['data'];
++
++                $row = [];
++
++                foreach (self::TEMPLATE_HEADERS as $column) {
++                    $row[] = (string) ($data[$column] ?? '');
++                }
++
++                $row[] = (string) $failure['line'];
++                $row[] = (string) $failure['reason'];
++
++                fputcsv($handle, $row, ',', '"', '');
++            }
++
++            rewind($handle);
++            $content = stream_get_contents($handle);
++            fclose($handle);
++
++            if ($content === false) {
++                return null;
++            }
++
++            $fileName = 'import-errors-'.now()->format('YmdHis').'-'.Str::lower(Str::random(8)).'.csv';
++            $relativePath = self::ERROR_REPORT_DIRECTORY.'/'.$fileName;
++            $written = Storage::disk('local')->put($relativePath, $content);
++
++            return $written === false ? null : $fileName;
++        } catch (Throwable $e) {
++            return null;
++        }
++    }
++}
+diff --git a/server/app/Providers/Filament/AdminPanelProvider.php b/server/app/Providers/Filament/AdminPanelProvider.php
+index 512d2b0..01515b2 100644
+--- a/server/app/Providers/Filament/AdminPanelProvider.php
++++ b/server/app/Providers/Filament/AdminPanelProvider.php
+@@ -6,6 +6,7 @@
+ use App\Filament\Pages\Analytics;
+ use App\Filament\Pages\ReportExport;
+ use App\Filament\Pages\SystemHealth;
++use App\Filament\Pages\TransactionImport;
+ use App\Filament\Widgets\AnalyticsOverview;
+ use App\Filament\Widgets\RecentAuditLogs;
+ use App\Filament\Widgets\RecentFamilies;
+@@ -46,6 +47,7 @@ public function panel(Panel $panel): Panel
+                 AdminBookkeeping::class,
+                 ReportExport::class,
+                 SystemHealth::class,
++                TransactionImport::class,
+             ])
+             ->widgets([
+                 StatsOverview::class,
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index 5bee77e..a505105 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -33,6 +33,7 @@ class AdminPermissions
+     public const VIEW_SYSTEM = 'system.view';
+     public const MANAGE_FAILED_JOBS = 'system.failed_jobs.manage';
+     public const MANAGE_DATA_REQUESTS = 'data_requests.manage';
++    public const MANAGE_IMPORTS = 'imports.manage';
+ 
+     /**
+      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+@@ -64,6 +65,7 @@ class AdminPermissions
+             self::MANAGE_HELP_ARTICLES,
+             self::VIEW_ANALYTICS,
+             self::MANAGE_DATA_REQUESTS,
++            self::MANAGE_IMPORTS,
+         ],
+         Admin::ROLE_FINANCE => [
+             self::DASHBOARD,
+diff --git a/server/resources/views/filament/pages/transaction-import.blade.php b/server/resources/views/filament/pages/transaction-import.blade.php
+new file mode 100644
+index 0000000..b0cd544
+--- /dev/null
++++ b/server/resources/views/filament/pages/transaction-import.blade.php
+@@ -0,0 +1,130 @@
++<x-filament-panels::page>
++    @php
++        $cardStyle = 'border: 1px solid rgba(0,0,0,.08); border-radius: 12px; padding: 16px; background: #fff;';
++        $thStyle = 'text-align: left; padding: 6px 8px; border-bottom: 1px solid rgba(0,0,0,.1); font-size: 12px; color: #374151;';
++        $tdStyle = 'padding: 6px 8px; border-bottom: 1px solid rgba(0,0,0,.06); font-size: 12px; vertical-align: top;';
++    @endphp
++
++    <div class="alert" style="border: 1px solid #f59e0b; background: #fffbeb; color: #92400e; border-radius: 10px; padding: 12px 16px;">
++        <strong>重要提示：</strong>导入为<strong>追加写入</strong>，不会对重复流水自动去重，请先预览确认后再导入。
++    </div>
++
++    <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: 12px 0;">
++        <a class="fi-btn" href="{{ route('admin.imports.template') }}"
++           style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(0,0,0,.15); background: #fff; color: #111827; text-decoration: none; font-size: 14px;">
++            下载 CSV 模板
++        </a>
++    </div>
++
++    <x-filament-panels::form wire:submit="preview">
++        {{ $this->form }}
++
++        <div class="flex items-center gap-3">
++            <x-filament::button type="submit" icon="heroicon-o-eye">
++                预览前 50 行
++            </x-filament::button>
++        </div>
++    </x-filament-panels::form>
++
++    @if ($preview !== null)
++        <div style="{{ $cardStyle }}">
++            <div style="display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px;">
++                <div>
++                    <div style="font-size: 15px; font-weight: 600;">预览结果</div>
++                    <div style="font-size: 13px; color: #6b7280; margin-top: 4px;">
++                        家庭：{{ $preview['family_name'] }} · 文件：{{ $preview['file_name'] }} ·
++                        共 {{ $preview['total'] }} 行，可导入 {{ $preview['valid'] }} 行，异常 {{ $preview['invalid'] }} 行
++                    </div>
++                </div>
++                <div>
++                    <button type="button" wire:click="confirmImport"
++                            wire:confirm="确认导入？导入为追加写入，不会对重复流水自动去重。"
++                            wire:loading.attr="disabled"
++                            style="padding: 8px 16px; border-radius: 8px; background: #14532d; color: #fff; font-size: 14px; cursor: pointer; border: none;">
++                        确认导入
++                    </button>
++                </div>
++            </div>
++
++            <div style="font-size: 12px; color: #6b7280; margin-bottom: 8px;">
++                以下展示前 50 行预览（错误行号对应 CSV 文件行号，表头为第 1 行）。
++            </div>
++
++            <div style="overflow-x: auto;">
++                <table style="width: 100%; border-collapse: collapse;">
++                    <thead>
++                    <tr>
++                        <th style="{{ $thStyle }}">行号</th>
++                        <th style="{{ $thStyle }}">状态</th>
++                        <th style="{{ $thStyle }}">type</th>
++                        <th style="{{ $thStyle }}">amount_yuan</th>
++                        <th style="{{ $thStyle }}">account_name</th>
++                        <th style="{{ $thStyle }}">category_name</th>
++                        <th style="{{ $thStyle }}">member_email</th>
++                        <th style="{{ $thStyle }}">occurred_at</th>
++                        <th style="{{ $thStyle }}">note</th>
++                        <th style="{{ $thStyle }}">错误原因</th>
++                    </tr>
++                    </thead>
++                    <tbody>
++                    @foreach ($preview['rows'] as $row)
++                        <tr>
++                            <td style="{{ $tdStyle }}">{{ $row['line'] }}</td>
++                            <td style="{{ $tdStyle }}">
++                                @if ($row['valid'])
++                                    <span style="color: #166534;">可导入</span>
++                                @else
++                                    <span style="color: #b91c1c;">异常</span>
++                                @endif
++                            </td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['type'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['amount_yuan'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['account_name'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['category_name'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['member_email'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['occurred_at'] }}</td>
++                            <td style="{{ $tdStyle }}">{{ $row['data']['note'] }}</td>
++                            <td style="{{ $tdStyle }}; color: #b91c1c;">
++                                {{ $row['valid'] ? '—' : implode('；', $row['errors']) }}
++                            </td>
++                        </tr>
++                    @endforeach
++                    </tbody>
++                </table>
++            </div>
++
++            @if (! empty($preview['errors']))
++                <div style="margin-top: 16px;">
++                    <div style="font-size: 14px; font-weight: 600; color: #b91c1c; margin-bottom: 6px;">
++                        错误汇总（共 {{ count($preview['errors']) }} 行有错误）
++                    </div>
++                    <ul style="margin: 0; padding-left: 18px; font-size: 13px; color: #7f1d1d;">
++                        @foreach ($preview['errors'] as $error)
++                            <li>第 {{ $error['line'] }} 行：{{ implode('；', $error['errors']) }}</li>
++                        @endforeach
++                    </ul>
++                </div>
++            @endif
++        </div>
++    @endif
++
++    @if ($importResult !== null)
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 8px;">导入结果</div>
++            <div style="font-size: 14px;">
++                家庭：{{ $importResult['family_name'] }} ·
++                共 {{ $importResult['total'] }} 行 ·
++                成功 <strong style="color: #166534;">{{ $importResult['success'] }}</strong> 行 ·
++                失败 <strong style="color: #b91c1c;">{{ $importResult['failed'] }}</strong> 行
++            </div>
++            @if (! empty($importResult['error_report_file']))
++                <div style="margin-top: 12px;">
++                    <a class="fi-btn" href="{{ route('admin.imports.error-report', ['file' => $importResult['error_report_file']]) }}"
++                       style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid rgba(0,0,0,.15); background: #fff; color: #111827; text-decoration: none; font-size: 14px;">
++                        下载失败行 CSV 错误报告
++                    </a>
++                </div>
++            @endif
++        </div>
++    @endif
++</x-filament-panels::page>
+diff --git a/server/routes/web.php b/server/routes/web.php
+index 356cf1a..63e5b89 100644
+--- a/server/routes/web.php
++++ b/server/routes/web.php
+@@ -1,5 +1,7 @@
+ <?php
+ 
++use App\Http\Controllers\Admin\ImportController as AdminImportController;
++use App\Http\Middleware\RestrictAdminIp;
+ use App\Modules\Portal\Http\Controllers\AccountController as PortalAccountController;
+ use App\Modules\Portal\Http\Controllers\AnnouncementController as PortalAnnouncementController;
+ use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
+@@ -98,4 +100,12 @@
+     });
+ });
+ 
++// 平台运营端文件下载（导入模板与错误报告，guard: admin）
++Route::prefix('admin/imports')->name('admin.imports.')->middleware(['auth:admin', RestrictAdminIp::class])->group(function () {
++    Route::get('/template', [AdminImportController::class, 'template'])->name('template');
++    Route::get('/error-report/{file}', [AdminImportController::class, 'errorReport'])
++        ->where('file', '[A-Za-z0-9_\-]+\.csv')
++        ->name('error-report');
++});
++
+ // 平台运营端由 Filament 面板提供（AdminPanelProvider，路径 /admin，guard: admin）
+diff --git a/server/tests/Feature/BatchToolsTest.php b/server/tests/Feature/BatchToolsTest.php
+new file mode 100644
+index 0000000..69b0676
+--- /dev/null
++++ b/server/tests/Feature/BatchToolsTest.php
+@@ -0,0 +1,485 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Pages\TransactionImport;
++use App\Filament\Resources\FamilyResource\Pages\ViewFamily;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Budget\Models\Budget;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Ledger\Services\CategoryMaintenanceService;
++use App\Modules\Ledger\Services\TransactionImportService;
++use App\Support\AdminPermissions;
++use Filament\Facades\Filament;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Http\UploadedFile;
++use Illuminate\Support\Facades\Storage;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class BatchToolsTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    protected function tearDown(): void
++    {
++        Storage::disk('local')->deleteDirectory('imports');
++        Storage::disk('local')->deleteDirectory('import-reports');
++
++        parent::tearDown();
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'batch'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "batch-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function makePortalUser(string $name, string $email): User
++    {
++        return User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => 'user-secret-123',
++        ]);
++    }
++
++    private function resetAuth(): void
++    {
++        $this->flushSession();
++        $this->app['auth']->forgetGuards();
++    }
++
++    /**
++     * @param  array<int, array<int, string>>  $rows
++     */
++    private function csvContent(array $rows, string $encoding = 'UTF-8'): string
++    {
++        $lines = [implode(',', TransactionImportService::TEMPLATE_HEADERS)];
++
++        foreach ($rows as $row) {
++            $lines[] = implode(',', array_map(fn ($value): string => $this->csvEscape((string) $value), $row));
++        }
++
++        $content = implode("\n", $lines)."\n";
++
++        if (strtoupper($encoding) !== 'UTF-8') {
++            $content = (string) mb_convert_encoding($content, $encoding, 'UTF-8');
++        }
++
++        return $content;
++    }
++
++    private function csvEscape(string $value): string
++    {
++        if (str_contains($value, ',') || str_contains($value, '"') || str_contains($value, "\n")) {
++            return '"'.str_replace('"', '""', $value).'"';
++        }
++
++        return $value;
++    }
++
++    private function uploadCsv(string $content, string $filename = 'import.csv'): UploadedFile
++    {
++        return UploadedFile::fake()->createWithContent($filename, $content);
++    }
++
++    public function test_imports_permissions_matrix(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'perm-super');
++        $operator = $this->makeAdmin(Admin::ROLE_OPERATOR, 'perm-operator');
++        $finance = $this->makeAdmin(Admin::ROLE_FINANCE, 'perm-finance');
++        $readOnly = $this->makeAdmin(Admin::ROLE_READ_ONLY, 'perm-readonly');
++
++        $this->assertTrue(AdminPermissions::allows($super, AdminPermissions::MANAGE_IMPORTS));
++        $this->assertTrue(AdminPermissions::allows($operator, AdminPermissions::MANAGE_IMPORTS));
++        $this->assertFalse(AdminPermissions::allows($finance, AdminPermissions::MANAGE_IMPORTS));
++        $this->assertFalse(AdminPermissions::allows($readOnly, AdminPermissions::MANAGE_IMPORTS));
++
++        foreach ([$super, $operator] as $admin) {
++            $this->resetAuth();
++            $this->actingAs($admin, 'admin');
++            $this->get('/admin/imports')->assertOk()->assertSee('流水批量导入');
++        }
++
++        foreach ([$finance, $readOnly] as $admin) {
++            $this->resetAuth();
++            $this->actingAs($admin, 'admin');
++            $this->get('/admin/imports')
++                ->assertForbidden()
++                ->assertSee('无权限执行此操作');
++            $this->get(route('admin.imports.template'))->assertForbidden();
++        }
++
++        // 模板下载
++        $this->resetAuth();
++        $this->actingAs($operator, 'admin');
++        $templateResponse = $this->get(route('admin.imports.template'));
++        $templateResponse->assertOk();
++        $templateContent = $templateResponse->streamedContent();
++        $this->assertStringContainsString(
++            'type,amount_yuan,account_name,category_name,member_email,occurred_at,note',
++            $templateContent,
++        );
++    }
++
++    public function test_guest_and_portal_user_cannot_access_imports(): void
++    {
++        $this->get('/admin/imports')->assertRedirect(route('filament.admin.auth.login'));
++        $this->get(route('admin.imports.template'))->assertRedirect(route('filament.admin.auth.login'));
++
++        $portalUser = $this->makePortalUser('门户用户', 'batch-portal@example.com');
++        $this->actingAs($portalUser, 'web');
++        $this->get('/admin/imports')->assertRedirect(route('filament.admin.auth.login'));
++    }
++
++    public function test_csv_preview_validates_rows_without_writing_to_database(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'preview');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('家庭所有者', 'batch-owner@example.com');
++        $family = $this->createFamilyAs($owner, '导入测试家庭');
++        $this->createAccount($family, '现金账户');
++        $archivedAccount = $this->createAccount($family, '旧账户');
++        $archivedAccount->update(['archived' => true]);
++        $this->createCategory($family, '餐饮', Category::TYPE_EXPENSE);
++        $this->createCategory($family, '工资', Category::TYPE_INCOME);
++        $archivedCategory = $this->createCategory($family, '旧分类', Category::TYPE_EXPENSE);
++        $archivedCategory->update(['archived' => true]);
++
++        $now = now()->subDay()->format('Y-m-d H:i:s');
++        $future = now()->addDay()->format('Y-m-d H:i:s');
++
++        $csv = $this->csvContent([
++            ['expense', '25.50', '现金账户', '餐饮', $owner->email, $now, '午餐'],
++            ['expense', '0', '现金账户', '餐饮', $owner->email, $now, '金额为零'],
++            ['expense', '10', '旧账户', '餐饮', $owner->email, $now, '归档账户'],
++            ['expense', '10', '现金账户', '工资', $owner->email, $now, '分类类型不一致'],
++            ['expense', '10', '现金账户', '餐饮', 'nobody@example.com', $now, '非家庭成员'],
++            ['expense', '10', '现金账户', '餐饮', $owner->email, $future, '未来时间'],
++            ['expense', '10', '现金账户', '旧分类', $owner->email, $now, '归档分类'],
++            ['expense', '10', '不存在账户', '餐饮', $owner->email, $now, '账户不存在'],
++            ['transfer', '10', '现金账户', '餐饮', $owner->email, $now, '无效类型'],
++            ['expense', '12.345', '现金账户', '餐饮', $owner->email, $now, '金额格式错误'],
++            ['expense', '10', '现金账户', '不存在分类', $owner->email, $now, '分类不存在'],
++        ]);
++
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv($csv))
++            ->call('preview')
++            ->assertHasNoErrors()
++            ->assertNotified('预览完成')
++            ->assertSet('preview.total', 11)
++            ->assertSet('preview.valid', 1)
++            ->assertSet('preview.invalid', 10)
++            ->assertSee('金额必须大于 0')
++            ->assertSee('账户已归档，无法使用')
++            ->assertSee('分类类型与收支类型不一致')
++            ->assertSee('成员不存在或不属于所选家庭')
++            ->assertSee('发生时间不能晚于当前时间')
++            ->assertSee('分类已归档，无法使用')
++            ->assertSee('账户不存在或不属于所选家庭')
++            ->assertSee('收支类型无效，仅支持 income 或 expense')
++            ->assertSee('金额格式不正确，最多保留两位小数')
++            ->assertSee('分类不存在或不属于所选家庭')
++            ->assertSee('第 3 行')
++            ->assertSee('第 10 行');
++
++        // 预览不写业务库
++        $this->assertDatabaseCount('transactions', 0);
++        $this->assertDatabaseCount('audit_logs', 0);
++    }
++
++    public function test_csv_preview_supports_gbk_and_file_level_validation(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'encoding');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('编码用户', 'gbk-owner@example.com');
++        $family = $this->createFamilyAs($owner, '编码家庭');
++        $this->createAccount($family, '现金');
++        $this->createCategory($family, '餐饮', Category::TYPE_EXPENSE);
++
++        $gbkCsv = $this->csvContent([
++            ['expense', '18.80', '现金', '餐饮', $owner->email, now()->subHour()->format('Y-m-d H:i:s'), '中文备注'],
++        ], 'GBK');
++
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv($gbkCsv, 'gbk-import.csv'))
++            ->call('preview')
++            ->assertHasNoErrors()
++            ->assertSet('preview.valid', 1)
++            ->assertSet('preview.invalid', 0)
++            ->assertSee('中文备注');
++
++        // 表头缺失
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv("foo,bar\n1,2\n"))
++            ->call('preview')
++            ->assertNotified('预览失败')
++            ->assertSet('preview', null);
++
++        // 超过 1000 行上限
++        $rows = [];
++        for ($i = 0; $i < 1001; $i++) {
++            $rows[] = ['expense', '1.00', '现金', '餐饮', $owner->email, now()->subHour()->format('Y-m-d H:i:s'), '第'.$i.'行'];
++        }
++        $tooManyCsv = $this->csvContent($rows);
++
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv($tooManyCsv))
++            ->call('preview')
++            ->assertNotified('预览失败')
++            ->assertSet('preview', null);
++
++        // 1000 行边界允许解析
++        $tempFile = tempnam(sys_get_temp_dir(), 'import-csv-');
++        file_put_contents($tempFile, $this->csvContent(array_slice($rows, 0, 1000)));
++        $analysis = TransactionImportService::analyzeFile($tempFile, $family);
++        @unlink($tempFile);
++        $this->assertTrue($analysis['ok']);
++        $this->assertSame(1000, $analysis['total']);
++
++        // 超过 2MB
++        $bigFile = tempnam(sys_get_temp_dir(), 'import-big-');
++        file_put_contents($bigFile, str_repeat('a', TransactionImportService::MAX_FILE_SIZE + 1));
++        $bigAnalysis = TransactionImportService::analyzeFile($bigFile, $family);
++        @unlink($bigFile);
++        $this->assertFalse($bigAnalysis['ok']);
++        $this->assertStringContainsString('2MB', (string) $bigAnalysis['message']);
++    }
++
++    public function test_valid_csv_import_appends_transactions_and_writes_audit(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'import-valid');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('导入用户', 'valid-import@example.com');
++        $family = $this->createFamilyAs($owner, '合法导入家庭');
++        $account = $this->createAccount($family, '现金');
++        $expenseCategory = $this->createCategory($family, '餐饮', Category::TYPE_EXPENSE);
++        $incomeCategory = $this->createCategory($family, '工资', Category::TYPE_INCOME);
++        $occurredAt = now()->subDay()->format('Y-m-d H:i:s');
++
++        // 两行完全相同的流水，验证追加写入不去重
++        $csv = $this->csvContent([
++            ['expense', '10.50', '现金', '餐饮', $owner->email, $occurredAt, '午餐'],
++            ['expense', '10.50', '现金', '餐饮', $owner->email, $occurredAt, '午餐'],
++            ['income', '20.00', '现金', '工资', $owner->email, $occurredAt, '报销'],
++        ]);
++
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv($csv))
++            ->call('preview')
++            ->assertSet('preview.valid', 3)
++            ->call('confirmImport')
++            ->assertNotified('导入完成')
++            ->assertSet('importResult.success', 3)
++            ->assertSet('importResult.failed', 0)
++            ->assertSet('importResult.error_report_file', null);
++
++        $this->assertDatabaseCount('transactions', 3);
++        $this->assertDatabaseHas('transactions', [
++            'family_id' => $family->id,
++            'account_id' => $account->id,
++            'category_id' => $expenseCategory->id,
++            'member_id' => $owner->id,
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 1050,
++            'note' => '午餐',
++        ]);
++        $this->assertDatabaseHas('transactions', [
++            'family_id' => $family->id,
++            'category_id' => $incomeCategory->id,
++            'type' => Transaction::TYPE_INCOME,
++            'amount_cents' => 2000,
++            'note' => '报销',
++        ]);
++
++        $audit = \App\Modules\Family\Models\AuditLog::query()
++            ->where('action', 'transaction.import_by_admin')
++            ->first();
++        $this->assertNotNull($audit);
++        $this->assertSame($admin->id, $audit->admin_id);
++        $this->assertSame($family->id, $audit->family_id);
++        $this->assertSame($family->id, $audit->target_id);
++        $this->assertSame($family->id, $audit->changes['family_id']);
++        $this->assertSame(3, $audit->changes['success_count']);
++        $this->assertSame(0, $audit->changes['failed_count']);
++    }
++
++    public function test_partial_import_generates_error_report_with_download_permission(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'import-partial');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('部分导入用户', 'partial-import@example.com');
++        $family = $this->createFamilyAs($owner, '部分导入家庭');
++        $this->createAccount($family, '现金');
++        $this->createCategory($family, '餐饮', Category::TYPE_EXPENSE);
++        $occurredAt = now()->subDay()->format('Y-m-d H:i:s');
++
++        $csv = $this->csvContent([
++            ['expense', '30.00', '现金', '餐饮', $owner->email, $occurredAt, '正常行'],
++            ['expense', '0', '现金', '餐饮', $owner->email, $occurredAt, '零金额行'],
++            ['expense', '12.00', '不存在账户', '餐饮', $owner->email, $occurredAt, '错误账户行'],
++        ]);
++
++        Livewire::test(TransactionImport::class)
++            ->set('data.family_id', $family->id)
++            ->set('data.csv_file', $this->uploadCsv($csv))
++            ->call('preview')
++            ->assertSet('preview.valid', 1)
++            ->assertSet('preview.invalid', 2)
++            ->call('confirmImport')
++            ->assertNotified('导入完成')
++            ->assertSet('importResult.success', 1)
++            ->assertSet('importResult.failed', 2);
++
++        $this->assertDatabaseCount('transactions', 1);
++
++        $audit = \App\Modules\Family\Models\AuditLog::query()
++            ->where('action', 'transaction.import_by_admin')
++            ->firstOrFail();
++        $this->assertSame(1, $audit->changes['success_count']);
++        $this->assertSame(2, $audit->changes['failed_count']);
++
++        $errorFile = $audit->changes['error_report_file'];
++        $this->assertNotNull($errorFile);
++
++        $relativePath = TransactionImportService::ERROR_REPORT_DIRECTORY.'/'.$errorFile;
++        $this->assertTrue(Storage::disk('local')->exists($relativePath));
++
++        $reportResponse = $this->get(route('admin.imports.error-report', ['file' => $errorFile]));
++        $reportResponse->assertOk();
++        $reportContent = (string) file_get_contents($reportResponse->getFile()->getPathname());
++        $this->assertStringContainsString('金额必须大于 0', $reportContent);
++        $this->assertStringContainsString('账户不存在或不属于所选家庭', $reportContent);
++        $this->assertStringContainsString('错误账户行', $reportContent);
++        $this->assertStringContainsString(',3,', $reportContent);
++
++        // finance / read_only 无权限下载错误报告
++        $finance = $this->makeAdmin(Admin::ROLE_FINANCE, 'error-report-finance');
++        $this->resetAuth();
++        $this->actingAs($finance, 'admin');
++        $this->get(route('admin.imports.error-report', ['file' => $errorFile]))->assertForbidden();
++
++        // 不存在的报告返回 404
++        $this->resetAuth();
++        $this->actingAs($admin, 'admin');
++        $this->get(route('admin.imports.error-report', ['file' => 'not-exists.csv']))->assertNotFound();
++    }
++
++    public function test_batch_archive_unused_categories_preview_and_audit(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'archive');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('归档用户', 'archive-owner@example.com');
++        $family = $this->createFamilyAs($owner, '归档测试家庭');
++        $account = $this->createAccount($family, '现金');
++
++        $unusedA = $this->createCategory($family, '未使用分类甲', Category::TYPE_EXPENSE);
++        $unusedB = $this->createCategory($family, '未使用分类乙', Category::TYPE_INCOME);
++        $usedByTransaction = $this->createCategory($family, '有流水分类', Category::TYPE_EXPENSE);
++        $usedByBudget = $this->createCategory($family, '有预算分类', Category::TYPE_EXPENSE);
++        $alreadyArchived = $this->createCategory($family, '已归档分类', Category::TYPE_EXPENSE);
++        $alreadyArchived->update(['archived' => true]);
++
++        Transaction::create([
++            'family_id' => $family->id,
++            'account_id' => $account->id,
++            'category_id' => $usedByTransaction->id,
++            'member_id' => $owner->id,
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 1000,
++            'occurred_at' => now()->subDay(),
++            'note' => '已有流水',
++            'created_by' => $owner->id,
++            'updated_by' => $owner->id,
++        ]);
++
++        Budget::create([
++            'family_id' => $family->id,
++            'period' => now()->format('Y-m'),
++            'scope' => Budget::SCOPE_CATEGORY,
++            'category_id' => $usedByBudget->id,
++            'amount_cents' => 50000,
++        ]);
++
++        // 其他家庭的未使用分类不受影响
++        $otherOwner = $this->makePortalUser('其他用户', 'archive-other@example.com');
++        $otherFamily = $this->createFamilyAs($otherOwner, '其他家庭');
++        $otherUnused = $this->createCategory($otherFamily, '其他家庭分类', Category::TYPE_EXPENSE);
++
++        $unusedNames = CategoryMaintenanceService::unusedCategories($family)
++            ->pluck('name')
++            ->all();
++        $this->assertSame(['未使用分类甲', '未使用分类乙'], $unusedNames);
++
++        // 预览弹窗显示待归档分类，不写库
++        Livewire::test(ViewFamily::class, ['record' => $family->getRouteKey()])
++            ->mountAction('archiveUnusedCategories')
++            ->assertSee('未使用分类甲')
++            ->assertSee('未使用分类乙')
++            ->assertSee('共 2 个分类将被归档')
++            ->assertDontSee('有流水分类')
++            ->assertDontSee('有预算分类');
++
++        $this->assertFalse((bool) $unusedA->fresh()->archived);
++        $this->assertSame(0, \App\Modules\Family\Models\AuditLog::query()->where('action', CategoryMaintenanceService::AUDIT_ACTION)->count());
++
++        $totalCategoriesBefore = Category::query()->count();
++
++        // 确认批量归档
++        Livewire::test(ViewFamily::class, ['record' => $family->getRouteKey()])
++            ->callAction('archiveUnusedCategories')
++            ->assertNotified();
++
++        $this->assertTrue((bool) $unusedA->fresh()->archived);
++        $this->assertTrue((bool) $unusedB->fresh()->archived);
++        $this->assertFalse((bool) $usedByTransaction->fresh()->archived);
++        $this->assertFalse((bool) $usedByBudget->fresh()->archived);
++        $this->assertTrue((bool) $alreadyArchived->fresh()->archived);
++        $this->assertFalse((bool) $otherUnused->fresh()->archived);
++
++        // 不删除分类
++        $this->assertSame($totalCategoriesBefore, Category::query()->count());
++        $this->assertDatabaseCount('transactions', 1);
++        $this->assertDatabaseCount('budgets', 1);
++
++        $audit = \App\Modules\Family\Models\AuditLog::query()
++            ->where('action', CategoryMaintenanceService::AUDIT_ACTION)
++            ->firstOrFail();
++        $this->assertSame($admin->id, $audit->admin_id);
++        $this->assertSame($family->id, $audit->family_id);
++        $this->assertSame($family->id, $audit->target_id);
++        $this->assertSame(2, $audit->changes['archived_count']);
++        $this->assertEqualsCanonicalizing(
++            [$unusedA->id, $unusedB->id],
++            $audit->changes['category_ids'],
++        );
++    }
++}
