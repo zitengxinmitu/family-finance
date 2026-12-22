@@ -66,6 +66,8 @@ class ViewFamily extends ViewRecord
                 ->label('转让创建者')
                 ->icon('heroicon-o-arrows-right-left')
                 ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                ->requiresConfirmation()
+                ->modalDescription('转让后新创建者将成为家庭创建者，原创建者保留管理员角色，确认转让？')
                 ->form([
                     Forms\Components\Select::make('user_id')
                         ->label('新创建者')

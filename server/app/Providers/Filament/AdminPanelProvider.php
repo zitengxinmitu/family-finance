@@ -54,6 +54,7 @@ class AdminPanelProvider extends PanelProvider
                 RecentAuditLogs::class,
             ])
             ->middleware([
+                \App\Http\Middleware\RestrictAdminIp::class,
                 EncryptCookies::class,
                 AddQueuedCookiesToResponse::class,
                 StartSession::class,

@@ -24,6 +24,7 @@ class EditAdmin extends EditRecord
                 ->label('重置密码')
                 ->icon('heroicon-o-key')
                 ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_ADMINS))
+                ->requiresConfirmation()
                 ->form([
                     Forms\Components\TextInput::make('password')
                         ->label('新密码')
@@ -45,6 +46,7 @@ class EditAdmin extends EditRecord
                         ]),
                 ])
                 ->modalHeading('重置管理员密码')
+                ->modalDescription('重置后请将新密码安全告知该管理员，确认重置？')
                 ->action(function (Admin $record, array $data): void {
                     $actor = AdminPermissions::current();
                     abort_unless($actor instanceof Admin, 403);

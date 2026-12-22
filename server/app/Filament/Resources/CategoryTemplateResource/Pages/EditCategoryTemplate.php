@@ -17,6 +17,9 @@ class EditCategoryTemplate extends EditRecord
         return [
             Actions\DeleteAction::make()
                 ->label('删除')
+                ->requiresConfirmation()
+                ->modalHeading('删除分类模板')
+                ->modalDescription('删除后模板将从模板列表移除，不影响已有家庭分类，确认删除？')
                 ->visible(fn (CategoryTemplate $record): bool => CategoryTemplateResource::canDelete($record))
                 ->using(function (CategoryTemplate $record): void {
                     AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);

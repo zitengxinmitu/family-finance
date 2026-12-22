@@ -17,6 +17,9 @@ class EditHelpArticle extends EditRecord
         return [
             Actions\DeleteAction::make()
                 ->label('删除')
+                ->requiresConfirmation()
+                ->modalHeading('删除帮助文章')
+                ->modalDescription('删除后该帮助文章将无法恢复，确认删除？')
                 ->visible(fn (HelpArticle $record): bool => HelpArticleResource::canDelete($record))
                 ->using(function (HelpArticle $record): void {
                     AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);

@@ -147,6 +147,7 @@ class UserResource extends Resource
                     ->label('重置密码')
                     ->icon('heroicon-o-key')
                     ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                    ->requiresConfirmation()
                     ->form([
                         Forms\Components\TextInput::make('password')
                             ->label('新密码')

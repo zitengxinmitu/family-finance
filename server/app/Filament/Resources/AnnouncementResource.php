@@ -219,6 +219,9 @@ class AnnouncementResource extends Resource
                     }),
                 Tables\Actions\DeleteAction::make()
                     ->label('删除')
+                    ->requiresConfirmation()
+                    ->modalHeading('删除公告')
+                    ->modalDescription('删除后该公告将无法恢复，确认删除？')
                     ->visible(fn (Announcement $record): bool => self::canDelete($record))
                     ->using(function (Announcement $record): void {
                         AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
