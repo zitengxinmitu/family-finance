@@ -6,10 +6,18 @@
 
 - PHP **8.5**（`composer.json` 为 `"php": "^8.5"`，`config.platform.php` 为 `"8.5"`）
 - Composer 2.x
-- MySQL 8.x / MariaDB 10.6+（本地也可用 SQLite 跑测试）
+- MySQL **5.7.8+**（最低 5.7.x；`JSON` 列要求 5.7.8+）或 **MySQL 8.x**；本地也可用 SQLite 跑测试
 - 微信小程序 AppID / AppSecret（本地可留空，未配置时登录接口返回明确业务错误）
 
 > 注意：Laravel 11 官方声明支持 PHP >= 8.2；本项目按要求固定 PHP 8.5，首次 `composer install` 如遇依赖对 8.5 的兼容限制，请以实际安装报错为准评估，不要自行降级 PHP 约束。
+
+### MySQL 版本兼容性
+
+- 兼容范围：MySQL 5.7.8+ 与 8.x。**推荐使用 MySQL 8.0 或 8.4 LTS**；MySQL 5.7 已于 2023-10-21 EOL，仅建议遗留环境过渡使用。
+- 字符集固定为 `utf8mb4` + `utf8mb4_unicode_ci`（见 `config/database.php`），不使用 MySQL 8.0 的 0900 系列默认排序规则（5.7 不支持）。
+- 迁移与查询未使用 5.7 不支持的语法（CHECK 约束、表达式默认值、函数索引、不可见列、`RENAME COLUMN`、窗口函数、CTE、`JSON_TABLE`、`FOR SHARE`、`SKIP LOCKED`、`NOWAIT` 等）；`GROUP BY` 查询兼容 `ONLY_FULL_GROUP_BY`。
+- 5.7 需使用 InnoDB `DYNAMIC` 行格式并开启 `innodb_large_prefix`（5.7.7+ 默认开启），所有 utf8mb4 索引均在 3072 字节限制内。
+- 5.7 与 8.x 在默认排序规则、`TIMESTAMP` 隐式默认行为和默认认证插件上存在差异；5.7 环境建议在 `my.cnf` 显式设置 `utf8mb4_unicode_ci`、`explicit_defaults_for_timestamp = 1` 与 `default-time-zone = '+08:00'`（8.0+ 的 `explicit_defaults_for_timestamp` 默认已为 ON，时区仍需按部署环境确认）。
 
 ## 本地启动
 

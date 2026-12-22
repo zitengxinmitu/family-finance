@@ -24,7 +24,7 @@ family-finance-repo/
 
 ## 后端启动（server/）
 
-环境要求：PHP 8.5、Composer 2.x、MySQL 8.x / MariaDB 10.6+（测试可用 SQLite 内存库）。
+环境要求：PHP 8.5、Composer 2.x、MySQL 5.7.8+ 或 8.x（测试可用 SQLite 内存库）。MySQL 5.7 已 EOL，生产推荐 8.0 或 8.4 LTS；统一使用 `utf8mb4` + `utf8mb4_unicode_ci`。
 
 ```bash
 cd server
