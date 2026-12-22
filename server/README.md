@@ -1,0 +1,216 @@
+# 家族记账系统（Family Finance）
+
+微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表）。采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。
+
+## 环境要求
+
+- PHP **8.5**（`composer.json` 为 `"php": "^8.5"`，`config.platform.php` 为 `"8.5"`）
+- Composer 2.x
+- MySQL 8.x / MariaDB 10.6+（本地也可用 SQLite 跑测试）
+- 微信小程序 AppID / AppSecret（本地可留空，未配置时登录接口返回明确业务错误）
+
+> 注意：Laravel 11 官方声明支持 PHP >= 8.2；本项目按要求固定 PHP 8.5，首次 `composer install` 如遇依赖对 8.5 的兼容限制，请以实际安装报错为准评估，不要自行降级 PHP 约束。
+
+## 本地启动
+
+```bash
+# 1. 安装依赖（生成 vendor/ 并执行 package:discover）
+composer install
+
+# 2. 创建环境配置并填写数据库 / 微信凭据（微信可留空）
+cp .env.example .env
+
+# 3. 生成应用密钥
+php artisan key:generate
+
+# 4. 执行迁移（创建全部业务表，不含种子数据）
+php artisan migrate
+
+# 5. 启动本地开发服务
+php artisan serve
+```
+
+健康检查：
+
+```bash
+curl http://127.0.0.1:8000/api/v1/health
+# {"code":0,"message":"ok","data":{"status":"ok"}}
+```
+
+运行测试：
+
+```bash
+php artisan test
+```
+
+> 当前生成环境没有 PHP / Composer，**所有代码与 Feature 测试均未实际运行验证**；请在具备 PHP 8.5 与依赖的本地/CI 环境执行 `composer install` 与 `php artisan test` 后再上线联调。
+
+## 统一约定
+
+### 响应格式
+
+```json
+{"code": 0, "message": "ok", "data": {}}
+```
+
+### 错误码
+
+| code | 含义 | 典型 HTTP 状态 |
+| --- | --- | --- |
+| 0 | 成功 | 200 / 201 |
+| 10001 | 参数校验失败 | 422 |
+| 10003 | 未登录 / 登录失效 | 401 |
+| 20001 | 资源不存在 | 404 |
+| 30001 | 无权限（非家庭成员 / 角色不足） | 403 |
+| 40001 | 业务规则冲突（最后一名管理员、删除被引用、邀请码失效、未配置微信等） | 400 / 409 / 501 |
+| 50000 | 服务器内部错误 | 500 |
+
+### 金额与时间
+
+- 所有金额字段均为**整数分**（`*_cents`），不使用浮点数。
+- 时间字段输出 ISO8601 带时区偏移（`+08:00`），应用时区默认 `Asia/Shanghai`。
+- 请求中的 `occurred_at` 可传 ISO8601 或 `Y-m-d H:i:s`。
+
+### 鉴权与角色
+
+- 使用 Laravel Sanctum（`auth:sanctum`），登录后携带 `Authorization: Bearer <token>`。
+- 双层校验：**FormRequest::authorize()** 校验登录用户是否为该家庭成员；**Policy**（`FamilyPolicy` / `TransactionPolicy`）校验角色与资源归属。控制器在策略校验前再次调用 `FamilyAccess::memberOrFail()`，确保所有家庭维度接口先校验成员身份。
+- 角色权限：
+
+| 能力 | admin | bookkeeper | member |
+| --- | --- | --- | --- |
+| 查看家庭/成员/账户/分类/流水/预算/报表 | ✅ | ✅ | ✅ |
+| 创建/修改/删除账户、分类 | ✅ | ❌ | ❌ |
+| 创建流水 | ✅ | ✅ | ❌ |
+| 修改/删除流水 | ✅（他人记录写 audit_log） | 仅本人创建的记录 | ❌ |
+| 对账、预算设置/复制、邀请、成员管理、转让/解散 | ✅（转让/解散仅创建者） | ❌ | ❌ |
+| 上传附件 | ✅ | ✅ | ❌ |
+
+### 关键业务规则
+
+- **管理员保护**：家庭至少保留一名管理员，最后一名管理员不可降级/移除；创建者不可被移除，不可退出，仅创建者可转让/解散家庭；创建者必须保留管理员角色，转让时自动将新创建者提升为管理员。
+- **成员加入**：邀请码一次性使用、有有效期（默认 7 天）；重复使用/过期/已是成员返回 40001。
+- **账户余额** = `initial_balance_cents` + 流水汇总：
+  - 收入：`+amount_cents`
+  - 支出：`-amount_cents`
+  - 转账：转出账户 `-amount_cents`，转入账户 `+amount_cents`
+  - 退款：`+amount_cents`（负支出）
+  - 对账调整（adjustment）：按带符号差额 `amount_cents` 增减
+- **记账校验**：`amount_cents > 0`；账户/分类必须属于当前家庭；分类类型匹配（支出/退款→expense，收入→income）；转账必须提供不同的转入账户且不能带分类；退款必须带 `related_transaction_id` 且原流水为同家庭支出流水（未传分类时自动继承原支出分类）；`adjustment` 只能由对账接口生成。
+- **幂等**：`POST /families/{family}/transactions` 支持 `Idempotency-Key` 请求头（≤128 字符）。相同用户 + 相同 key + 相同参数返回首次结果（HTTP 200）；参数不一致返回 409/40001。
+- **对账**：仅管理员；按 `occurred_at` 时点计算账户应有余额，差额 `actual - computed` 非 0 时生成 `type=adjustment` 流水（金额带符号）；差额为 0 返回 409/40001。
+- **预算口径**：总预算与分类预算独立计算；转账与对账调整不计；退款按负支出冲减原分类（`used_cents = 支出 - 退款`）。`usage = used_cents / amount_cents`（预算为 0 时为 null），`exceeded = used_cents > amount_cents`。
+- **报表口径**：月度收入 = income 合计；月度支出 = expense - refund；结余 = 收入 - 支出；转账与调整不计入收支；`by_category` 输出净额（退款冲减原分类），`by_member` 按 `member_id`（用户 ID）汇总。
+- **删除保护**：账户/分类被流水（含软删除流水）或预算/子分类引用时返回 409/40001 并提示改为归档。
+- **审计**：管理员修改/删除他人流水、转让家庭、对账时写入 `audit_logs`（含变更前后快照、IP）。
+
+## 接口清单（前缀 `/api/v1`）
+
+### 认证与用户
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/health` | 健康检查，返回 `{"status":"ok"}` |
+| POST | `/auth/login` | 微信小程序登录 `{code}`：调用 `jscode2session`，新用户自动建 `user + user_identity(wechat_mp)`，返回 Sanctum token、用户信息与 families；未配置 `WECHAT_APPID/WECHAT_SECRET` 返回 400/40001 |
+| GET | `/me` | 当前用户信息与所属家庭列表 |
+| POST | `/auth/phone/bind` | 手机号绑定占位，固定返回 HTTP 501 / 40001（短信服务未接入） |
+
+### 家庭与成员
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/families` | 登录用户 | 我加入的家庭（含角色） |
+| POST | `/families` | 登录用户 | 创建家庭 `{name}`，创建者自动成为 admin |
+| POST | `/families/join` | 登录用户 | 凭邀请码加入 `{invite_code}` |
+| POST | `/families/{family}/invites` | admin | 生成邀请码 `{role, expires_in_days?}` |
+| GET | `/families/{family}/members` | 成员 | 成员列表 |
+| PATCH/PUT | `/families/{family}/members/{userId}` | admin | 修改成员角色 `{role}` |
+| DELETE | `/families/{family}/members/{userId}` | admin | 移除成员（创建者不可移除） |
+| DELETE | `/families/{family}/members/me` | 成员 | 主动退出家庭（创建者不可退出） |
+| POST | `/families/{family}/transfer` | 创建者 | 转让创建者身份 `{user_id}` |
+| DELETE | `/families/{family}` | 创建者 | 解散家庭（级联清理家庭数据） |
+
+### 账户与分类（嵌套在家庭下）
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/families/{family}/accounts` | 成员 | 账户列表，返回按流水计算的 `current_balance_cents`；可选 `archived=0/1` |
+| POST | `/families/{family}/accounts` | admin | 创建账户 `{name, type, initial_balance_cents?, archived?, sort?}` |
+| GET | `/families/{family}/accounts/{account}` | 成员 | 账户详情（含当前余额） |
+| PATCH/PUT | `/families/{family}/accounts/{account}` | admin | 修改账户（含归档） |
+| DELETE | `/families/{family}/accounts/{account}` | admin | 删除账户；被流水引用返回 409 并提示归档 |
+| GET | `/families/{family}/categories` | 成员 | 分类列表；可选 `type=expense/income`、`include_archived=1` |
+| POST | `/families/{family}/categories` | admin | 创建分类 `{type, name, parent_id?, icon?, sort?, archived?}` |
+| GET | `/families/{family}/categories/{category}` | 成员 | 分类详情 |
+| PATCH/PUT | `/families/{family}/categories/{category}` | admin | 修改分类 |
+| DELETE | `/families/{family}/categories/{category}` | admin | 删除分类；被流水/预算/子分类引用返回 409 并提示归档 |
+
+### 流水与对账
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/families/{family}/transactions` | 成员 | 筛选 `period=YYYY-MM`、`type`、`category_id`、`account_id`、`member_id`、`keyword`，分页 `page`、`per_page`（默认 20，最大 100） |
+| POST | `/families/{family}/transactions` | admin/bookkeeper | 创建流水（支持 `Idempotency-Key`），可带 `attachment_ids` |
+| GET | `/families/{family}/transactions/{transaction}` | 成员 | 流水详情（含附件） |
+| PATCH/PUT | `/families/{family}/transactions/{transaction}` | admin 或本人 bookkeeper | 修改流水；管理员改他人记录写 audit_log；交易类型不可修改 |
+| DELETE | `/families/{family}/transactions/{transaction}` | admin 或本人 bookkeeper | 软删除；管理员删他人记录写 audit_log |
+| POST | `/families/{family}/reconciliations` | admin | 对账 `{account_id, actual_balance_cents, occurred_at, note?}`，生成 adjustment 流水 |
+
+流水创建字段：`type`（expense/income/transfer/refund）、`amount_cents`、`account_id`、`to_account_id`（transfer 必填）、`category_id`、`member_id`（默认当前用户）、`occurred_at`、`note`、`related_transaction_id`（refund 必填）、`attachment_ids`。
+
+### 预算、报表与上传
+
+| 方法 | 路径 | 权限 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/budgets?family_id=&period=YYYY-MM` | 成员 | 预算列表，返回 `amount_cents / used_cents / remaining_cents / usage / exceeded` |
+| PUT | `/budgets` | admin | 设置预算 `{family_id, period, items:[{scope:'total'\|'category', category_id?, amount_cents}]}`（按 `family_id+period+scope+category_id` upsert） |
+| POST | `/budgets/copy` | admin | 复制预算 `{family_id, from_period, to_period}` |
+| GET | `/reports/monthly?family_id=&period=YYYY-MM` | 成员 | 收入/支出/结余、`by_category`、`by_member` |
+| GET | `/reports/budget-vs-actual?family_id=&period=YYYY-MM` | 成员 | 逐条预算对比：`amount_cents / actual_cents / usage / exceeded` |
+| POST | `/uploads` | admin/bookkeeper | multipart 上传（`family_id` + `file`），图片（jpg/jpeg/png/gif/webp）或 PDF，单文件 ≤10MB，返回 `{file_id, url, mime, size, original_name}` |
+
+> 说明：预算/报表/上传接口使用 `family_id` 参数定位家庭（与需求中的 `/budgets`、`/reports/*`、`/uploads` 路径一致），同样在 FormRequest 与 Policy 中校验家庭成员身份。
+
+## 上传与存储（local → OSS）
+
+- 默认使用 `FILESYSTEM_DISK=local`（根目录 `storage/app/private`），文件记录 `files` 表保存 `disk`、`path`、`mime`、`size`、`original_name`，URL 通过 `Storage::disk($file->disk)->url($file->path)` 生成。
+- 以后切换 OSS：在 `config/filesystems.php` 增加 `oss` 磁盘（需引入对应适配器依赖），设置环境变量 `FILESYSTEM_DISK=oss` 与相关凭据，并在磁盘配置中设置 `url`（或 CDN 域名）。历史文件仍按各自 `files.disk` 读取，无需迁移数据；本地开发如需直接访问 URL，可配置 `APP_URL` 或改用 `public` 磁盘。
+- 上传接口目前只做类型/大小校验与落盘，未做图片内容安全检测与病毒扫描。
+
+## 数据表
+
+`users`（改造：name/avatar/phone 唯一可空/password 可空）、`personal_access_tokens`、`families`、`user_identities`、`family_members`、`family_invites`、`accounts`、`categories`、`transactions`（软删除）、`files`、`transaction_attachment`、`budgets`、`audit_logs`、`idempotency_keys`。所有业务表均带 `family_id`，并建立外键与常用查询索引（详见 `database/migrations`）。
+
+## 模块目录说明
+
+| 模块 | 命名空间 | 职责 |
+| --- | --- | --- |
+| Auth | `App\Modules\Auth` | 微信登录、用户身份（`user_identity`）、Sanctum token |
+| Family | `App\Modules\Family` | 家庭、成员、邀请、角色与转让、审计日志 |
+| Ledger | `App\Modules\Ledger` | 账户、分类、流水、对账、附件上传、幂等 |
+| Budget | `App\Modules\Budget` | 预算设置、复制与执行汇总 |
+| Report | `App\Modules\Report` | 月度报表、预算执行对比 |
+| Notification | `App\Modules\Notification` | 通知（骨架占位，尚未实现） |
+
+共享基础类位于 `app/Support`（统一响应 `ApiResponse`、业务异常 `BusinessException`、时间工具 `DateHelper`、模型基类 `BaseModel`、家庭成员校验 `FamilyAccess`），FormRequest 基类位于 `app/Http/Requests/ApiRequest.php`。
+
+## 测试
+
+`tests/Feature` 包含：
+
+- `HealthTest`：健康检查响应
+- `AuthTest`：未配置微信登录错误、未认证 401、手机绑定 501、`/me`
+- `FamilyInviteRoleTest`：创建家庭/邀请/加入、member 只读、最后一名管理员与创建者保护、转让、退出、过期邀请
+- `TransactionPermissionTest`：member 只读、bookkeeper 仅改删本人流水、管理员改他人流水写 audit_log、校验规则、幂等键
+- `BudgetSummaryTest`：账户余额计算、预算汇总（总预算/分类预算、转账不计、退款冲减）、复制预算、月度报表、预算对比、对账调整
+
+测试使用 SQLite 内存库（见 `phpunit.xml`）与 `RefreshDatabase`。
+
+## 未完成项 / 边界
+
+- 微信登录需要真实 `WECHAT_APPID/WECHAT_SECRET` 才能联调；当前环境未做真实微信接口测试。
+- 手机号绑定（`POST /auth/phone/bind`）固定返回 501，未接入短信服务与 `phone` 绑定逻辑。
+- `Notification` 模块仅保留目录与说明，订阅消息推送未实现。
+- 附件删除时未清理物理文件（`files` 记录与磁盘文件生命周期未做回收）；上传未接入内容安全检测。
+- 邀请列表/撤销接口、报表导出、多币种、定期转账/自动记账等未在本次范围内。
+- 当前环境无 PHP/Composer，代码与测试**未实测**，需在本地/CI 执行 `composer install && php artisan test` 验证。

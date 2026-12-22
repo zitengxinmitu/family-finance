@@ -1,0 +1,94 @@
+.accounts__total {
+  padding: 36rpx 28rpx 32rpx;
+}
+
+.accounts__label {
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+.accounts__amount {
+  display: flex;
+  align-items: baseline;
+  margin-top: 10rpx;
+}
+
+.accounts__symbol {
+  font-size: 30rpx;
+  color: #1F2329;
+  margin-right: 6rpx;
+}
+
+.accounts__num {
+  font-size: 64rpx;
+  font-weight: 600;
+  color: #1F2329;
+  line-height: 1.1;
+}
+
+.accounts__hint {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.accounts__list {
+  margin-top: 24rpx;
+  padding: 4rpx 28rpx;
+}
+
+.account {
+  display: flex;
+  align-items: center;
+  padding: 26rpx 0;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.account:last-child {
+  border-bottom: none;
+}
+
+.account__icon {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 22rpx;
+  color: #FFFFFF;
+  font-size: 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.account__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+}
+
+.account__name {
+  display: block;
+  font-size: 28rpx;
+  color: #1F2329;
+}
+
+.account__type {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.account__balance {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.accounts__tip {
+  margin-top: 24rpx;
+  padding: 0 8rpx;
+  font-size: 22rpx;
+  color: #B4B9C0;
+}

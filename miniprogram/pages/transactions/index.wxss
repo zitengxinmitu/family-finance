@@ -1,0 +1,402 @@
+.flow {
+  padding-bottom: 180rpx;
+}
+
+.flow__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 24rpx 8rpx;
+}
+
+.flow__month {
+  display: flex;
+  align-items: center;
+}
+
+.flow__month-text {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.flow__caret {
+  font-size: 22rpx;
+  color: #8A9099;
+  margin-left: 8rpx;
+}
+
+.flow__filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 60rpx;
+  padding: 0 24rpx;
+  border-radius: 30rpx;
+  background: #FFFFFF;
+  font-size: 25rpx;
+  color: #1F2329;
+}
+
+.flow__filter--active {
+  color: #0E7490;
+  background: rgba(14, 116, 144, 0.08);
+}
+
+.flow__dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 50%;
+  background: #0E7490;
+  margin-left: 8rpx;
+}
+
+/* 月度合计 */
+.flow__summary {
+  display: flex;
+  align-items: center;
+  margin: 16rpx 24rpx 0;
+  padding: 24rpx 28rpx;
+  background: #FFFFFF;
+  border-radius: 24rpx;
+}
+
+.flow__sumcol {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.flow__sumcol:last-child {
+  padding-left: 24rpx;
+}
+
+.flow__vline {
+  width: 1rpx;
+  height: 48rpx;
+  background: #EEF0F2;
+}
+
+.flow__sumlabel {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.flow__sumval {
+  margin-top: 4rpx;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+/* 搜索 */
+.flow__search {
+  display: flex;
+  align-items: center;
+  margin: 16rpx 24rpx 0;
+  height: 76rpx;
+  padding: 0 22rpx;
+  background: #FFFFFF;
+  border-radius: 20rpx;
+}
+
+.flow__search-icon {
+  font-size: 30rpx;
+  color: #8A9099;
+  margin-right: 12rpx;
+}
+
+.flow__search-input {
+  flex: 1;
+  font-size: 26rpx;
+  color: #1F2329;
+}
+
+.flow__search-ph {
+  color: #C4C9D0;
+}
+
+.flow__search-clear {
+  width: 40rpx;
+  height: 40rpx;
+  border-radius: 50%;
+  background: #F2F3F5;
+  color: #8A9099;
+  font-size: 20rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 分组 */
+.group {
+  margin-top: 8rpx;
+}
+
+.group__head {
+  position: sticky;
+  top: 0;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 32rpx 12rpx;
+  background: #F7F8FA;
+}
+
+.group__date {
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
+.group__sum {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.group__list {
+  margin: 0 24rpx;
+  background: #FFFFFF;
+  border-radius: 24rpx;
+  overflow: hidden;
+}
+
+/* 左滑操作 */
+.swipe {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.swipe:last-child {
+  border-bottom: none;
+}
+
+.swipe__actions {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  z-index: 1;
+}
+
+.swipe__btn {
+  width: 132rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  font-size: 26rpx;
+}
+
+.swipe__btn--edit {
+  background: #0E7490;
+}
+
+.swipe__btn--del {
+  background: #F04438;
+}
+
+.swipe__body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  padding: 24rpx 28rpx;
+  background: #FFFFFF;
+  transition: transform 200ms ease;
+}
+
+.is-dragging .swipe__body {
+  transition: none;
+}
+
+.swipe__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+}
+
+.swipe__title {
+  display: flex;
+  align-items: center;
+}
+
+.swipe__name {
+  font-size: 28rpx;
+  color: #1F2329;
+  max-width: 240rpx;
+}
+
+.swipe__title .tag {
+  margin-left: 10rpx;
+}
+
+.swipe__sub {
+  display: block;
+  font-size: 22rpx;
+  color: #8A9099;
+  margin-top: 4rpx;
+  max-width: 360rpx;
+}
+
+.swipe__right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: 12rpx;
+  max-width: 260rpx;
+}
+
+.swipe__amount {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.swipe__meta {
+  font-size: 21rpx;
+  color: #8A9099;
+  margin-top: 4rpx;
+  max-width: 240rpx;
+}
+
+.flow__end {
+  padding: 32rpx 0 8rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #C4C9D0;
+}
+
+/* 悬浮新增 */
+.list-fab {
+  position: fixed;
+  right: 32rpx;
+  bottom: calc(48rpx + env(safe-area-inset-bottom));
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 46rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 12rpx 32rpx rgba(14, 116, 144, 0.28);
+  z-index: 20;
+  transition: transform 200ms ease;
+}
+
+.list-fab--active {
+  transform: scale(0.94);
+}
+
+/* 筛选抽屉 */
+.drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 95;
+  max-height: 82vh;
+  background: #FFFFFF;
+  border-radius: 32rpx 32rpx 0 0;
+  display: flex;
+  flex-direction: column;
+  transform: translateY(100%);
+  transition: transform 200ms ease;
+}
+
+.drawer--show {
+  transform: translateY(0);
+}
+
+.drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 28rpx 28rpx 8rpx;
+}
+
+.drawer__title {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.drawer__reset {
+  font-size: 25rpx;
+  color: #8A9099;
+}
+
+.drawer__body {
+  flex: 1;
+  max-height: 56vh;
+  padding: 0 28rpx;
+}
+
+.drawer__label {
+  display: block;
+  font-size: 23rpx;
+  color: #8A9099;
+  margin: 22rpx 0 12rpx;
+}
+
+.drawer__picker {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 84rpx;
+  padding: 0 22rpx;
+  background: #F7F8FA;
+  border-radius: 16rpx;
+  font-size: 27rpx;
+  color: #1F2329;
+}
+
+.cell__arrow {
+  color: #C4C9D0;
+  font-size: 28rpx;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.chip {
+  height: 62rpx;
+  line-height: 62rpx;
+  padding: 0 24rpx;
+  margin: 0 12rpx 12rpx 0;
+  border-radius: 31rpx;
+  background: #F7F8FA;
+  font-size: 24rpx;
+  color: #1F2329;
+  transition: background 200ms ease, color 200ms ease;
+}
+
+.chip--active {
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+  font-weight: 600;
+}
+
+.drawer__spacer {
+  height: 12rpx;
+}
+
+.drawer__foot {
+  display: flex;
+  padding: 20rpx 28rpx calc(20rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #EEF0F2;
+}
+
+.drawer__foot-btn {
+  flex: 1;
+}
+
+.drawer__foot-btn + .drawer__foot-btn {
+  margin-left: 20rpx;
+}

@@ -1,0 +1,32 @@
+<view class="page family">
+  <view class="container">
+    <text class="family__hint">切换家庭后，首页、流水、报表都会按新家庭重新统计。</text>
+
+    <view
+      class="card family__item {{item.id === currentId ? 'family__item--active' : ''}}"
+      wx:for="{{families}}"
+      wx:key="id"
+      data-id="{{item.id}}"
+      bindtap="onSwitch"
+    >
+      <view class="family__row">
+        <view class="family__badge" style="background: {{item.color}}">{{item.initial}}</view>
+        <view class="family__main">
+          <view class="family__name-row">
+            <text class="family__name ellipsis">{{item.name}}</text>
+            <text class="tag" wx:if="{{item.id === currentId}}">当前家庭</text>
+            <text class="tag tag--gray" wx:else>{{item.role_label}}</text>
+          </view>
+          <text class="family__meta">{{item.member_count}} 位成员 · 创建于 {{item.created_at}}</text>
+        </view>
+        <text class="family__check" wx:if="{{item.id === currentId}}">✓</text>
+      </view>
+    </view>
+
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+
+    <view class="family__tip">
+      创建家庭、邀请成员由后端接口负责，MVP 仅支持在已有家庭之间切换。
+    </view>
+  </view>
+</view>

@@ -1,0 +1,42 @@
+.empty {
+  padding: 72rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.empty__ring {
+  width: 104rpx;
+  height: 104rpx;
+  border-radius: 50%;
+  background: #F7F8FA;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty__mark {
+  font-size: 36rpx;
+  color: #C4C9D0;
+}
+
+.empty__text {
+  margin-top: 20rpx;
+  font-size: 26rpx;
+  color: #8A9099;
+}
+
+.empty__hint {
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #C4C9D0;
+}
+
+.empty__action {
+  margin-top: 24rpx;
+  padding: 14rpx 40rpx;
+  border-radius: 16rpx;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0E7490;
+  font-size: 26rpx;
+}

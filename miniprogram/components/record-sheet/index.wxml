@@ -1,0 +1,143 @@
+<!-- 记一笔：半屏弹层 + 自定义数字键盘 -->
+<view class="mask {{visible ? 'mask--show' : ''}}" bindtap="onClose" catchtouchmove="noop"></view>
+
+<view class="sheet {{visible ? 'sheet--show' : ''}}">
+  <!-- 顶栏：类型切换 -->
+  <view class="sheet__head">
+    <view class="tabs">
+      <view
+        class="tabs__item {{type === item.key ? 'tabs__item--active' : ''}}"
+        wx:for="{{typeTabs}}"
+        wx:key="key"
+        data-type="{{item.key}}"
+        bindtap="onTypeChange"
+      >{{item.name}}</view>
+    </view>
+    <view class="sheet__close" bindtap="onClose">✕</view>
+  </view>
+
+  <!-- 金额区 -->
+  <view class="amount">
+    <view class="amount__cat">
+      <view class="cat-icon amount__icon" style="background: {{currentCategory.color || '#C4C9D0'}}">
+        <text>{{currentCategory.icon || (type === 'transfer' ? '转' : '?')}}</text>
+      </view>
+      <view class="amount__cattext">
+        <text class="amount__catname">{{currentCategory.name || (type === 'transfer' ? '账户互转' : '请选择分类')}}</text>
+        <text class="amount__date">{{dateLabel}}</text>
+      </view>
+    </view>
+    <view class="amount__value {{amountText ? '' : 'amount__value--empty'}}">
+      <text class="amount__symbol">¥</text>
+      <text class="amount__num num">{{amountText || '0.00'}}</text>
+      <view class="amount__caret"></view>
+    </view>
+  </view>
+
+  <scroll-view class="sheet__body" scroll-y enhanced show-scrollbar="{{false}}">
+    <block wx:if="{{type !== 'transfer'}}">
+      <!-- 最近使用 -->
+      <view class="recent" wx:if="{{recentCategories.length}}">
+        <text class="block__label">最近使用</text>
+        <view class="recent__list">
+          <view
+            class="recent__item {{item.id === categoryId ? 'recent__item--active' : ''}}"
+            wx:for="{{recentCategories}}"
+            wx:key="id"
+            data-id="{{item.id}}"
+            bindtap="onRecentTap"
+          >
+            <view class="recent__dot" style="background: {{item.color}}"></view>
+            <text>{{item.name}}</text>
+          </view>
+        </view>
+      </view>
+
+      <text class="block__label block__label--grid">全部分类</text>
+      <category-grid categories="{{categories}}" value="{{categoryId}}" bind:change="onCategoryChange" />
+    </block>
+
+    <view class="rows">
+      <picker mode="selector" range="{{accountNames}}" value="{{accountIndex}}" bindchange="onAccountChange">
+        <view class="cell">
+          <text class="cell__label">{{type === 'transfer' ? '转出账户' : '账户'}}</text>
+          <view class="cell__right">
+            <text class="cell__value">{{accountNames[accountIndex] || '请选择'}}</text>
+            <text class="cell__arrow">›</text>
+          </view>
+        </view>
+      </picker>
+
+      <picker wx:if="{{type === 'transfer'}}" mode="selector" range="{{accountNames}}" value="{{toAccountIndex}}" bindchange="onToAccountChange">
+        <view class="cell">
+          <text class="cell__label">转入账户</text>
+          <view class="cell__right">
+            <text class="cell__value">{{accountNames[toAccountIndex] || '请选择'}}</text>
+            <text class="cell__arrow">›</text>
+          </view>
+        </view>
+      </picker>
+
+      <picker wx:else mode="selector" range="{{memberNames}}" value="{{memberIndex}}" bindchange="onMemberChange">
+        <view class="cell">
+          <text class="cell__label">成员</text>
+          <view class="cell__right">
+            <text class="cell__value">{{memberNames[memberIndex] || '请选择'}}</text>
+            <text class="cell__arrow">›</text>
+          </view>
+        </view>
+      </picker>
+
+      <picker mode="date" value="{{date}}" end="{{today}}" bindchange="onDateChange">
+        <view class="cell cell--last">
+          <text class="cell__label">日期</text>
+          <view class="cell__right">
+            <text class="cell__value">{{date}}</text>
+            <text class="cell__arrow">›</text>
+          </view>
+        </view>
+      </picker>
+    </view>
+
+    <!-- 备注与附件（可折叠） -->
+    <view class="extra">
+      <view class="extra__toggle" bindtap="toggleNote">
+        <text class="extra__toggle-text">{{noteOpen ? '收起备注' : (note ? '备注：' + note : '添加备注 / 附件')}}</text>
+        <text class="extra__toggle-icon">{{noteOpen ? '⌃' : '⌄'}}</text>
+      </view>
+
+      <view class="extra__panel" wx:if="{{noteOpen}}">
+        <textarea
+          class="extra__textarea"
+          value="{{note}}"
+          placeholder="写点什么，方便以后查看"
+          placeholder-class="extra__placeholder"
+          maxlength="60"
+          auto-height
+          bindinput="onNoteInput"
+        />
+        <view class="attach">
+          <view class="attach__item" wx:for="{{attachments}}" wx:key="url">
+            <image class="attach__img" src="{{item.local_path || item.url}}" mode="aspectFill" />
+            <view class="attach__del" data-index="{{index}}" catchtap="removeAttachment">✕</view>
+          </view>
+          <view class="attach__add" wx:if="{{attachments.length < 3}}" bindtap="chooseAttachment">
+            <text class="attach__plus">+</text>
+            <text class="attach__hint">票据</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="sheet__spacer"></view>
+  </scroll-view>
+
+  <number-keyboard
+    visible="{{visible}}"
+    value="{{amountText}}"
+    disabled="{{saving}}"
+    confirm-text="{{saving ? '保存中' : '完成'}}"
+    bind:input="onKeyboardInput"
+    bind:confirm="onSubmit"
+  />
+</view>

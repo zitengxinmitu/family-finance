@@ -1,0 +1,8 @@
+<view class="empty">
+  <view class="empty__ring">
+    <text class="empty__mark">{{mark}}</text>
+  </view>
+  <text class="empty__text">{{text}}</text>
+  <text class="empty__hint" wx:if="{{hint}}">{{hint}}</text>
+  <view class="empty__action" wx:if="{{actionText}}" bindtap="onAction">{{actionText}}</view>
+</view>

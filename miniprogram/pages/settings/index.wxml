@@ -1,0 +1,50 @@
+<view class="page settings">
+  <view class="container">
+    <!-- 数据源 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">使用本地 Mock 数据</text>
+        <switch checked="{{useMock}}" color="#0E7490" bindchange="onToggleMock" />
+      </view>
+      <text class="settings__desc">
+        开启后所有接口由本地 mock 层返回，无需后端即可预览全部页面；关闭后走真实接口 {{baseUrl}}。
+      </text>
+    </view>
+
+    <!-- 接口地址 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">接口地址</text>
+        <text class="settings__copy" bindtap="copyBaseUrl">复制</text>
+      </view>
+      <text class="settings__url">{{baseUrl}}</text>
+      <text class="settings__desc">
+        需为 HTTPS，并在微信公众平台「开发设置 - 服务器域名」中配置为 request 合法域名；上传附件还需要配置 uploadFile 合法域名。
+      </text>
+    </view>
+
+    <!-- 登录 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">登录状态</text>
+        <text class="settings__status {{tokenExists ? 'text-income' : 'text-danger'}}">{{tokenExists ? '已登录' : '未登录'}}</text>
+      </view>
+      <text class="settings__desc">登录通过 wx.login 获取 code 后调用 POST /auth/login，token 只保存在本地 Storage，不会硬编码在代码中。</text>
+      <view class="btn btn--ghost settings__btn" bindtap="relogin">重新登录</view>
+    </view>
+
+    <!-- mock 数据 -->
+    <view class="card" wx:if="{{useMock}}">
+      <view class="row-between">
+        <text class="card-title">Mock 数据</text>
+        <text class="settings__copy" bindtap="resetMock">重置</text>
+      </view>
+      <text class="settings__desc">重置会恢复演示用的家庭、成员、账户、分类与近 6 个月流水。</text>
+    </view>
+
+    <view class="settings__foot">
+      <text>{{appName}} MVP · v1.0.0</text>
+      <text class="settings__foot-sub">接口统一前缀 /api/v1，Bearer Token 鉴权</text>
+    </view>
+  </view>
+</view>

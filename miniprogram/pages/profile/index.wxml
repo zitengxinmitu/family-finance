@@ -1,0 +1,61 @@
+<view class="page profile">
+  <view class="container">
+    <!-- 用户信息 -->
+    <view class="card profile__user">
+      <view class="profile__avatar" style="background: {{user.color}}">{{user.initial}}</view>
+      <view class="profile__info">
+        <text class="profile__name">{{user.nickname || '微信用户'}}</text>
+        <view class="profile__meta">
+          <text class="tag">{{family.role_label || '成员'}}</text>
+          <text class="muted profile__family">{{family.name || '未加入家庭'}}</text>
+        </view>
+      </view>
+      <view class="profile__switch" bindtap="goFamily">切换 ›</view>
+    </view>
+
+    <!-- 入口 -->
+    <view class="card cells">
+      <view class="cell" bindtap="goFamily">
+        <view class="cell__icon">家</view>
+        <text class="cell__label">家庭</text>
+        <text class="cell__extra">{{family.name || '未设置'}}</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goMembers">
+        <view class="cell__icon">人</view>
+        <text class="cell__label">成员</text>
+        <text class="cell__extra">{{memberCount}} 人</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goAccounts">
+        <view class="cell__icon">卡</view>
+        <text class="cell__label">账户</text>
+        <text class="cell__extra">{{accountCount}} 个</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goCategories">
+        <view class="cell__icon">类</view>
+        <text class="cell__label">分类</text>
+        <text class="cell__extra">支出 / 收入</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goBudgets">
+        <view class="cell__icon">预</view>
+        <text class="cell__label">预算</text>
+        <text class="cell__extra">{{budgetText}}</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell cell--last" bindtap="goSettings">
+        <view class="cell__icon">设</view>
+        <text class="cell__label">设置</text>
+        <text class="cell__extra">{{dataSource}}</text>
+        <text class="cell__arrow">›</text>
+      </view>
+    </view>
+
+    <view class="profile__foot">
+      <text class="profile__version">{{appName}} MVP · v1.0.0</text>
+      <text class="profile__hint">数据仅用于家庭内部记账</text>
+    </view>
+  </view>
+</view>

@@ -1,0 +1,78 @@
+<view class="page budgets">
+  <view class="container">
+    <view class="budgets__head">
+      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
+        <view class="budgets__month">
+          <text class="budgets__month-text">{{monthLabel}}</text>
+          <text class="budgets__caret">▾</text>
+        </view>
+      </picker>
+      <text class="muted">点击金额可修改</text>
+    </view>
+
+    <!-- 总预算 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">总预算</text>
+        <text class="budgets__edit" bindtap="editTotal">修改</text>
+      </view>
+      <view class="budgets__numbers">
+        <text class="budgets__used num">¥{{usedText}}</text>
+        <text class="budgets__amount">/ ¥{{totalText}}</text>
+      </view>
+      <view class="progress">
+        <view class="progress-bar {{barClass}}" style="width: {{barWidth}}%"></view>
+      </view>
+      <view class="row-between budgets__foot">
+        <text class="{{totalStatus === 'over' ? 'text-danger' : 'muted'}}">{{tip}}</text>
+        <text class="muted">剩余 ¥{{remainingText}}</text>
+      </view>
+    </view>
+
+    <!-- 分类预算 -->
+    <view class="section">
+      <text class="section-title">分类预算</text>
+      <text class="section-more">{{items.length}} 项</text>
+    </view>
+    <view class="card budgets__list">
+      <view
+        class="budget-item"
+        wx:for="{{items}}"
+        wx:key="category_id"
+        data-id="{{item.category_id}}"
+        bindtap="editItem"
+      >
+        <view class="cat-icon" style="background: {{item.color}}">{{item.category_icon}}</view>
+        <view class="budget-item__main">
+          <view class="row-between">
+            <text class="budget-item__name">{{item.category_name}}</text>
+            <text class="budget-item__amount num">¥{{item.usedText}} / ¥{{item.amountText}}</text>
+          </view>
+          <view class="progress budget-item__progress">
+            <view class="progress-bar {{item.status === 'over' ? 'progress-bar--over' : item.status === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{item.barWidth}}%"></view>
+          </view>
+        </view>
+      </view>
+      <view class="loading" wx:if="{{!items.length && !loading}}">还没有分类预算，可直接修改总预算</view>
+    </view>
+
+    <!-- 预算 vs 实际 -->
+    <view class="card budgets__vs" wx:if="{{vs}}">
+      <text class="card-title">预算 vs 实际</text>
+      <view class="budgets__vs-row">
+        <text class="muted">预算</text>
+        <text class="num">¥{{vs.budgetText}}</text>
+      </view>
+      <view class="budgets__vs-row">
+        <text class="muted">实际支出</text>
+        <text class="num">¥{{vs.actualText}}</text>
+      </view>
+      <view class="budgets__vs-row">
+        <text class="muted">差额</text>
+        <text class="num {{vs.diff < 0 ? 'text-danger' : 'text-income'}}">{{vs.diffText}}</text>
+      </view>
+    </view>
+
+    <view class="budgets__tip">修改预算会通过 PUT /budgets 提交到后端（mock 模式下保存在本地）。</view>
+  </view>
+</view>

@@ -1,0 +1,24 @@
+<view class="page categories">
+  <view class="container">
+    <!-- 类型切换 -->
+    <view class="seg">
+      <view class="seg__item {{type === 'expense' ? 'seg__item--active' : ''}}" data-type="expense" bindtap="onTab">支出分类</view>
+      <view class="seg__item {{type === 'income' ? 'seg__item--active' : ''}}" data-type="income" bindtap="onTab">收入分类</view>
+    </view>
+
+    <view class="card categories__list">
+      <view class="category" wx:for="{{list}}" wx:key="id">
+        <view class="cat-icon" style="background: {{item.color}}">{{item.icon}}</view>
+        <view class="category__main">
+          <text class="category__name">{{item.name}}</text>
+          <text class="category__type">{{item.type === 'expense' ? '支出' : '收入'}}</text>
+        </view>
+        <text class="category__tag">可用</text>
+      </view>
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+      <view class="loading" wx:elif="{{!list.length}}">该类型下暂无分类</view>
+    </view>
+
+    <view class="categories__tip">分类由后端统一维护，MVP 展示家庭当前可用的分类。</view>
+  </view>
+</view>

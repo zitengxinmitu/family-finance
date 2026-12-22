@@ -1,0 +1,273 @@
+.home {
+  padding-bottom: 180rpx;
+}
+
+.home__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 8rpx 24rpx;
+}
+
+.home__head-left {
+  display: flex;
+  flex-direction: column;
+}
+
+.home__family {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.home__month {
+  font-size: 24rpx;
+  color: #8A9099;
+  margin-top: 4rpx;
+}
+
+.home__avatar {
+  width: 72rpx;
+  height: 72rpx;
+  border-radius: 50%;
+  color: #FFFFFF;
+  font-size: 26rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 结余 */
+.hero {
+  padding: 32rpx 28rpx 24rpx;
+}
+
+.hero__label {
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
+.hero__amount {
+  display: flex;
+  align-items: baseline;
+  margin-top: 8rpx;
+}
+
+.hero__symbol {
+  font-size: 32rpx;
+  color: #1F2329;
+  margin-right: 6rpx;
+}
+
+.hero__num {
+  font-size: 76rpx;
+  font-weight: 600;
+  line-height: 1.1;
+  color: #1F2329;
+  letter-spacing: -1rpx;
+}
+
+.hero__split {
+  display: flex;
+  align-items: center;
+  margin-top: 24rpx;
+  padding-top: 24rpx;
+  border-top: 1rpx solid #EEF0F2;
+}
+
+.hero__col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.hero__col:last-child {
+  padding-left: 32rpx;
+}
+
+.hero__vline {
+  width: 1rpx;
+  height: 52rpx;
+  background: #EEF0F2;
+}
+
+.hero__col-label {
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+.hero__col-value {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+  margin-top: 4rpx;
+}
+
+/* 总预算 */
+.budget__numbers {
+  display: flex;
+  align-items: baseline;
+  margin: 18rpx 0 14rpx;
+}
+
+.budget__used {
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.budget__total {
+  font-size: 24rpx;
+  color: #8A9099;
+  margin-left: 8rpx;
+}
+
+.budget__foot {
+  margin-top: 14rpx;
+}
+
+/* 分类预算 */
+.catbudget {
+  white-space: nowrap;
+  width: 100%;
+}
+
+.catbudget__item {
+  display: inline-block;
+  vertical-align: top;
+  width: 300rpx;
+  margin-right: 20rpx;
+  padding: 24rpx 22rpx;
+  border-radius: 24rpx;
+  background: #FFFFFF;
+  white-space: normal;
+}
+
+.catbudget__item:last-child {
+  margin-right: 0;
+}
+
+.catbudget__name {
+  font-size: 26rpx;
+  color: #1F2329;
+  max-width: 170rpx;
+  overflow: hidden;
+}
+
+.catbudget__dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  margin-right: 10rpx;
+  flex-shrink: 0;
+}
+
+.catbudget__percent {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.catbudget__used {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.catbudget__budget {
+  display: block;
+  font-size: 21rpx;
+  color: #8A9099;
+  margin-top: 2rpx;
+}
+
+.catbudget__progress {
+  margin-top: 16rpx;
+}
+
+/* 最近流水 */
+.card--list {
+  padding: 4rpx 28rpx;
+}
+
+.tx {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.tx:last-child {
+  border-bottom: none;
+}
+
+.tx__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+  display: flex;
+  flex-direction: column;
+}
+
+.tx__name {
+  font-size: 28rpx;
+  color: #1F2329;
+}
+
+.tx__sub {
+  font-size: 22rpx;
+  color: #8A9099;
+  margin-top: 4rpx;
+}
+
+.tx__right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  margin-left: 16rpx;
+}
+
+.tx__amount {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.tx__date {
+  font-size: 21rpx;
+  color: #8A9099;
+  margin-top: 4rpx;
+}
+
+/* 悬浮按钮 */
+.fab {
+  position: fixed;
+  right: 32rpx;
+  bottom: calc(48rpx + env(safe-area-inset-bottom));
+  height: 96rpx;
+  padding: 0 32rpx;
+  border-radius: 48rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  display: flex;
+  align-items: center;
+  box-shadow: 0 12rpx 32rpx rgba(14, 116, 144, 0.28);
+  transition: transform 200ms ease, opacity 200ms ease;
+  z-index: 20;
+}
+
+.fab--active {
+  transform: scale(0.96);
+  opacity: 0.92;
+}
+
+.fab__plus {
+  font-size: 34rpx;
+  margin-right: 6rpx;
+}
+
+.fab__text {
+  font-size: 28rpx;
+  font-weight: 500;
+}

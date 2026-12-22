@@ -1,0 +1,8 @@
+{
+  "component": true,
+  "usingComponents": {
+    "number-keyboard": "../number-keyboard/index",
+    "category-grid": "../category-grid/index"
+  },
+  "styleIsolation": "apply-shared"
+}
