@@ -35,7 +35,7 @@
 
         <div class="auth-links">
             <span>还没有账号？<a href="{{ route('portal.register') }}">立即注册</a></span>
-            <a href="{{ route('admin.login') }}">运营端入口</a>
+            <a href="{{ route('filament.admin.auth.login') }}">运营端入口</a>
         </div>
     </div>
 </div>

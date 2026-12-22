@@ -2,11 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Filament\Resources\AnnouncementResource\Pages\CreateAnnouncement;
+use App\Filament\Resources\AnnouncementResource\Pages\EditAnnouncement;
+use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
 use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Notification\Models\Announcement;
+use Filament\Facades\Filament;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
+use Livewire\Livewire;
 use Tests\Concerns\FamilyTestHelpers;
 use Tests\TestCase;
 
@@ -14,6 +19,13 @@ class AnnouncementTest extends TestCase
 {
     use FamilyTestHelpers;
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
 
     private function makeAdmin(string $email = 'announce-admin@example.com'): Admin
     {
@@ -47,12 +59,10 @@ class AnnouncementTest extends TestCase
 
     public function test_guest_cannot_access_admin_or_portal_announcements(): void
     {
-        $this->get('/admin/announcements')->assertRedirect(route('admin.login'));
-        $this->get('/admin/announcements/create')->assertRedirect(route('admin.login'));
-        $this->post('/admin/announcements', [
-            'title' => '未登录发布',
-            'content' => '内容',
-        ])->assertRedirect(route('admin.login'));
+        $loginUrl = route('filament.admin.auth.login');
+
+        $this->get('/admin/announcements')->assertRedirect($loginUrl);
+        $this->get('/admin/announcements/create')->assertRedirect($loginUrl);
 
         $this->get('/portal/announcements')->assertRedirect(route('portal.login'));
         $this->get('/portal/announcements/1')->assertRedirect(route('portal.login'));
@@ -64,13 +74,7 @@ class AnnouncementTest extends TestCase
 
         $this->actingAs($user, 'web')
             ->get('/admin/announcements')
-            ->assertRedirect(route('admin.login'));
-
-        $this->actingAs($user, 'web')
-            ->post('/admin/announcements', [
-                'title' => '越权发布',
-                'content' => '越权内容',
-            ])->assertRedirect(route('admin.login'));
+            ->assertRedirect(route('filament.admin.auth.login'));
 
         $this->assertDatabaseCount('announcements', 0);
     }
@@ -81,30 +85,29 @@ class AnnouncementTest extends TestCase
         $owner = $this->makeUserWithEmail('张三', 'zhang@example.com');
         $family = $this->createFamilyAs($owner, '张家');
 
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements/create')
-            ->assertOk()
-            ->assertSee('新建公告');
+        $this->actingAs($admin, 'admin');
 
-        $this->actingAs($admin, 'admin')
-            ->from('/admin/announcements/create')
-            ->post('/admin/announcements', [
+        Livewire::test(CreateAnnouncement::class)
+            ->fillForm([
                 'title' => '',
                 'content' => '',
                 'family_id' => 99999,
-            ])->assertSessionHasErrors([
+            ])
+            ->call('create')
+            ->assertHasFormErrors([
                 'title' => '请输入公告标题',
                 'content' => '请输入公告内容',
                 'family_id' => '所选家庭不存在',
             ]);
 
-        $this->actingAs($admin, 'admin')
-            ->post('/admin/announcements', [
+        Livewire::test(CreateAnnouncement::class)
+            ->fillForm([
                 'title' => '系统升级公告',
                 'content' => "本周六凌晨维护。\n请提前安排。",
                 'family_id' => $family->id,
-            ])->assertRedirect(route('admin.announcements.index'))
-            ->assertSessionHas('success', '公告已创建');
+            ])
+            ->call('create')
+            ->assertHasNoFormErrors();
 
         $announcement = Announcement::query()->firstOrFail();
         $this->assertSame('系统升级公告', $announcement->title);
@@ -122,28 +125,29 @@ class AnnouncementTest extends TestCase
             'target_id' => $announcement->id,
         ]);
 
-        $this->actingAs($admin, 'admin')
-            ->get("/admin/announcements/{$announcement->id}/edit")
-            ->assertOk()
-            ->assertSee('系统升级公告');
-
-        $this->actingAs($admin, 'admin')
-            ->put("/admin/announcements/{$announcement->id}", [
+        Livewire::test(EditAnnouncement::class, ['record' => $announcement->getRouteKey()])
+            ->fillForm([
                 'title' => '系统升级公告（更新）',
                 'content' => '更新后的公告内容',
-                'family_id' => '',
-            ])->assertRedirect(route('admin.announcements.index'))
-            ->assertSessionHas('success', '公告已更新');
+                'family_id' => null,
+            ])
+            ->call('save')
+            ->assertHasNoFormErrors();
 
         $announcement->refresh();
         $this->assertSame('系统升级公告（更新）', $announcement->title);
         $this->assertSame('更新后的公告内容', $announcement->content);
         $this->assertNull($announcement->family_id);
 
-        $this->actingAs($admin, 'admin')
-            ->post("/admin/announcements/{$announcement->id}/publish")
-            ->assertRedirect(route('admin.announcements.index'))
-            ->assertSessionHas('success', '公告已发布');
+        $this->assertDatabaseHas('audit_logs', [
+            'admin_id' => $admin->id,
+            'action' => 'announcement.update',
+            'target_id' => $announcement->id,
+        ]);
+
+        Livewire::test(ListAnnouncements::class)
+            ->callTableAction('publish', $announcement)
+            ->assertHasNoTableActionErrors();
 
         $announcement->refresh();
         $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
@@ -155,10 +159,9 @@ class AnnouncementTest extends TestCase
             'target_id' => $announcement->id,
         ]);
 
-        $this->actingAs($admin, 'admin')
-            ->post("/admin/announcements/{$announcement->id}/unpublish")
-            ->assertRedirect(route('admin.announcements.index'))
-            ->assertSessionHas('success', '公告已下架');
+        Livewire::test(ListAnnouncements::class)
+            ->callTableAction('unpublish', $announcement)
+            ->assertHasNoTableActionErrors();
 
         $announcement->refresh();
         $this->assertSame(Announcement::STATUS_DRAFT, $announcement->status);
@@ -170,10 +173,8 @@ class AnnouncementTest extends TestCase
             'target_id' => $announcement->id,
         ]);
 
-        $this->actingAs($admin, 'admin')
-            ->delete("/admin/announcements/{$announcement->id}")
-            ->assertRedirect(route('admin.announcements.index'))
-            ->assertSessionHas('success', '公告已删除');
+        Livewire::test(ListAnnouncements::class)
+            ->callTableAction('delete', $announcement);
 
         $this->assertDatabaseMissing('announcements', ['id' => $announcement->id]);
         $this->assertDatabaseHas('audit_logs', [
@@ -210,45 +211,25 @@ class AnnouncementTest extends TestCase
             'family_id' => $family->id,
         ]);
 
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements')
-            ->assertOk()
-            ->assertSee($draftGlobal->title)
-            ->assertSee($publishedGlobal->title)
-            ->assertSee($publishedFamily->title);
+        $this->actingAs($admin, 'admin');
 
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements?status=draft')
-            ->assertOk()
-            ->assertSee($draftGlobal->title)
-            ->assertDontSee($publishedGlobal->title)
-            ->assertDontSee($publishedFamily->title);
-
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements?scope=global')
-            ->assertOk()
-            ->assertSee($draftGlobal->title)
-            ->assertSee($publishedGlobal->title)
-            ->assertDontSee($publishedFamily->title);
-
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements?scope=family')
-            ->assertOk()
-            ->assertSee($publishedFamily->title)
-            ->assertDontSee($publishedGlobal->title);
-
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements?q=年度账单')
-            ->assertOk()
-            ->assertSee($publishedGlobal->title)
-            ->assertDontSee($draftGlobal->title)
-            ->assertDontSee($publishedFamily->title);
-
-        $this->actingAs($admin, 'admin')
-            ->get('/admin/announcements?family_id='.$family->id)
-            ->assertOk()
-            ->assertSee($publishedFamily->title)
-            ->assertDontSee($publishedGlobal->title);
+        Livewire::test(ListAnnouncements::class)
+            ->assertCanSeeTableRecords([$draftGlobal, $publishedGlobal, $publishedFamily])
+            ->filterTable('status', 'draft')
+            ->assertCanSeeTableRecords([$draftGlobal])
+            ->assertCanNotSeeTableRecords([$publishedGlobal, $publishedFamily])
+            ->resetTableFilters()
+            ->filterTable('scope', 'global')
+            ->assertCanSeeTableRecords([$draftGlobal, $publishedGlobal])
+            ->assertCanNotSeeTableRecords([$publishedFamily])
+            ->resetTableFilters()
+            ->filterTable('scope', 'family')
+            ->assertCanSeeTableRecords([$publishedFamily])
+            ->assertCanNotSeeTableRecords([$draftGlobal, $publishedGlobal])
+            ->resetTableFilters()
+            ->filterTable('keyword', ['q' => '年度账单'])
+            ->assertCanSeeTableRecords([$publishedGlobal])
+            ->assertCanNotSeeTableRecords([$draftGlobal, $publishedFamily]);
     }
 
     public function test_portal_announcements_visibility_list_dashboard_and_detail(): void

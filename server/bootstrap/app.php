@@ -24,7 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         $middleware->redirectGuestsTo(function (Request $request) {
             if ($request->is('admin') || $request->is('admin/*')) {
-                return route('admin.login');
+                return route('filament.admin.auth.login');
             }
 
             return route('portal.login');
@@ -110,7 +110,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
             if ($e instanceof AuthenticationException) {
                 $loginUrl = ($request->is('admin') || $request->is('admin/*'))
-                    ? route('admin.login')
+                    ? route('filament.admin.auth.login')
                     : route('portal.login');
 
                 return redirect()->guest($loginUrl);

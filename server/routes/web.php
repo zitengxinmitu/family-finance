@@ -1,11 +1,5 @@
 <?php
 
-use App\Modules\Admin\Http\Controllers\AnnouncementController as AdminAnnouncementController;
-use App\Modules\Admin\Http\Controllers\AuditLogController as AdminAuditLogController;
-use App\Modules\Admin\Http\Controllers\AuthController as AdminAuthController;
-use App\Modules\Admin\Http\Controllers\DashboardController as AdminDashboardController;
-use App\Modules\Admin\Http\Controllers\FamilyController as AdminFamilyController;
-use App\Modules\Admin\Http\Controllers\UserController as AdminUserController;
 use App\Modules\Portal\Http\Controllers\AccountController as PortalAccountController;
 use App\Modules\Portal\Http\Controllers\AnnouncementController as PortalAnnouncementController;
 use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
@@ -84,29 +78,4 @@ Route::prefix('portal')->name('portal.')->group(function () {
     });
 });
 
-// 平台运营端（session guard: admin，只读）
-Route::prefix('admin')->name('admin.')->group(function () {
-    Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:admin-login')->name('login.submit');
-
-    Route::middleware('auth:admin')->group(function () {
-        Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
-
-        Route::get('/', [AdminDashboardController::class, 'index'])->name('dashboard');
-        Route::get('/families', [AdminFamilyController::class, 'index'])->name('families.index');
-        Route::get('/families/{family}', [AdminFamilyController::class, 'show'])->name('families.show');
-        Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
-        Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
-
-        Route::get('/announcements', [AdminAnnouncementController::class, 'index'])->name('announcements.index');
-        Route::get('/announcements/create', [AdminAnnouncementController::class, 'create'])->name('announcements.create');
-        Route::post('/announcements', [AdminAnnouncementController::class, 'store'])->name('announcements.store');
-        Route::get('/announcements/{announcement}/edit', [AdminAnnouncementController::class, 'edit'])->name('announcements.edit');
-        Route::match(['put', 'patch'], '/announcements/{announcement}', [AdminAnnouncementController::class, 'update'])->name('announcements.update');
-        Route::match(['post', 'patch'], '/announcements/{announcement}/publish', [AdminAnnouncementController::class, 'publish'])->name('announcements.publish');
-        Route::match(['post', 'patch'], '/announcements/{announcement}/unpublish', [AdminAnnouncementController::class, 'unpublish'])->name('announcements.unpublish');
-        Route::delete('/announcements/{announcement}', [AdminAnnouncementController::class, 'destroy'])->name('announcements.destroy');
-
-        Route::get('/audit-logs', [AdminAuditLogController::class, 'index'])->name('audit-logs.index');
-    });
-});
+// 平台运营端由 Filament 面板提供（AdminPanelProvider，路径 /admin，guard: admin）

@@ -271,7 +271,7 @@ class PortalWebTest extends TestCase
 
         $this->actingAs($user, 'web')
             ->get('/admin')
-            ->assertRedirect(route('admin.login'));
+            ->assertRedirect(route('filament.admin.auth.login'));
     }
 
     public function test_profile_and_password_can_be_updated(): void
@@ -344,7 +344,7 @@ class PortalWebTest extends TestCase
     {
         $this->get('/portal/login')->assertOk()->assertSee('家庭成员登录');
         $this->get('/portal/register')->assertOk()->assertSee('注册成员账号');
-        $this->get('/admin/login')->assertOk()->assertSee('运营端登录');
+        $this->get('/admin/login')->assertOk()->assertSee('家族财务 · 平台运营端');
     }
 
     public function test_admin_can_manage_accounts_categories_and_members_through_portal(): void
