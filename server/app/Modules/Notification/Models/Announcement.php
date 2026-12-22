@@ -7,6 +7,7 @@ use App\Modules\Family\Models\Family;
 use App\Support\BaseModel;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Announcement extends BaseModel
 {
@@ -47,6 +48,11 @@ class Announcement extends BaseModel
     public function family(): BelongsTo
     {
         return $this->belongsTo(Family::class);
+    }
+
+    public function reads(): HasMany
+    {
+        return $this->hasMany(AnnouncementRead::class);
     }
 
     public function scopePublished(Builder $query): Builder

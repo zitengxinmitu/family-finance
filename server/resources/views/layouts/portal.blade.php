@@ -60,6 +60,8 @@
             </a>
             <a class="{{ request()->routeIs('portal.feedback.*') ? 'active' : '' }}"
                href="{{ route('portal.feedback.index') }}">反馈</a>
+            <a class="{{ request()->routeIs('portal.help.*') ? 'active' : '' }}"
+               href="{{ route('portal.help.index') }}">帮助</a>
             <a class="{{ request()->routeIs('portal.profile') ? 'active' : '' }}"
                href="{{ route('portal.profile') }}">个人资料</a>
         </nav>

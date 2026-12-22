@@ -13,6 +13,7 @@ use App\Modules\Ledger\Models\Category;
 use App\Modules\Ledger\Models\File;
 use App\Modules\Ledger\Models\IdempotencyKey;
 use App\Modules\Ledger\Models\Transaction;
+use App\Modules\Ledger\Services\CategoryTemplateService;
 use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
@@ -98,6 +99,9 @@ class FamilyService
                 'role' => FamilyMember::ROLE_ADMIN,
                 'joined_at' => now(),
             ]);
+
+            // 新家庭按启用的分类模板生成默认分类（无模板时不生成）。
+            CategoryTemplateService::applyToFamily($family);
 
             return $family;
         });

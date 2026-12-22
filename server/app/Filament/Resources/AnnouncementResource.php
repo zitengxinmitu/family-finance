@@ -6,6 +6,7 @@ use App\Filament\Resources\AnnouncementResource\Pages;
 use App\Models\Admin;
 use App\Modules\Family\Services\AuditLogService;
 use App\Modules\Notification\Models\Announcement;
+use App\Modules\Notification\Services\AnnouncementService;
 use App\Support\AdminPermissions;
 use App\Support\DateHelper;
 use App\Support\Labels;
@@ -121,6 +122,13 @@ class AnnouncementResource extends Resource
                     ->formatStateUsing(fn (?string $state): string => Labels::announcementStatus($state))
                     ->color(fn (?string $state): string => $state === Announcement::STATUS_PUBLISHED ? 'success' : 'gray'),
                 Tables\Columns\TextColumn::make('published_at')->label('发布时间')->dateTime('Y-m-d H:i')->placeholder('—')->sortable(),
+                Tables\Columns\TextColumn::make('read_count')
+                    ->label('已读人数')
+                    ->sortable()
+                    ->formatStateUsing(fn ($state): string => (string) (int) $state),
+                Tables\Columns\TextColumn::make('read_rate')
+                    ->label('阅读率')
+                    ->state(fn (Announcement $record): string => AnnouncementService::readRateLabel($record)),
                 Tables\Columns\TextColumn::make('admin.name')->label('创建人')->placeholder('—'),
                 Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
             ])
@@ -232,7 +240,9 @@ class AnnouncementResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        return parent::getEloquentQuery()->with(['family', 'admin']);
+        return parent::getEloquentQuery()
+            ->with(['family', 'admin'])
+            ->withCount('reads as read_count');
     }
 
     public static function recordAudit(Announcement $announcement, string $action, array $changes): void

@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Models\FamilyMember;
 use App\Modules\Notification\Models\Announcement;
+use App\Modules\Notification\Models\AnnouncementRead;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
 use Illuminate\Database\Eloquent\Builder;
@@ -106,6 +107,64 @@ class AnnouncementService
 
         return FamilyAccess::isMember((int) $user->id, (int) $announcement->family_id)
             && ! Family::query()->whereKey((int) $announcement->family_id)->whereNotNull('disabled_at')->exists();
+    }
+
+    /**
+     * 记录登录用户已读公告；重复打开只保留首次记录，不更新 read_at。
+     */
+    public static function markRead(Announcement $announcement, User $user): void
+    {
+        $now = now();
+
+        AnnouncementRead::query()->insertOrIgnore([
+            'announcement_id' => (int) $announcement->id,
+            'user_id' => (int) $user->id,
+            'read_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    }
+
+    public static function readCount(Announcement $announcement): int
+    {
+        if (array_key_exists('read_count', $announcement->getAttributes())) {
+            return (int) $announcement->getAttributes()['read_count'];
+        }
+
+        if ($announcement->relationLoaded('reads')) {
+            return $announcement->reads->count();
+        }
+
+        return $announcement->reads()->count();
+    }
+
+    /**
+     * 公告目标受众数量：全员公告为未停用用户数，家庭公告为该家庭成员数。
+     */
+    public static function audienceCount(Announcement $announcement): int
+    {
+        if ($announcement->family_id === null) {
+            return User::query()->whereNull('disabled_at')->count();
+        }
+
+        return FamilyMember::query()
+            ->where('family_id', (int) $announcement->family_id)
+            ->distinct()
+            ->count('user_id');
+    }
+
+    public static function readRateLabel(Announcement $announcement): string
+    {
+        $audience = self::audienceCount($announcement);
+
+        if ($audience <= 0) {
+            return '0%';
+        }
+
+        $rate = min(100, round(self::readCount($announcement) / $audience * 100, 1));
+        $formatted = rtrim(rtrim(number_format($rate, 1, '.', ''), '0'), '.');
+
+        return $formatted.'%';
     }
 
     /**

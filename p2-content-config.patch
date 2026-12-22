@@ -1,0 +1,1938 @@
+diff --git a/server/app/Filament/Resources/AnnouncementResource.php b/server/app/Filament/Resources/AnnouncementResource.php
+index 513e4ec..f2f6086 100644
+--- a/server/app/Filament/Resources/AnnouncementResource.php
++++ b/server/app/Filament/Resources/AnnouncementResource.php
+@@ -6,6 +6,7 @@
+ use App\Models\Admin;
+ use App\Modules\Family\Services\AuditLogService;
+ use App\Modules\Notification\Models\Announcement;
++use App\Modules\Notification\Services\AnnouncementService;
+ use App\Support\AdminPermissions;
+ use App\Support\DateHelper;
+ use App\Support\Labels;
+@@ -121,6 +122,13 @@ public static function table(Table $table): Table
+                     ->formatStateUsing(fn (?string $state): string => Labels::announcementStatus($state))
+                     ->color(fn (?string $state): string => $state === Announcement::STATUS_PUBLISHED ? 'success' : 'gray'),
+                 Tables\Columns\TextColumn::make('published_at')->label('发布时间')->dateTime('Y-m-d H:i')->placeholder('—')->sortable(),
++                Tables\Columns\TextColumn::make('read_count')
++                    ->label('已读人数')
++                    ->sortable()
++                    ->formatStateUsing(fn ($state): string => (string) (int) $state),
++                Tables\Columns\TextColumn::make('read_rate')
++                    ->label('阅读率')
++                    ->state(fn (Announcement $record): string => AnnouncementService::readRateLabel($record)),
+                 Tables\Columns\TextColumn::make('admin.name')->label('创建人')->placeholder('—'),
+                 Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
+             ])
+@@ -232,7 +240,9 @@ public static function table(Table $table): Table
+ 
+     public static function getEloquentQuery(): Builder
+     {
+-        return parent::getEloquentQuery()->with(['family', 'admin']);
++        return parent::getEloquentQuery()
++            ->with(['family', 'admin'])
++            ->withCount('reads as read_count');
+     }
+ 
+     public static function recordAudit(Announcement $announcement, string $action, array $changes): void
+diff --git a/server/app/Filament/Resources/CategoryTemplateResource.php b/server/app/Filament/Resources/CategoryTemplateResource.php
+new file mode 100644
+index 0000000..c52862e
+--- /dev/null
++++ b/server/app/Filament/Resources/CategoryTemplateResource.php
+@@ -0,0 +1,169 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\CategoryTemplateResource\Pages;
++use App\Modules\Ledger\Models\CategoryTemplate;
++use App\Support\AdminPermissions;
++use Filament\Forms;
++use Filament\Forms\Form;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Model;
++
++class CategoryTemplateResource extends Resource
++{
++    protected static ?string $model = CategoryTemplate::class;
++
++    protected static ?string $slug = 'category-templates';
++
++    protected static ?string $navigationIcon = 'heroicon-o-rectangle-stack';
++
++    protected static ?string $navigationLabel = '分类模板';
++
++    protected static ?string $modelLabel = '分类模板';
++
++    protected static ?string $pluralModelLabel = '分类模板';
++
++    protected static ?int $navigationSort = 14;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++    }
++
++    public static function canCreate(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function form(Form $form): Form
++    {
++        return $form->schema([
++            Forms\Components\Section::make('模板信息')
++                ->schema([
++                    Forms\Components\TextInput::make('name')
++                        ->label('分类名称')
++                        ->required()
++                        ->maxLength(100)
++                        ->placeholder('例如：餐饮')
++                        ->validationMessages([
++                            'required' => '请输入分类名称',
++                            'max' => '分类名称不能超过 100 个字符',
++                        ]),
++                    Forms\Components\Select::make('type')
++                        ->label('分类类型')
++                        ->options(CategoryTemplate::TYPES)
++                        ->default(CategoryTemplate::TYPE_EXPENSE)
++                        ->required()
++                        ->in(array_keys(CategoryTemplate::TYPES))
++                        ->validationMessages([
++                            'required' => '请选择分类类型',
++                            'in' => '分类类型无效',
++                        ]),
++                    Forms\Components\TextInput::make('sort')
++                        ->label('排序')
++                        ->numeric()
++                        ->integer()
++                        ->default(0)
++                        ->helperText('数值越小越靠前。')
++                        ->validationMessages([
++                            'numeric' => '排序必须为数字',
++                            'integer' => '排序必须为整数',
++                        ]),
++                    Forms\Components\Toggle::make('is_active')
++                        ->label('启用')
++                        ->helperText('仅启用的模板会在新建家庭时生成默认分类。')
++                        ->default(true),
++                ])
++                ->columns(2),
++        ]);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('name')->label('分类名称')->searchable()->limit(40),
++                Tables\Columns\TextColumn::make('type')
++                    ->label('类型')
++                    ->badge()
++                    ->formatStateUsing(fn (?string $state): string => CategoryTemplate::TYPES[$state] ?? (string) $state)
++                    ->color(fn (?string $state): string => $state === CategoryTemplate::TYPE_INCOME ? 'success' : 'gray'),
++                Tables\Columns\TextColumn::make('sort')->label('排序')->sortable(),
++                Tables\Columns\TextColumn::make('is_active')
++                    ->label('状态')
++                    ->badge()
++                    ->formatStateUsing(fn (bool $state): string => $state ? '启用' : '停用')
++                    ->color(fn (bool $state): string => $state ? 'success' : 'gray'),
++                Tables\Columns\TextColumn::make('updated_at')->label('更新时间')->dateTime('Y-m-d H:i')->sortable(),
++            ])
++            ->defaultSort('sort', 'asc')
++            ->reorderable('sort')
++            ->filters([
++                Tables\Filters\SelectFilter::make('type')
++                    ->label('类型')
++                    ->options(CategoryTemplate::TYPES),
++                Tables\Filters\TernaryFilter::make('is_active')
++                    ->label('状态')
++                    ->trueLabel('启用')
++                    ->falseLabel('停用')
++                    ->placeholder('全部'),
++            ])
++            ->actions([
++                Tables\Actions\EditAction::make()
++                    ->label('编辑')
++                    ->visible(fn (CategoryTemplate $record): bool => self::canEdit($record)),
++                Tables\Actions\Action::make('toggleActive')
++                    ->label(fn (CategoryTemplate $record): string => $record->is_active ? '停用' : '启用')
++                    ->icon(fn (CategoryTemplate $record): string => $record->is_active ? 'heroicon-o-pause-circle' : 'heroicon-o-play-circle')
++                    ->color(fn (CategoryTemplate $record): string => $record->is_active ? 'warning' : 'success')
++                    ->visible(fn (CategoryTemplate $record): bool => self::canEdit($record))
++                    ->action(function (CategoryTemplate $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++                        $record->is_active = ! $record->is_active;
++                        $record->save();
++                    }),
++                Tables\Actions\DeleteAction::make()
++                    ->label('删除')
++                    ->visible(fn (CategoryTemplate $record): bool => self::canDelete($record)),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListCategoryTemplates::route('/'),
++            'create' => Pages\CreateCategoryTemplate::route('/create'),
++            'edit' => Pages\EditCategoryTemplate::route('/{record}/edit'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/CategoryTemplateResource/Pages/CreateCategoryTemplate.php b/server/app/Filament/Resources/CategoryTemplateResource/Pages/CreateCategoryTemplate.php
+new file mode 100644
+index 0000000..5a0ba45
+--- /dev/null
++++ b/server/app/Filament/Resources/CategoryTemplateResource/Pages/CreateCategoryTemplate.php
+@@ -0,0 +1,32 @@
++<?php
++
++namespace App\Filament\Resources\CategoryTemplateResource\Pages;
++
++use App\Filament\Resources\CategoryTemplateResource;
++use App\Support\AdminPermissions;
++use Filament\Resources\Pages\CreateRecord;
++
++class CreateCategoryTemplate extends CreateRecord
++{
++    protected static string $resource = CategoryTemplateResource::class;
++
++    protected function mutateFormDataBeforeCreate(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++
++        $data['sort'] = (int) ($data['sort'] ?? 0);
++        $data['is_active'] = (bool) ($data['is_active'] ?? true);
++
++        return $data;
++    }
++
++    protected function getCreatedNotificationTitle(): ?string
++    {
++        return '分类模板已创建';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/CategoryTemplateResource/Pages/EditCategoryTemplate.php b/server/app/Filament/Resources/CategoryTemplateResource/Pages/EditCategoryTemplate.php
+new file mode 100644
+index 0000000..4f5ee46
+--- /dev/null
++++ b/server/app/Filament/Resources/CategoryTemplateResource/Pages/EditCategoryTemplate.php
+@@ -0,0 +1,47 @@
++<?php
++
++namespace App\Filament\Resources\CategoryTemplateResource\Pages;
++
++use App\Filament\Resources\CategoryTemplateResource;
++use App\Modules\Ledger\Models\CategoryTemplate;
++use App\Support\AdminPermissions;
++use Filament\Actions;
++use Filament\Resources\Pages\EditRecord;
++
++class EditCategoryTemplate extends EditRecord
++{
++    protected static string $resource = CategoryTemplateResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\DeleteAction::make()
++                ->label('删除')
++                ->visible(fn (CategoryTemplate $record): bool => CategoryTemplateResource::canDelete($record))
++                ->using(function (CategoryTemplate $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++                    $record->delete();
++                }),
++        ];
++    }
++
++    protected function mutateFormDataBeforeSave(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_CATEGORY_TEMPLATES);
++
++        $data['sort'] = (int) ($data['sort'] ?? 0);
++        $data['is_active'] = (bool) ($data['is_active'] ?? false);
++
++        return $data;
++    }
++
++    protected function getSavedNotificationTitle(): ?string
++    {
++        return '分类模板已更新';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/CategoryTemplateResource/Pages/ListCategoryTemplates.php b/server/app/Filament/Resources/CategoryTemplateResource/Pages/ListCategoryTemplates.php
+new file mode 100644
+index 0000000..877b49c
+--- /dev/null
++++ b/server/app/Filament/Resources/CategoryTemplateResource/Pages/ListCategoryTemplates.php
+@@ -0,0 +1,21 @@
++<?php
++
++namespace App\Filament\Resources\CategoryTemplateResource\Pages;
++
++use App\Filament\Resources\CategoryTemplateResource;
++use Filament\Actions;
++use Filament\Resources\Pages\ListRecords;
++
++class ListCategoryTemplates extends ListRecords
++{
++    protected static string $resource = CategoryTemplateResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\CreateAction::make()
++                ->label('新建分类模板')
++                ->visible(fn (): bool => CategoryTemplateResource::canCreate()),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/HelpArticleResource.php b/server/app/Filament/Resources/HelpArticleResource.php
+new file mode 100644
+index 0000000..930c856
+--- /dev/null
++++ b/server/app/Filament/Resources/HelpArticleResource.php
+@@ -0,0 +1,229 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\HelpArticleResource\Pages;
++use App\Modules\Notification\Models\HelpArticle;
++use App\Modules\Notification\Services\HelpArticleService;
++use App\Support\AdminPermissions;
++use Filament\Forms;
++use Filament\Forms\Form;
++use Filament\Notifications\Notification;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++
++class HelpArticleResource extends Resource
++{
++    protected static ?string $model = HelpArticle::class;
++
++    protected static ?string $slug = 'help-articles';
++
++    protected static ?string $navigationIcon = 'heroicon-o-question-mark-circle';
++
++    protected static ?string $navigationLabel = '帮助文章';
++
++    protected static ?string $modelLabel = '帮助文章';
++
++    protected static ?string $pluralModelLabel = '帮助文章';
++
++    protected static ?int $navigationSort = 15;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_HELP_ARTICLES);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_HELP_ARTICLES);
++    }
++
++    public static function canCreate(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_HELP_ARTICLES);
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_HELP_ARTICLES);
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_HELP_ARTICLES);
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function form(Form $form): Form
++    {
++        return $form->schema([
++            Forms\Components\Section::make('文章信息')
++                ->schema([
++                    Forms\Components\TextInput::make('title')
++                        ->label('文章标题')
++                        ->required()
++                        ->maxLength(200)
++                        ->placeholder('最多 200 个字符')
++                        ->validationMessages([
++                            'required' => '请输入文章标题',
++                            'max' => '文章标题不能超过 200 个字符',
++                        ]),
++                    Forms\Components\TextInput::make('category')
++                        ->label('文章分类')
++                        ->required()
++                        ->maxLength(50)
++                        ->placeholder('例如：账户与流水')
++                        ->validationMessages([
++                            'required' => '请输入文章分类',
++                            'max' => '文章分类不能超过 50 个字符',
++                        ]),
++                    Forms\Components\TextInput::make('sort')
++                        ->label('排序')
++                        ->numeric()
++                        ->integer()
++                        ->default(0)
++                        ->helperText('数值越小越靠前。')
++                        ->validationMessages([
++                            'numeric' => '排序必须为数字',
++                            'integer' => '排序必须为整数',
++                        ]),
++                    Forms\Components\Toggle::make('is_published')
++                        ->label('发布状态')
++                        ->helperText('开启后门户帮助中心可见。')
++                        ->default(false),
++                    Forms\Components\DateTimePicker::make('published_at')
++                        ->label('发布时间')
++                        ->seconds(false)
++                        ->helperText('开启发布且留空时自动填充当前时间；填写未来时间则到期后可见。'),
++                    Forms\Components\RichEditor::make('content')
++                        ->label('文章内容')
++                        ->required()
++                        ->placeholder('请输入帮助文章正文')
++                        ->validationMessages([
++                            'required' => '请输入文章内容',
++                        ])
++                        ->columnSpanFull(),
++                ])
++                ->columns(2),
++        ]);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('title')->label('标题')->searchable()->limit(40),
++                Tables\Columns\TextColumn::make('category')->label('分类')->badge()->color('gray'),
++                Tables\Columns\TextColumn::make('sort')->label('排序')->sortable(),
++                Tables\Columns\TextColumn::make('is_published')
++                    ->label('状态')
++                    ->badge()
++                    ->formatStateUsing(fn (bool $state): string => $state ? '已发布' : '草稿')
++                    ->color(fn (bool $state): string => $state ? 'success' : 'gray'),
++                Tables\Columns\TextColumn::make('published_at')->label('发布时间')->dateTime('Y-m-d H:i')->placeholder('—')->sortable(),
++                Tables\Columns\TextColumn::make('updated_at')->label('更新时间')->dateTime('Y-m-d H:i')->sortable(),
++            ])
++            ->defaultSort('sort', 'asc')
++            ->reorderable('sort')
++            ->filters([
++                Tables\Filters\SelectFilter::make('category')
++                    ->label('分类')
++                    ->options(fn (): array => HelpArticle::query()
++                        ->orderBy('category')
++                        ->distinct()
++                        ->pluck('category')
++                        ->filter(fn ($category): bool => trim((string) $category) !== '')
++                        ->mapWithKeys(fn ($category): array => [(string) $category => (string) $category])
++                        ->all()),
++                Tables\Filters\TernaryFilter::make('is_published')
++                    ->label('状态')
++                    ->trueLabel('已发布')
++                    ->falseLabel('草稿')
++                    ->placeholder('全部'),
++                Tables\Filters\Filter::make('keyword')
++                    ->label('关键词')
++                    ->form([
++                        Forms\Components\TextInput::make('q')
++                            ->label('关键词')
++                            ->placeholder('标题 / 内容'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        $keyword = trim((string) ($data['q'] ?? ''));
++
++                        return $query->when($keyword !== '', function (Builder $builder) use ($keyword) {
++                            $builder->where(function (Builder $inner) use ($keyword) {
++                                $inner->where('title', 'like', '%'.$keyword.'%')
++                                    ->orWhere('content', 'like', '%'.$keyword.'%');
++                            });
++                        });
++                    }),
++            ])
++            ->actions([
++                Tables\Actions\EditAction::make()
++                    ->label('编辑')
++                    ->visible(fn (HelpArticle $record): bool => self::canEdit($record)),
++                Tables\Actions\Action::make('publish')
++                    ->label('发布')
++                    ->icon('heroicon-o-check-circle')
++                    ->color('success')
++                    ->visible(fn (HelpArticle $record): bool => self::canEdit($record) && ! $record->is_published)
++                    ->requiresConfirmation()
++                    ->modalHeading('发布帮助文章')
++                    ->modalDescription('发布后门户帮助中心将可见，确定发布吗？')
++                    ->action(function (HelpArticle $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++                        $record->is_published = true;
++                        $record->published_at = now();
++                        $record->save();
++
++                        Notification::make()->success()->title('文章已发布')->send();
++                    }),
++                Tables\Actions\Action::make('unpublish')
++                    ->label('下架')
++                    ->icon('heroicon-o-arrow-uturn-down')
++                    ->color('warning')
++                    ->visible(fn (HelpArticle $record): bool => self::canEdit($record) && $record->is_published)
++                    ->requiresConfirmation()
++                    ->modalHeading('下架帮助文章')
++                    ->modalDescription('下架后门户帮助中心将不再展示，确定下架吗？')
++                    ->action(function (HelpArticle $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++                        $record->is_published = false;
++                        $record->published_at = null;
++                        $record->save();
++
++                        Notification::make()->success()->title('文章已下架')->send();
++                    }),
++                Tables\Actions\DeleteAction::make()
++                    ->label('删除')
++                    ->visible(fn (HelpArticle $record): bool => self::canDelete($record))
++                    ->using(function (HelpArticle $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++                        $record->delete();
++                    }),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListHelpArticles::route('/'),
++            'create' => Pages\CreateHelpArticle::route('/create'),
++            'edit' => Pages\EditHelpArticle::route('/{record}/edit'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/HelpArticleResource/Pages/CreateHelpArticle.php b/server/app/Filament/Resources/HelpArticleResource/Pages/CreateHelpArticle.php
+new file mode 100644
+index 0000000..675c074
+--- /dev/null
++++ b/server/app/Filament/Resources/HelpArticleResource/Pages/CreateHelpArticle.php
+@@ -0,0 +1,51 @@
++<?php
++
++namespace App\Filament\Resources\HelpArticleResource\Pages;
++
++use App\Filament\Resources\HelpArticleResource;
++use App\Modules\Notification\Services\HelpArticleService;
++use App\Support\AdminPermissions;
++use Filament\Resources\Pages\CreateRecord;
++
++class CreateHelpArticle extends CreateRecord
++{
++    protected static string $resource = HelpArticleResource::class;
++
++    protected function mutateFormDataBeforeCreate(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++
++        return self::normalizeData($data);
++    }
++
++    /**
++     * 统一处理富文本清洗与发布状态/发布时间。
++     */
++    public static function normalizeData(array $data): array
++    {
++        $data['content'] = HelpArticleService::sanitizeHtml($data['content'] ?? null);
++        $data['sort'] = (int) ($data['sort'] ?? 0);
++        $published = (bool) ($data['is_published'] ?? false);
++        $data['is_published'] = $published;
++
++        if ($published) {
++            if (empty($data['published_at'])) {
++                $data['published_at'] = now();
++            }
++        } else {
++            $data['published_at'] = null;
++        }
++
++        return $data;
++    }
++
++    protected function getCreatedNotificationTitle(): ?string
++    {
++        return '帮助文章已创建';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/HelpArticleResource/Pages/EditHelpArticle.php b/server/app/Filament/Resources/HelpArticleResource/Pages/EditHelpArticle.php
+new file mode 100644
+index 0000000..34db06e
+--- /dev/null
++++ b/server/app/Filament/Resources/HelpArticleResource/Pages/EditHelpArticle.php
+@@ -0,0 +1,44 @@
++<?php
++
++namespace App\Filament\Resources\HelpArticleResource\Pages;
++
++use App\Filament\Resources\HelpArticleResource;
++use App\Modules\Notification\Models\HelpArticle;
++use App\Support\AdminPermissions;
++use Filament\Actions;
++use Filament\Resources\Pages\EditRecord;
++
++class EditHelpArticle extends EditRecord
++{
++    protected static string $resource = HelpArticleResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\DeleteAction::make()
++                ->label('删除')
++                ->visible(fn (HelpArticle $record): bool => HelpArticleResource::canDelete($record))
++                ->using(function (HelpArticle $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++                    $record->delete();
++                }),
++        ];
++    }
++
++    protected function mutateFormDataBeforeSave(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_HELP_ARTICLES);
++
++        return CreateHelpArticle::normalizeData($data);
++    }
++
++    protected function getSavedNotificationTitle(): ?string
++    {
++        return '帮助文章已更新';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/HelpArticleResource/Pages/ListHelpArticles.php b/server/app/Filament/Resources/HelpArticleResource/Pages/ListHelpArticles.php
+new file mode 100644
+index 0000000..003b665
+--- /dev/null
++++ b/server/app/Filament/Resources/HelpArticleResource/Pages/ListHelpArticles.php
+@@ -0,0 +1,21 @@
++<?php
++
++namespace App\Filament\Resources\HelpArticleResource\Pages;
++
++use App\Filament\Resources\HelpArticleResource;
++use Filament\Actions;
++use Filament\Resources\Pages\ListRecords;
++
++class ListHelpArticles extends ListRecords
++{
++    protected static string $resource = HelpArticleResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\CreateAction::make()
++                ->label('新建帮助文章')
++                ->visible(fn (): bool => HelpArticleResource::canCreate()),
++        ];
++    }
++}
+diff --git a/server/app/Modules/Family/Services/FamilyService.php b/server/app/Modules/Family/Services/FamilyService.php
+index 5c698b0..736569f 100644
+--- a/server/app/Modules/Family/Services/FamilyService.php
++++ b/server/app/Modules/Family/Services/FamilyService.php
+@@ -13,6 +13,7 @@
+ use App\Modules\Ledger\Models\File;
+ use App\Modules\Ledger\Models\IdempotencyKey;
+ use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Ledger\Services\CategoryTemplateService;
+ use App\Support\ApiResponse;
+ use App\Support\BusinessException;
+ use App\Support\DateHelper;
+@@ -99,6 +100,9 @@ public static function createFamily(User $user, string $name): array
+                 'joined_at' => now(),
+             ]);
+ 
++            // 新家庭按启用的分类模板生成默认分类（无模板时不生成）。
++            CategoryTemplateService::applyToFamily($family);
++
+             return $family;
+         });
+ 
+diff --git a/server/app/Modules/Ledger/Models/CategoryTemplate.php b/server/app/Modules/Ledger/Models/CategoryTemplate.php
+new file mode 100644
+index 0000000..482d319
+--- /dev/null
++++ b/server/app/Modules/Ledger/Models/CategoryTemplate.php
+@@ -0,0 +1,40 @@
++<?php
++
++namespace App\Modules\Ledger\Models;
++
++use App\Support\BaseModel;
++
++class CategoryTemplate extends BaseModel
++{
++    public const TYPE_EXPENSE = 'expense';
++
++    public const TYPE_INCOME = 'income';
++
++    public const TYPES = [
++        self::TYPE_EXPENSE => '支出',
++        self::TYPE_INCOME => '收入',
++    ];
++
++    protected $table = 'category_templates';
++
++    protected $fillable = [
++        'name',
++        'type',
++        'sort',
++        'is_active',
++    ];
++
++    protected $attributes = [
++        'type' => self::TYPE_EXPENSE,
++        'sort' => 0,
++        'is_active' => true,
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'sort' => 'integer',
++            'is_active' => 'boolean',
++        ];
++    }
++}
+diff --git a/server/app/Modules/Ledger/Services/CategoryTemplateService.php b/server/app/Modules/Ledger/Services/CategoryTemplateService.php
+new file mode 100644
+index 0000000..1df7e2c
+--- /dev/null
++++ b/server/app/Modules/Ledger/Services/CategoryTemplateService.php
+@@ -0,0 +1,54 @@
++<?php
++
++namespace App\Modules\Ledger\Services;
++
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\CategoryTemplate;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Collection;
++
++class CategoryTemplateService
++{
++    public static function query(): Builder
++    {
++        return CategoryTemplate::query()
++            ->orderBy('sort')
++            ->orderBy('id');
++    }
++
++    /**
++     * 启用中的分类模板，按排序值升序。
++     *
++     * @return Collection<int, CategoryTemplate>
++     */
++    public static function activeTemplates(): Collection
++    {
++        return self::query()
++            ->where('is_active', true)
++            ->get();
++    }
++
++    /**
++     * 按启用模板为新建家庭生成默认分类，返回生成数量。
++     * 仅对新建家庭调用，不修改已有家庭分类；删除模板不会影响已生成的分类。
++     */
++    public static function applyToFamily(Family $family): int
++    {
++        $templates = self::activeTemplates();
++
++        foreach ($templates as $template) {
++            Category::create([
++                'family_id' => (int) $family->id,
++                'parent_id' => null,
++                'type' => $template->type,
++                'name' => $template->name,
++                'icon' => null,
++                'sort' => (int) $template->sort,
++                'archived' => false,
++            ]);
++        }
++
++        return $templates->count();
++    }
++}
+diff --git a/server/app/Modules/Notification/Models/Announcement.php b/server/app/Modules/Notification/Models/Announcement.php
+index 8bfa0b4..1a45414 100644
+--- a/server/app/Modules/Notification/Models/Announcement.php
++++ b/server/app/Modules/Notification/Models/Announcement.php
+@@ -7,6 +7,7 @@
+ use App\Support\BaseModel;
+ use Illuminate\Database\Eloquent\Builder;
+ use Illuminate\Database\Eloquent\Relations\BelongsTo;
++use Illuminate\Database\Eloquent\Relations\HasMany;
+ 
+ class Announcement extends BaseModel
+ {
+@@ -49,6 +50,11 @@ public function family(): BelongsTo
+         return $this->belongsTo(Family::class);
+     }
+ 
++    public function reads(): HasMany
++    {
++        return $this->hasMany(AnnouncementRead::class);
++    }
++
+     public function scopePublished(Builder $query): Builder
+     {
+         return $query
+diff --git a/server/app/Modules/Notification/Models/AnnouncementRead.php b/server/app/Modules/Notification/Models/AnnouncementRead.php
+new file mode 100644
+index 0000000..f0eb9d6
+--- /dev/null
++++ b/server/app/Modules/Notification/Models/AnnouncementRead.php
+@@ -0,0 +1,37 @@
++<?php
++
++namespace App\Modules\Notification\Models;
++
++use App\Models\User;
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class AnnouncementRead extends BaseModel
++{
++    protected $table = 'announcement_reads';
++
++    protected $fillable = [
++        'announcement_id',
++        'user_id',
++        'read_at',
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'announcement_id' => 'integer',
++            'user_id' => 'integer',
++            'read_at' => 'datetime',
++        ];
++    }
++
++    public function announcement(): BelongsTo
++    {
++        return $this->belongsTo(Announcement::class);
++    }
++
++    public function user(): BelongsTo
++    {
++        return $this->belongsTo(User::class);
++    }
++}
+diff --git a/server/app/Modules/Notification/Models/HelpArticle.php b/server/app/Modules/Notification/Models/HelpArticle.php
+new file mode 100644
+index 0000000..392374e
+--- /dev/null
++++ b/server/app/Modules/Notification/Models/HelpArticle.php
+@@ -0,0 +1,49 @@
++<?php
++
++namespace App\Modules\Notification\Models;
++
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Builder;
++
++class HelpArticle extends BaseModel
++{
++    protected $table = 'help_articles';
++
++    protected $fillable = [
++        'category',
++        'title',
++        'content',
++        'sort',
++        'is_published',
++        'published_at',
++    ];
++
++    protected $attributes = [
++        'sort' => 0,
++        'is_published' => false,
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'sort' => 'integer',
++            'is_published' => 'boolean',
++            'published_at' => 'datetime',
++        ];
++    }
++
++    public function scopePublished(Builder $query): Builder
++    {
++        return $query
++            ->where('is_published', true)
++            ->whereNotNull('published_at')
++            ->where('published_at', '<=', now());
++    }
++
++    public function isPublished(): bool
++    {
++        return (bool) $this->is_published
++            && $this->published_at !== null
++            && ! $this->published_at->greaterThan(now());
++    }
++}
+diff --git a/server/app/Modules/Notification/Services/AnnouncementService.php b/server/app/Modules/Notification/Services/AnnouncementService.php
+index ad23088..ccce12a 100644
+--- a/server/app/Modules/Notification/Services/AnnouncementService.php
++++ b/server/app/Modules/Notification/Services/AnnouncementService.php
+@@ -6,6 +6,7 @@
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Models\FamilyMember;
+ use App\Modules\Notification\Models\Announcement;
++use App\Modules\Notification\Models\AnnouncementRead;
+ use App\Support\DateHelper;
+ use App\Support\FamilyAccess;
+ use Illuminate\Database\Eloquent\Builder;
+@@ -108,6 +109,64 @@ public static function isVisibleToUser(Announcement $announcement, User $user):
+             && ! Family::query()->whereKey((int) $announcement->family_id)->whereNotNull('disabled_at')->exists();
+     }
+ 
++    /**
++     * 记录登录用户已读公告；重复打开只保留首次记录，不更新 read_at。
++     */
++    public static function markRead(Announcement $announcement, User $user): void
++    {
++        $now = now();
++
++        AnnouncementRead::query()->insertOrIgnore([
++            'announcement_id' => (int) $announcement->id,
++            'user_id' => (int) $user->id,
++            'read_at' => $now,
++            'created_at' => $now,
++            'updated_at' => $now,
++        ]);
++    }
++
++    public static function readCount(Announcement $announcement): int
++    {
++        if (array_key_exists('read_count', $announcement->getAttributes())) {
++            return (int) $announcement->getAttributes()['read_count'];
++        }
++
++        if ($announcement->relationLoaded('reads')) {
++            return $announcement->reads->count();
++        }
++
++        return $announcement->reads()->count();
++    }
++
++    /**
++     * 公告目标受众数量：全员公告为未停用用户数，家庭公告为该家庭成员数。
++     */
++    public static function audienceCount(Announcement $announcement): int
++    {
++        if ($announcement->family_id === null) {
++            return User::query()->whereNull('disabled_at')->count();
++        }
++
++        return FamilyMember::query()
++            ->where('family_id', (int) $announcement->family_id)
++            ->distinct()
++            ->count('user_id');
++    }
++
++    public static function readRateLabel(Announcement $announcement): string
++    {
++        $audience = self::audienceCount($announcement);
++
++        if ($audience <= 0) {
++            return '0%';
++        }
++
++        $rate = min(100, round(self::readCount($announcement) / $audience * 100, 1));
++        $formatted = rtrim(rtrim(number_format($rate, 1, '.', ''), '0'), '.');
++
++        return $formatted.'%';
++    }
++
+     /**
+      * 清洗富文本 HTML，仅保留安全标签、链接协议与属性，防止门户/接口 XSS。
+      */
+diff --git a/server/app/Modules/Notification/Services/HelpArticleService.php b/server/app/Modules/Notification/Services/HelpArticleService.php
+new file mode 100644
+index 0000000..e49943b
+--- /dev/null
++++ b/server/app/Modules/Notification/Services/HelpArticleService.php
+@@ -0,0 +1,45 @@
++<?php
++
++namespace App\Modules\Notification\Services;
++
++use App\Modules\Notification\Models\HelpArticle;
++use Illuminate\Database\Eloquent\Builder;
++
++class HelpArticleService
++{
++    /**
++     * 门户可见的已发布帮助文章（按排序值升序）。
++     */
++    public static function publishedQuery(): Builder
++    {
++        return HelpArticle::query()
++            ->published()
++            ->orderBy('sort')
++            ->orderBy('id');
++    }
++
++    /**
++     * 已发布文章的分类列表（去重）。
++     *
++     * @return array<int, string>
++     */
++    public static function categories(): array
++    {
++        return self::publishedQuery()
++            ->pluck('category')
++            ->filter(fn ($category): bool => trim((string) $category) !== '')
++            ->unique()
++            ->values()
++            ->all();
++    }
++
++    public static function sanitizeHtml(?string $content): string
++    {
++        return AnnouncementService::sanitizeHtml($content);
++    }
++
++    public static function excerpt(?string $content, int $limit = 90): string
++    {
++        return AnnouncementService::excerpt($content, $limit);
++    }
++}
+diff --git a/server/app/Modules/Portal/Http/Controllers/AnnouncementController.php b/server/app/Modules/Portal/Http/Controllers/AnnouncementController.php
+index 5ea047b..f0c8248 100644
+--- a/server/app/Modules/Portal/Http/Controllers/AnnouncementController.php
++++ b/server/app/Modules/Portal/Http/Controllers/AnnouncementController.php
+@@ -33,6 +33,9 @@ public function show(Request $request, Announcement $announcement): View
+             abort(404);
+         }
+ 
++        // 仅新增已读记录，不改变公告可见范围与展示逻辑。
++        AnnouncementService::markRead($announcement, $user);
++
+         $announcement->load('family');
+ 
+         return view('portal.announcements.show', [
+diff --git a/server/app/Modules/Portal/Http/Controllers/HelpController.php b/server/app/Modules/Portal/Http/Controllers/HelpController.php
+new file mode 100644
+index 0000000..78161f8
+--- /dev/null
++++ b/server/app/Modules/Portal/Http/Controllers/HelpController.php
+@@ -0,0 +1,52 @@
++<?php
++
++namespace App\Modules\Portal\Http\Controllers;
++
++use App\Http\Controllers\Controller;
++use App\Modules\Notification\Models\HelpArticle;
++use App\Modules\Notification\Services\HelpArticleService;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Http\Request;
++use Illuminate\View\View;
++
++class HelpController extends Controller
++{
++    public function index(Request $request): View
++    {
++        $category = trim((string) $request->query('category', ''));
++        $keyword = trim((string) $request->query('q', ''));
++
++        $query = HelpArticleService::publishedQuery();
++
++        if ($category !== '') {
++            $query->where('category', $category);
++        }
++
++        if ($keyword !== '') {
++            $query->where(function (Builder $inner) use ($keyword) {
++                $inner->where('title', 'like', '%'.$keyword.'%')
++                    ->orWhere('content', 'like', '%'.$keyword.'%');
++            });
++        }
++
++        $articles = $query->paginate(10)->withQueryString();
++
++        return view('portal.help.index', [
++            'articles' => $articles,
++            'categories' => HelpArticleService::categories(),
++            'category' => $category,
++            'keyword' => $keyword,
++        ]);
++    }
++
++    public function show(HelpArticle $article): View
++    {
++        if (! $article->isPublished()) {
++            abort(404);
++        }
++
++        return view('portal.help.show', [
++            'article' => $article,
++        ]);
++    }
++}
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index 3ac4b51..2f84f99 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -27,6 +27,8 @@ class AdminPermissions
+     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
+     public const MANAGE_MESSAGES = 'messages.manage';
+     public const MANAGE_FEEDBACKS = 'feedbacks.manage';
++    public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
++    public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
+ 
+     /**
+      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+@@ -54,6 +56,8 @@ class AdminPermissions
+             self::VIEW_AUDIT_LOGS,
+             self::MANAGE_MESSAGES,
+             self::MANAGE_FEEDBACKS,
++            self::MANAGE_CATEGORY_TEMPLATES,
++            self::MANAGE_HELP_ARTICLES,
+         ],
+         Admin::ROLE_FINANCE => [
+             self::DASHBOARD,
+diff --git a/server/database/migrations/2026_12_22_000004_create_category_templates_help_articles_and_announcement_reads_tables.php b/server/database/migrations/2026_12_22_000004_create_category_templates_help_articles_and_announcement_reads_tables.php
+new file mode 100644
+index 0000000..892d36d
+--- /dev/null
++++ b/server/database/migrations/2026_12_22_000004_create_category_templates_help_articles_and_announcement_reads_tables.php
+@@ -0,0 +1,54 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::create('category_templates', function (Blueprint $table) {
++            $table->id();
++            $table->string('name', 100);
++            $table->string('type', 20)->default('expense');
++            $table->integer('sort')->default(0);
++            $table->boolean('is_active')->default(true);
++            $table->timestamps();
++
++            $table->index(['is_active', 'sort']);
++        });
++
++        Schema::create('help_articles', function (Blueprint $table) {
++            $table->id();
++            $table->string('category', 50);
++            $table->string('title', 200);
++            $table->longText('content');
++            $table->integer('sort')->default(0);
++            $table->boolean('is_published')->default(false);
++            $table->timestamp('published_at')->nullable();
++            $table->timestamps();
++
++            $table->index(['is_published', 'published_at']);
++            $table->index(['category', 'sort']);
++        });
++
++        Schema::create('announcement_reads', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('announcement_id')->constrained('announcements')->cascadeOnDelete();
++            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
++            $table->timestamp('read_at')->nullable();
++            $table->timestamps();
++
++            $table->unique(['announcement_id', 'user_id']);
++            $table->index('user_id');
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('announcement_reads');
++        Schema::dropIfExists('help_articles');
++        Schema::dropIfExists('category_templates');
++    }
++};
+diff --git a/server/resources/views/layouts/portal.blade.php b/server/resources/views/layouts/portal.blade.php
+index eb31c2b..a2cb583 100644
+--- a/server/resources/views/layouts/portal.blade.php
++++ b/server/resources/views/layouts/portal.blade.php
+@@ -60,6 +60,8 @@
+             </a>
+             <a class="{{ request()->routeIs('portal.feedback.*') ? 'active' : '' }}"
+                href="{{ route('portal.feedback.index') }}">反馈</a>
++            <a class="{{ request()->routeIs('portal.help.*') ? 'active' : '' }}"
++               href="{{ route('portal.help.index') }}">帮助</a>
+             <a class="{{ request()->routeIs('portal.profile') ? 'active' : '' }}"
+                href="{{ route('portal.profile') }}">个人资料</a>
+         </nav>
+diff --git a/server/resources/views/portal/help/index.blade.php b/server/resources/views/portal/help/index.blade.php
+new file mode 100644
+index 0000000..93c2e0d
+--- /dev/null
++++ b/server/resources/views/portal/help/index.blade.php
+@@ -0,0 +1,63 @@
++@extends('layouts.portal')
++
++@section('title', '帮助中心')
++
++@section('content')
++<div class="page-head">
++    <div>
++        <h1 class="page-title">帮助中心</h1>
++        <p class="page-desc">共 {{ $articles->total() }} 篇帮助文章，按分类浏览或输入关键词搜索。</p>
++    </div>
++</div>
++
++<div class="card">
++    <form method="GET" action="{{ route('portal.help.index') }}">
++        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end;">
++            <div class="field" style="margin-bottom: 0; min-width: 180px;">
++                <label for="help-category">分类</label>
++                <select id="help-category" name="category">
++                    <option value="">全部分类</option>
++                    @foreach ($categories as $item)
++                        <option value="{{ $item }}" @selected($category === $item)>{{ $item }}</option>
++                    @endforeach
++                </select>
++            </div>
++            <div class="field" style="margin-bottom: 0; min-width: 220px;">
++                <label for="help-keyword">关键词</label>
++                <input id="help-keyword" type="text" name="q" value="{{ $keyword }}" maxlength="100" placeholder="标题或内容关键词">
++            </div>
++            <div class="form-actions" style="margin-top: 0;">
++                <button type="submit" class="btn btn-primary">搜索</button>
++                @if ($category !== '' || $keyword !== '')
++                    <a class="btn btn-outline" href="{{ route('portal.help.index') }}">重置</a>
++                @endif
++            </div>
++        </div>
++    </form>
++</div>
++
++@if ($articles->isEmpty())
++    <div class="card">
++        <div class="empty">暂无符合条件的帮助文章。</div>
++    </div>
++@else
++    <div class="card">
++        <div class="announcement-list">
++            @foreach ($articles as $article)
++                <a class="announcement-item" href="{{ route('portal.help.show', ['article' => $article->id]) }}">
++                    <div class="announcement-item-main">
++                        <div class="announcement-item-head">
++                            <strong>{{ $article->title }}</strong>
++                            <span class="tag">{{ $article->category }}</span>
++                        </div>
++                        <div class="muted small">{{ \App\Modules\Notification\Services\HelpArticleService::excerpt($article->content, 90) }}</div>
++                    </div>
++                    <span class="muted small announcement-item-date">{{ $article->published_at?->format('Y-m-d') }}</span>
++                </a>
++            @endforeach
++        </div>
++    </div>
++
++    {!! $articles->links('partials.pagination') !!}
++@endif
++@endsection
+diff --git a/server/resources/views/portal/help/show.blade.php b/server/resources/views/portal/help/show.blade.php
+new file mode 100644
+index 0000000..7358982
+--- /dev/null
++++ b/server/resources/views/portal/help/show.blade.php
+@@ -0,0 +1,20 @@
++@extends('layouts.portal')
++
++@section('title', $article->title)
++
++@section('content')
++<div class="page-head">
++    <div>
++        <h1 class="page-title">{{ $article->title }}</h1>
++        <p class="page-desc">
++            <span class="tag">{{ $article->category }}</span>
++            <span class="muted small" style="margin-left: 8px;">发布时间：{{ $article->published_at?->format('Y-m-d H:i') }}</span>
++        </p>
++    </div>
++    <a class="btn btn-outline" href="{{ route('portal.help.index') }}">返回帮助中心</a>
++</div>
++
++<div class="card">
++    <div class="announcement-content">{!! \App\Modules\Notification\Services\HelpArticleService::sanitizeHtml($article->content) !!}</div>
++</div>
++@endsection
+diff --git a/server/routes/web.php b/server/routes/web.php
+index 1f3fa64..e72585f 100644
+--- a/server/routes/web.php
++++ b/server/routes/web.php
+@@ -8,6 +8,7 @@
+ use App\Modules\Portal\Http\Controllers\DashboardController as PortalDashboardController;
+ use App\Modules\Portal\Http\Controllers\FamilyController as PortalFamilyController;
+ use App\Modules\Portal\Http\Controllers\FeedbackController as PortalFeedbackController;
++use App\Modules\Portal\Http\Controllers\HelpController as PortalHelpController;
+ use App\Modules\Portal\Http\Controllers\MemberController as PortalMemberController;
+ use App\Modules\Portal\Http\Controllers\MessageController as PortalMessageController;
+ use App\Modules\Portal\Http\Controllers\ProfileController as PortalProfileController;
+@@ -51,6 +52,9 @@
+         Route::get('/feedback', [PortalFeedbackController::class, 'index'])->name('feedback.index');
+         Route::post('/feedback', [PortalFeedbackController::class, 'store'])->name('feedback.store');
+ 
++        Route::get('/help', [PortalHelpController::class, 'index'])->name('help.index');
++        Route::get('/help/{article}', [PortalHelpController::class, 'show'])->whereNumber('article')->name('help.show');
++
+         Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
+             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
+ 
+diff --git a/server/tests/Feature/ContentConfigTest.php b/server/tests/Feature/ContentConfigTest.php
+new file mode 100644
+index 0000000..4ab85ee
+--- /dev/null
++++ b/server/tests/Feature/ContentConfigTest.php
+@@ -0,0 +1,571 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Resources\CategoryTemplateResource\Pages\CreateCategoryTemplate;
++use App\Filament\Resources\CategoryTemplateResource\Pages\EditCategoryTemplate;
++use App\Filament\Resources\CategoryTemplateResource\Pages\ListCategoryTemplates;
++use App\Filament\Resources\HelpArticleResource\Pages\CreateHelpArticle;
++use App\Filament\Resources\HelpArticleResource\Pages\EditHelpArticle;
++use App\Filament\Resources\HelpArticleResource\Pages\ListHelpArticles;
++use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Family\Services\FamilyService;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\CategoryTemplate;
++use App\Modules\Ledger\Services\CategoryTemplateService;
++use App\Modules\Notification\Models\Announcement;
++use App\Modules\Notification\Models\AnnouncementRead;
++use App\Modules\Notification\Models\HelpArticle;
++use App\Modules\Notification\Services\AnnouncementService;
++use App\Support\AdminPermissions;
++use Filament\Facades\Filament;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class ContentConfigTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'content'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "content-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function makePortalUser(string $name, string $email): User
++    {
++        return User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => 'secret123',
++        ]);
++    }
++
++    public function test_category_template_crud_toggle_sort_and_delete_does_not_touch_family_categories(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'ct-crud');
++        $this->actingAs($admin, 'admin');
++
++        // 表单必填校验中文提示
++        Livewire::test(CreateCategoryTemplate::class)
++            ->fillForm([
++                'name' => '',
++                'type' => CategoryTemplate::TYPE_EXPENSE,
++                'sort' => 0,
++                'is_active' => true,
++            ])
++            ->call('create')
++            ->assertHasFormErrors(['name' => '请输入分类名称']);
++
++        // 新增
++        Livewire::test(CreateCategoryTemplate::class)
++            ->fillForm([
++                'name' => '餐饮',
++                'type' => CategoryTemplate::TYPE_EXPENSE,
++                'sort' => 2,
++                'is_active' => true,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $template = CategoryTemplate::query()->where('name', '餐饮')->firstOrFail();
++        $this->assertSame(CategoryTemplate::TYPE_EXPENSE, $template->type);
++        $this->assertSame(2, (int) $template->sort);
++        $this->assertTrue($template->is_active);
++
++        // 编辑
++        Livewire::test(EditCategoryTemplate::class, ['record' => $template->getRouteKey()])
++            ->fillForm([
++                'name' => '餐饮美食',
++                'type' => CategoryTemplate::TYPE_INCOME,
++                'sort' => 5,
++                'is_active' => true,
++            ])
++            ->call('save')
++            ->assertHasNoFormErrors();
++
++        $template->refresh();
++        $this->assertSame('餐饮美食', $template->name);
++        $this->assertSame(CategoryTemplate::TYPE_INCOME, $template->type);
++        $this->assertSame(5, (int) $template->sort);
++
++        // 启用/停用
++        Livewire::test(ListCategoryTemplates::class)
++            ->callTableAction('toggleActive', $template);
++        $this->assertFalse($template->fresh()->is_active);
++
++        Livewire::test(ListCategoryTemplates::class)
++            ->callTableAction('toggleActive', $template);
++        $this->assertTrue($template->fresh()->is_active);
++
++        // 排序：拖拽重排写入 sort
++        $first = CategoryTemplate::create([
++            'name' => '工资',
++            'type' => CategoryTemplate::TYPE_INCOME,
++            'sort' => 1,
++            'is_active' => true,
++        ]);
++        $second = CategoryTemplate::create([
++            'name' => '交通',
++            'type' => CategoryTemplate::TYPE_EXPENSE,
++            'sort' => 2,
++            'is_active' => true,
++        ]);
++
++        Livewire::test(ListCategoryTemplates::class)
++            ->call('reorderTable', [$second->id, $first->id]);
++
++        $this->assertSame(1, (int) $second->fresh()->sort);
++        $this->assertSame(2, (int) $first->fresh()->sort);
++
++        // 删除模板不影响已生成的家庭分类（无强关联）
++        $user = $this->makePortalUser('模板用户', 'ct-owner@example.com');
++        $family = $this->createFamilyAs($user, '模板家庭');
++        $category = $this->createCategory($family, '餐饮美食');
++
++        Livewire::test(ListCategoryTemplates::class)
++            ->callTableAction('delete', $template);
++
++        $this->assertDatabaseMissing('category_templates', ['id' => $template->id]);
++        $this->assertDatabaseHas('categories', [
++            'id' => $category->id,
++            'family_id' => $family->id,
++            'name' => '餐饮美食',
++        ]);
++    }
++
++    public function test_new_family_generates_categories_from_active_templates_only_and_existing_family_unaffected(): void
++    {
++        // 已有家庭与已有分类先准备好
++        $oldUser = $this->makePortalUser('旧用户', 'old-owner@example.com');
++        $oldFamily = $this->createFamilyAs($oldUser, '已有家庭');
++        $oldCategory = $this->createCategory($oldFamily, '旧分类');
++
++        $activeExpense = CategoryTemplate::create([
++            'name' => '餐饮',
++            'type' => CategoryTemplate::TYPE_EXPENSE,
++            'sort' => 1,
++            'is_active' => true,
++        ]);
++        $activeIncome = CategoryTemplate::create([
++            'name' => '工资',
++            'type' => CategoryTemplate::TYPE_INCOME,
++            'sort' => 2,
++            'is_active' => true,
++        ]);
++        $inactive = CategoryTemplate::create([
++            'name' => '停用模板分类',
++            'type' => CategoryTemplate::TYPE_EXPENSE,
++            'sort' => 3,
++            'is_active' => false,
++        ]);
++
++        // 新建家庭按启用模板生成默认分类
++        $newUser = $this->makePortalUser('新用户', 'new-owner@example.com');
++        $created = FamilyService::createFamily($newUser, '新家庭');
++        $newFamily = Family::query()->findOrFail($created['id']);
++
++        $newCategories = Category::query()->where('family_id', $newFamily->id)->orderBy('sort')->get();
++        $this->assertCount(2, $newCategories);
++        $this->assertSame(['餐饮', '工资'], $newCategories->pluck('name')->all());
++        $this->assertSame([CategoryTemplate::TYPE_EXPENSE, CategoryTemplate::TYPE_INCOME], $newCategories->pluck('type')->all());
++        $this->assertDatabaseMissing('categories', [
++            'family_id' => $newFamily->id,
++            'name' => $inactive->name,
++        ]);
++
++        // 已有家庭分类不受影响
++        $this->assertSame(1, Category::query()->where('family_id', $oldFamily->id)->count());
++        $this->assertSame('旧分类', $oldCategory->fresh()->name);
++
++        // 模板为空（全部停用）时新家庭不生成分类，原默认逻辑不受影响
++        CategoryTemplate::query()->update(['is_active' => false]);
++        $plainUser = $this->makePortalUser('空模板用户', 'empty-owner@example.com');
++        $emptyCreated = FamilyService::createFamily($plainUser, '空模板家庭');
++        $this->assertSame(0, Category::query()->where('family_id', $emptyCreated['id'])->count());
++        $this->assertSame(0, CategoryTemplateService::activeTemplates()->count());
++
++        // 启用模板列表包含全部两个启用项
++        $this->assertSame(2, Category::query()->where('family_id', $newFamily->id)->count());
++    }
++
++    public function test_help_article_crud_publish_unpublish_and_html_sanitization(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'help-crud');
++        $this->actingAs($admin, 'admin');
++
++        // 必填中文提示
++        Livewire::test(CreateHelpArticle::class)
++            ->fillForm([
++                'title' => '',
++                'category' => '',
++                'content' => '',
++                'sort' => 0,
++                'is_published' => false,
++            ])
++            ->call('create')
++            ->assertHasFormErrors([
++                'title' => '请输入文章标题',
++                'category' => '请输入文章分类',
++                'content' => '请输入文章内容',
++            ]);
++
++        // 新增：富文本保存前清洗，发布时自动填充发布时间
++        Livewire::test(CreateHelpArticle::class)
++            ->fillForm([
++                'title' => '如何新增流水',
++                'category' => '账户与流水',
++                'content' => '<p>正文内容</p><script>alert(1)</script><a href="javascript:alert(2)">危险链接</a><a href="https://example.com">安全链接</a>',
++                'sort' => 1,
++                'is_published' => true,
++                'published_at' => null,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $article = HelpArticle::query()->where('title', '如何新增流水')->firstOrFail();
++        $this->assertSame('账户与流水', $article->category);
++        $this->assertSame(1, (int) $article->sort);
++        $this->assertTrue($article->is_published);
++        $this->assertNotNull($article->published_at);
++        $this->assertStringContainsString('<p>正文内容</p>', $article->content);
++        $this->assertStringContainsString('https://example.com', $article->content);
++        $this->assertStringNotContainsString('<script', $article->content);
++        $this->assertStringNotContainsString('javascript:', $article->content);
++
++        // 编辑：再次清洗
++        Livewire::test(EditHelpArticle::class, ['record' => $article->getRouteKey()])
++            ->fillForm([
++                'title' => '如何新增流水（更新）',
++                'category' => '账户与流水',
++                'content' => '<p>更新正文</p><img src=x onerror="alert(3)"><script>alert(4)</script>',
++                'sort' => 3,
++                'is_published' => true,
++            ])
++            ->call('save')
++            ->assertHasNoFormErrors();
++
++        $article->refresh();
++        $this->assertSame('如何新增流水（更新）', $article->title);
++        $this->assertSame(3, (int) $article->sort);
++        $this->assertStringContainsString('<p>更新正文</p>', $article->content);
++        $this->assertStringNotContainsString('<script', $article->content);
++        $this->assertStringNotContainsString('onerror', $article->content);
++
++        // 下架
++        Livewire::test(ListHelpArticles::class)
++            ->assertCanSeeTableRecords([$article])
++            ->callTableAction('unpublish', $article);
++        $article->refresh();
++        $this->assertFalse($article->is_published);
++        $this->assertNull($article->published_at);
++
++        // 发布
++        Livewire::test(ListHelpArticles::class)
++            ->callTableAction('publish', $article);
++        $article->refresh();
++        $this->assertTrue($article->is_published);
++        $this->assertNotNull($article->published_at);
++
++        // 排序
++        $other = HelpArticle::create([
++            'category' => '预算',
++            'title' => '预算设置',
++            'content' => '<p>预算正文</p>',
++            'sort' => 2,
++            'is_published' => true,
++            'published_at' => now(),
++        ]);
++
++        Livewire::test(ListHelpArticles::class)
++            ->call('reorderTable', [$other->id, $article->id]);
++
++        $this->assertSame(1, (int) $other->fresh()->sort);
++        $this->assertSame(2, (int) $article->fresh()->sort);
++
++        // 删除
++        Livewire::test(ListHelpArticles::class)
++            ->callTableAction('delete', $article);
++        $this->assertDatabaseMissing('help_articles', ['id' => $article->id]);
++    }
++
++    public function test_portal_help_lists_only_published_articles_with_filters_and_sanitizes_detail(): void
++    {
++        $user = $this->makePortalUser('帮助用户', 'help-user@example.com');
++
++        $published = HelpArticle::create([
++            'category' => '账户与流水',
++            'title' => '如何记录家庭支出',
++            'content' => '<p>记账步骤说明</p>',
++            'sort' => 1,
++            'is_published' => true,
++            'published_at' => now(),
++        ]);
++        $otherPublished = HelpArticle::create([
++            'category' => '预算管理',
++            'title' => '预算设置指南',
++            'content' => '<p>预算说明</p>',
++            'sort' => 2,
++            'is_published' => true,
++            'published_at' => now(),
++        ]);
++        $draft = HelpArticle::create([
++            'category' => '账户与流水',
++            'title' => '未发布草稿',
++            'content' => '<p>草稿内容</p>',
++            'sort' => 3,
++            'is_published' => false,
++            'published_at' => null,
++        ]);
++        $future = HelpArticle::create([
++            'category' => '账户与流水',
++            'title' => '未来发布文章',
++            'content' => '<p>未来内容</p>',
++            'sort' => 4,
++            'is_published' => true,
++            'published_at' => now()->addDay(),
++        ]);
++
++        // 直接写入不安全内容，验证详情输出清洗
++        $published->forceFill([
++            'content' => '<p>安全正文</p><script>alert("xss")</script><a href="javascript:alert(1)">危险</a>',
++        ])->save();
++
++        $this->actingAs($user, 'web');
++
++        $this->get('/portal/help')
++            ->assertOk()
++            ->assertSee('帮助中心')
++            ->assertSee('如何记录家庭支出')
++            ->assertSee('预算设置指南')
++            ->assertDontSee('未发布草稿')
++            ->assertDontSee('未来发布文章')
++            ->assertSee('帮助');
++
++        // 按分类筛选
++        $this->get('/portal/help?category='.urlencode('预算管理'))
++            ->assertOk()
++            ->assertSee('预算设置指南')
++            ->assertDontSee('如何记录家庭支出');
++
++        // 按关键词筛选
++        $this->get('/portal/help?q='.urlencode('家庭支出'))
++            ->assertOk()
++            ->assertSee('如何记录家庭支出')
++            ->assertDontSee('预算设置指南');
++
++        // 详情：已发布可见并清洗富文本
++        $this->get("/portal/help/{$published->id}")
++            ->assertOk()
++            ->assertSee('如何记录家庭支出')
++            ->assertSee('安全正文')
++            ->assertDontSee('<script>', false)
++            ->assertDontSee('javascript:', false);
++
++        $this->get("/portal/help/{$otherPublished->id}")
++            ->assertOk()
++            ->assertSee('预算设置指南');
++
++        // 草稿与未到期文章 404
++        $this->get("/portal/help/{$draft->id}")->assertNotFound();
++        $this->get("/portal/help/{$future->id}")->assertNotFound();
++    }
++
++    public function test_portal_announcement_detail_records_read_once_per_user(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'ann-read');
++        $user1 = $this->makePortalUser('阅读用户甲', 'ann-u1@example.com');
++        $user2 = $this->makePortalUser('阅读用户乙', 'ann-u2@example.com');
++        $user3 = $this->makePortalUser('非成员丙', 'ann-u3@example.com');
++
++        $announcement = Announcement::create([
++            'family_id' => null,
++            'title' => '全员已读公告',
++            'content' => '<p>公告正文</p>',
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now(),
++            'admin_id' => $admin->id,
++        ]);
++
++        // 用户甲重复打开只记一次，且不更新首次 read_at
++        $this->actingAs($user1, 'web');
++        $this->get("/portal/announcements/{$announcement->id}")->assertOk()->assertSee('全员已读公告');
++
++        $read = AnnouncementRead::query()
++            ->where('announcement_id', $announcement->id)
++            ->where('user_id', $user1->id)
++            ->firstOrFail();
++        $this->assertNotNull($read->read_at);
++
++        $read->forceFill(['read_at' => now()->subYear()])->save();
++        $this->get("/portal/announcements/{$announcement->id}")->assertOk();
++
++        $this->assertSame(1, AnnouncementRead::query()
++            ->where('announcement_id', $announcement->id)
++            ->where('user_id', $user1->id)
++            ->count());
++        $this->assertTrue($read->fresh()->read_at->lt(now()->subMonth()));
++
++        // 用户乙打开分别计数
++        $this->actingAs($user2, 'web');
++        $this->get("/portal/announcements/{$announcement->id}")->assertOk();
++
++        $this->assertSame(2, AnnouncementRead::query()
++            ->where('announcement_id', $announcement->id)
++            ->count());
++        $this->assertSame(2, AnnouncementService::readCount($announcement->fresh()));
++
++        // 家庭公告：非成员不可见且不产生已读记录
++        $family = $this->createFamilyAs($user1, '公告家庭');
++        $this->addMember($family, $user2, 'member');
++
++        $familyAnnouncement = Announcement::create([
++            'family_id' => $family->id,
++            'title' => '家庭专属公告',
++            'content' => '<p>家庭正文</p>',
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now(),
++            'admin_id' => $admin->id,
++        ]);
++
++        $this->actingAs($user3, 'web');
++        $this->get("/portal/announcements/{$familyAnnouncement->id}")->assertNotFound();
++        $this->assertDatabaseMissing('announcement_reads', [
++            'announcement_id' => $familyAnnouncement->id,
++            'user_id' => $user3->id,
++        ]);
++
++        $this->actingAs($user1, 'web');
++        $this->get("/portal/announcements/{$familyAnnouncement->id}")->assertOk();
++        $this->actingAs($user2, 'web');
++        $this->get("/portal/announcements/{$familyAnnouncement->id}")->assertOk();
++
++        $familyAnnouncement->refresh();
++        $this->assertSame(2, AnnouncementService::readCount($familyAnnouncement));
++        $this->assertSame(2, AnnouncementService::audienceCount($familyAnnouncement));
++        $this->assertSame('100%', AnnouncementService::readRateLabel($familyAnnouncement));
++    }
++
++    public function test_admin_announcement_list_shows_read_count_and_read_rate(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'ann-stats');
++        $this->actingAs($admin, 'admin');
++
++        $user1 = $this->makePortalUser('统计甲', 'stat-u1@example.com');
++        $user2 = $this->makePortalUser('统计乙', 'stat-u2@example.com');
++        $user3 = $this->makePortalUser('统计丙', 'stat-u3@example.com');
++        $disabledUser = User::create([
++            'name' => '停用用户',
++            'email' => 'stat-u4@example.com',
++            'password' => 'secret123',
++            'disabled_at' => now(),
++        ]);
++
++        $announcement = Announcement::create([
++            'family_id' => null,
++            'title' => '阅读率统计公告',
++            'content' => '<p>统计正文</p>',
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now(),
++            'admin_id' => $admin->id,
++        ]);
++
++        AnnouncementService::markRead($announcement, $user1);
++        AnnouncementService::markRead($announcement, $user1);
++        AnnouncementService::markRead($announcement, $user2);
++
++        $this->assertSame(2, AnnouncementRead::query()->where('announcement_id', $announcement->id)->count());
++        $this->assertSame(2, AnnouncementService::readCount($announcement));
++        // 受众为未停用用户：user1、user2、user3 共 3 人（disabledUser 不计入）
++        $this->assertSame(3, AnnouncementService::audienceCount($announcement));
++        $this->assertSame('66.7%', AnnouncementService::readRateLabel($announcement));
++        $this->assertNotSame($disabledUser->id, $user3->id);
++
++        Livewire::test(ListAnnouncements::class)
++            ->assertCanSeeTableRecords([$announcement])
++            ->assertSee('阅读率统计公告')
++            ->assertSee('已读人数')
++            ->assertSee('阅读率')
++            ->assertSee('66.7%');
++    }
++
++    public function test_content_management_permissions_only_allow_super_admin_and_operator(): void
++    {
++        $this->assertTrue(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'perm-super'), AdminPermissions::MANAGE_CATEGORY_TEMPLATES));
++        $this->assertTrue(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_OPERATOR, 'perm-op'), AdminPermissions::MANAGE_HELP_ARTICLES));
++        $this->assertFalse(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_FINANCE, 'perm-fin'), AdminPermissions::MANAGE_CATEGORY_TEMPLATES));
++        $this->assertFalse(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_FINANCE, 'perm-fin2'), AdminPermissions::MANAGE_HELP_ARTICLES));
++        $this->assertFalse(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_READ_ONLY, 'perm-ro'), AdminPermissions::MANAGE_CATEGORY_TEMPLATES));
++        $this->assertFalse(AdminPermissions::allows($this->makeAdmin(Admin::ROLE_READ_ONLY, 'perm-ro2'), AdminPermissions::MANAGE_HELP_ARTICLES));
++
++        $categoryTemplate = CategoryTemplate::create([
++            'name' => '权限测试分类',
++            'type' => CategoryTemplate::TYPE_EXPENSE,
++            'sort' => 1,
++            'is_active' => true,
++        ]);
++        $article = HelpArticle::create([
++            'category' => '帮助',
++            'title' => '权限测试文章',
++            'content' => '<p>正文</p>',
++            'sort' => 1,
++            'is_published' => true,
++            'published_at' => now(),
++        ]);
++
++        // super_admin 与 operator 可访问内容管理
++        foreach ([Admin::ROLE_SUPER_ADMIN, Admin::ROLE_OPERATOR] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'allow-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->get('/admin/category-templates')->assertOk();
++            $this->get('/admin/category-templates/create')->assertOk();
++            $this->get("/admin/category-templates/{$categoryTemplate->id}/edit")->assertOk();
++            $this->get('/admin/help-articles')->assertOk();
++            $this->get('/admin/help-articles/create')->assertOk();
++            $this->get("/admin/help-articles/{$article->id}/edit")->assertOk();
++        }
++
++        // finance 与 read_only 不可管理内容
++        foreach ([Admin::ROLE_FINANCE, Admin::ROLE_READ_ONLY] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'deny-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->get('/admin/category-templates')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get('/admin/category-templates/create')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get("/admin/category-templates/{$categoryTemplate->id}/edit")->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get('/admin/help-articles')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get('/admin/help-articles/create')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get("/admin/help-articles/{$article->id}/edit")->assertForbidden()->assertSee('无权限执行此操作');
++        }
++
++        // 门户帮助与公告仍按登录/家庭范围访问，不受后台内容权限影响
++        $this->flushSession();
++        $this->app['auth']->forgetGuards();
++        $portalUser = $this->makePortalUser('门户用户', 'perm-portal@example.com');
++        $this->actingAs($portalUser, 'web');
++        $this->get('/portal/help')->assertOk();
++        $this->get("/portal/help/{$article->id}")->assertOk();
++    }
++}

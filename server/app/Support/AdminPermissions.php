@@ -27,6 +27,8 @@ class AdminPermissions
     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
     public const MANAGE_MESSAGES = 'messages.manage';
     public const MANAGE_FEEDBACKS = 'feedbacks.manage';
+    public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
+    public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
 
     /**
      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
@@ -54,6 +56,8 @@ class AdminPermissions
             self::VIEW_AUDIT_LOGS,
             self::MANAGE_MESSAGES,
             self::MANAGE_FEEDBACKS,
+            self::MANAGE_CATEGORY_TEMPLATES,
+            self::MANAGE_HELP_ARTICLES,
         ],
         Admin::ROLE_FINANCE => [
             self::DASHBOARD,

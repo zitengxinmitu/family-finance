@@ -33,6 +33,9 @@ class AnnouncementController extends Controller
             abort(404);
         }
 
+        // 仅新增已读记录，不改变公告可见范围与展示逻辑。
+        AnnouncementService::markRead($announcement, $user);
+
         $announcement->load('family');
 
         return view('portal.announcements.show', [
