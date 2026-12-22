@@ -1,0 +1,3520 @@
+openapi: 3.1.0
+info:
+  title: 家族财务系统 API（family-finance）
+  version: 1.0.0
+  summary: 微信小程序 + Laravel 11 后端接口契约
+  description: |
+    家族财务系统（family-finance）小程序后端接口契约文档。仅描述接口契约，不包含实现细节。
+
+    ## 通用约定
+    - **Base URL**：`/api/v1`，本文档所有路径均相对于该前缀（见 `servers`）。
+    - **鉴权**：`Authorization: Bearer <token>`，token 由 `POST /auth/login` 通过 Laravel Sanctum 签发；
+      除 `POST /auth/login` 外，全部接口必须携带有效 token，缺失或失效返回 `code=10001`（HTTP 401）。
+    - **响应包**：统一为 `{"code":0,"message":"ok","data":...}`。`code=0` 表示成功，其余为业务错误码；
+      客户端以 `code` 判定成功与否，HTTP 状态码仅表达语义层含义。
+    - **分页**：`page` 从 1 开始，`per_page` 默认 20、**上限 100**（超过按 100 处理）；列表数据位于
+      `data.items`，分页信息位于 `data.pagination`。
+    - **金额**：所有金额字段以 `_cents` 结尾，单位为**整数分**（`128050` = ¥1,280.50），禁止使用浮点；
+      金额方向由 `type` 决定，`amount_cents` 恒为正整数。
+    - **时间**：ISO8601 带时区偏移，固定东八区，如 `2026-12-20T19:30:00+08:00`；
+      统计周期 `period` 使用 `YYYY-MM`（如 `2026-12`）；日期区间使用 `YYYY-MM-DD..YYYY-MM-DD`（左闭右闭）。
+    - **幂等**：`POST /transactions` 支持 `Idempotency-Key` 请求头，同一家庭下相同键在 24 小时内重复提交
+      返回首次结果（HTTP 200 + `code=0`），不会重复记账；建议客户端使用 UUID v4。
+    - **多家庭隔离**：所有业务表带 `family_id`；非该家庭成员访问该家庭资源统一返回 `code=10003`（HTTP 403）。
+    - **角色**：`admin`（家庭管理员/创建者）> `bookkeeper`（记账员）> `member`（普通成员）。
+
+    ## 角色与权限矩阵
+    | 操作 | admin | bookkeeper | member |
+    | --- | --- | --- | --- |
+    | 家庭信息、成员列表、报表、预算查询 | ✅ | ✅ | ✅ |
+    | 邀请成员、调整成员角色、移除成员 | ✅ | ❌ | ❌ |
+    | 账户 / 分类 增删改 | ✅ | ❌ | ❌ |
+    | 流水新增 / 修改 / 删除（任意成员） | ✅ | ✅ | ❌ |
+    | 流水新增 / 修改 / 删除（仅本人记账） | ✅ | ✅ | ✅ |
+    | 对账、预算写入与复制 | ✅ | ✅ | ❌ |
+    | 家庭所有权转移 | ✅（仅 owner） | ❌ | ❌ |
+
+    ## 错误码
+    | code | HTTP | 含义 |
+    | --- | --- | --- |
+    | 0 | 200/201 | 成功 |
+    | 10001 | 401 | 未登录 / 令牌缺失、过期或无效 |
+    | 10003 | 403 | 无权限（角色不足、非家庭成员、资源不属于该家庭） |
+    | 20001 | 422 | 参数校验失败（`data.errors` 返回字段级错误） |
+    | 30001 | 404 | 资源不存在（家庭、成员、账户、分类、流水等） |
+    | 40001 | 409 | 业务规则冲突（如：重复加入家庭、移除 owner、预算周期已锁定、余额不足等） |
+    | 50000 | 500/501 | 服务器内部错误 / 功能暂未实现 |
+
+    ## 状态码约定
+    - 创建成功统一返回 `201`，其余成功返回 `200`；批量删除或无返回体返回 `200` 且 `data: null`。
+    - 校验错误返回 `422`，业务冲突返回 `409`，未实现返回 `501`（响应体仍为 `ErrorResponse`）。
+  contact:
+    name: family-finance 后端
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: https://api.family-finance.example.com/api/v1
+    description: 生产环境
+  - url: http://localhost:8000/api/v1
+    description: 本地开发环境
+tags:
+  - name: Auth
+    description: 登录、当前用户、手机号绑定
+  - name: Family
+    description: 家庭、邀请、成员与所有权转移
+  - name: Account
+    description: 资金账户（现金、银行卡、支付宝、微信、投资等）
+  - name: Category
+    description: 收支分类
+  - name: Transaction
+    description: 流水（支出/收入/转账/退款/调整）
+  - name: Reconciliation
+    description: 账户对账
+  - name: Upload
+    description: 文件上传（图片 / PDF）
+  - name: Budget
+    description: 月度预算
+  - name: Report
+    description: 统计报表
+security:
+  - bearerAuth: []
+paths:
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: 微信登录（code 换取 token）
+      description: |
+        小程序端调用 `wx.login` 得到 `code` 后提交，服务端换取 openid/session_key 并签发 Sanctum token。
+        该接口**无需鉴权**。
+
+        **权限**：匿名可访问。首次登录自动创建用户（`nickname` 为空时由服务端生成默认昵称）。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              code: 081Xy0Ga1mZABC0kYHIa1qwertyuiop
+      responses:
+        '200':
+          description: 登录成功，返回 token 与用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  token: 12|J9kQm2xVb7LpRt4sYcWn8uZaEfGh3iJkLmNoP
+                  token_type: Bearer
+                  expires_at: '2027-01-20T20:25:00+08:00'
+                  user:
+                    id: 7
+                    nickname: 张小明
+                    avatar_url: https://cdn.example.com/avatars/7.png
+                    phone: null
+                    created_at: '2026-11-01T09:12:33+08:00'
+                    updated_at: '2026-12-20T19:30:00+08:00'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /auth/phone/bind:
+    post:
+      tags: [Auth]
+      operationId: bindPhone
+      summary: 绑定手机号（暂未实现）
+      description: |
+        预留接口：小程序 `getPhoneNumber` 回调的 `code` 换取手机号并绑定到当前用户。
+        当前版本**固定返回 501 / code=50000**，客户端应捕获并降级隐藏入口。
+
+        **权限**：已登录用户。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PhoneBindRequest'
+            example:
+              code: 2f8c1a0b9e7d4c6f8a1b3d5e7f9a0c2e
+      responses:
+        '501':
+          description: 功能暂未实现
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                code: 50000
+                message: 手机号绑定功能暂未开放
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: 获取当前用户及所属家庭
+      description: |
+        返回当前 token 对应用户的资料，以及其加入的家庭列表（含当前角色），用于小程序首页初始化。
+
+        **权限**：已登录用户。
+      responses:
+        '200':
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  user:
+                    id: 7
+                    nickname: 张小明
+                    avatar_url: https://cdn.example.com/avatars/7.png
+                    phone: null
+                    created_at: '2026-11-01T09:12:33+08:00'
+                    updated_at: '2026-12-20T19:30:00+08:00'
+                  families:
+                    - id: 21
+                      name: 张家账本
+                      role: admin
+                      member_count: 4
+                      currency: CNY
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /families:
+    post:
+      tags: [Family]
+      operationId: createFamily
+      summary: 创建家庭
+      description: |
+        创建家庭并把当前用户设为该家庭的 `admin`（owner）。创建者自动成为成员。
+
+        **权限**：任意已登录用户；同一用户最多可创建/加入 20 个家庭，超出返回 `40001`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FamilyCreateRequest'
+            example:
+              name: 张家账本
+              currency: CNY
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 21
+                  name: 张家账本
+                  currency: CNY
+                  owner_id: 7
+                  member_count: 1
+                  my_role: admin
+                  created_at: '2026-12-21T10:00:00+08:00'
+                  updated_at: '2026-12-21T10:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      tags: [Family]
+      operationId: listFamilies
+      summary: 我的家庭列表
+      description: |
+        返回当前用户已加入的家庭，附当前角色与成员数。
+
+        **权限**：已登录用户，仅返回本人所在家庭。
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: 家庭列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: 21
+                      name: 张家账本
+                      currency: CNY
+                      owner_id: 7
+                      member_count: 4
+                      my_role: admin
+                      created_at: '2026-12-01T10:00:00+08:00'
+                      updated_at: '2026-12-20T19:30:00+08:00'
+                  pagination:
+                    page: 1
+                    per_page: 20
+                    total: 1
+                    last_page: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+  /families/join:
+    post:
+      tags: [Family]
+      operationId: joinFamily
+      summary: 通过邀请码加入家庭
+      description: |
+        使用邀请接口返回的 `invite_code` 加入家庭，默认角色为该邀请指定的 `role`。
+
+        **权限**：已登录用户；已是成员返回 `40001`，邀请码无效/过期/用尽返回 `40001`，邀请码不存在返回 `30001`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FamilyJoinRequest'
+            example:
+              invite_code: F8K2Q9WZ
+      responses:
+        '201':
+          description: 加入成功，返回家庭与本人成员信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JoinFamilyResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  family:
+                    id: 21
+                    name: 张家账本
+                    currency: CNY
+                    owner_id: 7
+                    member_count: 5
+                    my_role: member
+                    created_at: '2026-12-01T10:00:00+08:00'
+                    updated_at: '2026-12-21T10:05:00+08:00'
+                  member:
+                    user_id: 18
+                    nickname: 张小红
+                    avatar_url: https://cdn.example.com/avatars/18.png
+                    role: member
+                    joined_at: '2026-12-21T10:05:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /families/{id}/invites:
+    post:
+      tags: [Family]
+      operationId: createInvite
+      summary: 生成家庭邀请码
+      description: |
+        生成一次性（或限次）邀请码，供他人通过 `POST /families/join` 加入家庭。
+
+        **权限**：`admin`。非成员返回 `10003`，家庭不存在返回 `30001`。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InviteCreateRequest'
+            example:
+              role: bookkeeper
+              expires_in_hours: 72
+              max_uses: 3
+      responses:
+        '201':
+          description: 邀请码创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InviteResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 55
+                  family_id: 21
+                  invite_code: F8K2Q9WZ
+                  role: bookkeeper
+                  max_uses: 3
+                  used_count: 0
+                  expires_at: '2026-12-24T10:10:00+08:00'
+                  created_at: '2026-12-21T10:10:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /families/{id}/members:
+    get:
+      tags: [Family]
+      operationId: listMembers
+      summary: 家庭成员列表
+      description: |
+        返回家庭成员及其角色，按 `joined_at` 升序（owner 恒在首位）。
+
+        **权限**：该家庭任意成员（admin / bookkeeper / member）。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+        - name: role
+          in: query
+          required: false
+          description: 按角色筛选
+          schema:
+            $ref: '#/components/schemas/Role'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: 成员列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - user_id: 7
+                      nickname: 张小明
+                      avatar_url: https://cdn.example.com/avatars/7.png
+                      role: admin
+                      is_owner: true
+                      joined_at: '2026-12-01T10:00:00+08:00'
+                    - user_id: 18
+                      nickname: 张小红
+                      avatar_url: https://cdn.example.com/avatars/18.png
+                      role: member
+                      is_owner: false
+                      joined_at: '2026-12-21T10:05:00+08:00'
+                  pagination:
+                    page: 1
+                    per_page: 20
+                    total: 2
+                    last_page: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /families/{id}/members/me:
+    delete:
+      tags: [Family]
+      operationId: leaveFamily
+      summary: 退出家庭
+      description: |
+        当前用户主动退出家庭。**owner 不可直接退出**，需先通过 `POST /families/{id}/transfer` 转移所有权，
+        否则返回 `40001`。退出后该成员历史流水保留（`member_id` 不变），成员记录软删除。
+
+        **权限**：该家庭成员本人。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      responses:
+        '200':
+          description: 退出成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyResponse'
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /families/{id}/members/{user_id}:
+    patch:
+      tags: [Family]
+      operationId: updateMemberRole
+      summary: 调整成员角色
+      description: |
+        修改成员角色（`admin` / `bookkeeper` / `member`）。不可修改 owner 的角色，owner 角色变更只能走所有权转移。
+
+        **权限**：`admin`。`member` / `bookkeeper` 调用返回 `10003`。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MemberUpdateRequest'
+            example:
+              role: bookkeeper
+      responses:
+        '200':
+          description: 更新后的成员信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MemberResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  user_id: 18
+                  nickname: 张小红
+                  avatar_url: https://cdn.example.com/avatars/18.png
+                  role: bookkeeper
+                  is_owner: false
+                  joined_at: '2026-12-21T10:05:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Family]
+      operationId: removeMember
+      summary: 移除成员
+      description: |
+        管理员将某个成员移出家庭。不可移除 owner（返回 `40001`）；不可移除自己（使用 `DELETE /families/{id}/members/me`）。
+
+        **权限**：`admin`。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: 移除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyResponse'
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /families/{id}/transfer:
+    post:
+      tags: [Family]
+      operationId: transferOwnership
+      summary: 转移家庭所有权
+      description: |
+        将家庭 owner 转移给另一名成员。原 owner 转移后降为 `admin`，新 owner 角色变为 `admin`。
+        必须使用 `Idempotency-Key` 之外的方式保证幂等：重复转移同一对象返回 `40001`。
+
+        **权限**：仅当前 owner（`admin` 且 `owner_id = 当前用户`）。其他人调用返回 `10003`。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+            example:
+              to_user_id: 18
+              keep_self_role: admin
+      responses:
+        '200':
+          description: 转移成功，返回更新后的家庭信息
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FamilyResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 21
+                  name: 张家账本
+                  currency: CNY
+                  owner_id: 18
+                  member_count: 4
+                  my_role: admin
+                  created_at: '2026-12-01T10:00:00+08:00'
+                  updated_at: '2026-12-21T10:20:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /accounts:
+    get:
+      tags: [Account]
+      operationId: listAccounts
+      summary: 账户列表
+      description: |
+        返回家庭下全部资金账户及当前余额（`balance_cents`）。默认不返回已归档账户。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: type
+          in: query
+          required: false
+          description: 按账户类型筛选
+          schema:
+            $ref: '#/components/schemas/AccountType'
+        - name: include_archived
+          in: query
+          required: false
+          description: 是否包含已归档账户
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: 账户列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: 3
+                      family_id: 21
+                      name: 招商银行储蓄卡
+                      type: bank
+                      balance_cents: 8856200
+                      currency: CNY
+                      remark: 家庭主账户
+                      is_archived: false
+                      sort_order: 1
+                      created_at: '2026-12-01T10:00:00+08:00'
+                      updated_at: '2026-12-20T19:30:00+08:00'
+                    - id: 4
+                      family_id: 21
+                      name: 微信零钱
+                      type: wechat
+                      balance_cents: 126800
+                      currency: CNY
+                      remark: null
+                      is_archived: false
+                      sort_order: 2
+                      created_at: '2026-12-01T10:00:00+08:00'
+                      updated_at: '2026-12-20T19:30:00+08:00'
+                  pagination:
+                    page: 1
+                    per_page: 20
+                    total: 2
+                    last_page: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Account]
+      operationId: createAccount
+      summary: 创建账户
+      description: |
+        创建资金账户。`initial_balance_cents` 为开户初始余额（整数分），创建时同步写入 `balance_cents`。
+
+        **权限**：`admin`。`bookkeeper` / `member` 返回 `10003`。同一家庭内账户名称不可重复（`40001`）。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountCreateRequest'
+            example:
+              family_id: 21
+              name: 招商银行储蓄卡
+              type: bank
+              initial_balance_cents: 9000000
+              remark: 家庭主账户
+              sort_order: 1
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 3
+                  family_id: 21
+                  name: 招商银行储蓄卡
+                  type: bank
+                  balance_cents: 9000000
+                  currency: CNY
+                  remark: 家庭主账户
+                  is_archived: false
+                  sort_order: 1
+                  created_at: '2026-12-21T11:00:00+08:00'
+                  updated_at: '2026-12-21T11:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /accounts/{id}:
+    get:
+      tags: [Account]
+      operationId: getAccount
+      summary: 账户详情
+      description: |
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: 账户详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 3
+                  family_id: 21
+                  name: 招商银行储蓄卡
+                  type: bank
+                  balance_cents: 8856200
+                  currency: CNY
+                  remark: 家庭主账户
+                  is_archived: false
+                  sort_order: 1
+                  created_at: '2026-12-01T10:00:00+08:00'
+                  updated_at: '2026-12-20T19:30:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Account]
+      operationId: updateAccount
+      summary: 更新账户
+      description: |
+        部分更新，仅提交需变更的字段。**余额不可直接编辑**，只能通过流水或对账调整。
+
+        **权限**：`admin`。
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AccountUpdateRequest'
+            example:
+              name: 招商银行工资卡
+              remark: 已改为主工资卡
+              sort_order: 2
+      responses:
+        '200':
+          description: 更新后的账户
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 3
+                  family_id: 21
+                  name: 招商银行工资卡
+                  type: bank
+                  balance_cents: 8856200
+                  currency: CNY
+                  remark: 已改为主工资卡
+                  is_archived: false
+                  sort_order: 2
+                  created_at: '2026-12-01T10:00:00+08:00'
+                  updated_at: '2026-12-21T11:10:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Account]
+      operationId: deleteAccount
+      summary: 删除账户
+      description: |
+        删除账户。若账户存在流水，返回 `40001`，需改为归档（`PATCH` 置 `is_archived=true`）。
+
+        **权限**：`admin`。
+      parameters:
+        - $ref: '#/components/parameters/AccountId'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyResponse'
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /categories:
+    get:
+      tags: [Category]
+      operationId: listCategories
+      summary: 分类列表
+      description: |
+        返回家庭下收支分类，按 `type` 与 `sort_order` 排序，支持树形（`parent_id`）展示。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: type
+          in: query
+          required: false
+          description: 分类收支类型
+          schema:
+            $ref: '#/components/schemas/CategoryType'
+        - name: include_archived
+          in: query
+          required: false
+          description: 是否包含已停用分类
+          schema:
+            type: boolean
+            default: false
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: 分类列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: 12
+                      family_id: 21
+                      name: 餐饮
+                      type: expense
+                      parent_id: null
+                      icon: food
+                      color: '#FF7043'
+                      is_archived: false
+                      sort_order: 1
+                      created_at: '2026-12-01T10:00:00+08:00'
+                      updated_at: '2026-12-01T10:00:00+08:00'
+                    - id: 30
+                      family_id: 21
+                      name: 工资
+                      type: income
+                      parent_id: null
+                      icon: salary
+                      color: '#43A047'
+                      is_archived: false
+                      sort_order: 1
+                      created_at: '2026-12-01T10:00:00+08:00'
+                      updated_at: '2026-12-01T10:00:00+08:00'
+                  pagination:
+                    page: 1
+                    per_page: 20
+                    total: 2
+                    last_page: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Category]
+      operationId: createCategory
+      summary: 创建分类
+      description: |
+        创建收支分类。`parent_id` 必须属于同一家庭且 `type` 一致；同层级名称不可重复（`40001`）。
+
+        **权限**：`admin`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryCreateRequest'
+            example:
+              family_id: 21
+              name: 餐饮
+              type: expense
+              parent_id: null
+              icon: food
+              color: '#FF7043'
+              sort_order: 1
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 12
+                  family_id: 21
+                  name: 餐饮
+                  type: expense
+                  parent_id: null
+                  icon: food
+                  color: '#FF7043'
+                  is_archived: false
+                  sort_order: 1
+                  created_at: '2026-12-21T11:20:00+08:00'
+                  updated_at: '2026-12-21T11:20:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /categories/{id}:
+    get:
+      tags: [Category]
+      operationId: getCategory
+      summary: 分类详情
+      description: |
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/CategoryId'
+      responses:
+        '200':
+          description: 分类详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 12
+                  family_id: 21
+                  name: 餐饮
+                  type: expense
+                  parent_id: null
+                  icon: food
+                  color: '#FF7043'
+                  is_archived: false
+                  sort_order: 1
+                  created_at: '2026-12-01T10:00:00+08:00'
+                  updated_at: '2026-12-01T10:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [Category]
+      operationId: updateCategory
+      summary: 更新分类
+      description: |
+        部分更新。`type` 与 `parent_id` 变更时需保证与现有流水、子分类不冲突，否则返回 `40001`。
+
+        **权限**：`admin`。
+      parameters:
+        - $ref: '#/components/parameters/CategoryId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryUpdateRequest'
+            example:
+              name: 餐饮美食
+              icon: restaurant
+              sort_order: 2
+      responses:
+        '200':
+          description: 更新后的分类
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CategoryResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 12
+                  family_id: 21
+                  name: 餐饮美食
+                  type: expense
+                  parent_id: null
+                  icon: restaurant
+                  color: '#FF7043'
+                  is_archived: false
+                  sort_order: 2
+                  created_at: '2026-12-01T10:00:00+08:00'
+                  updated_at: '2026-12-21T11:25:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Category]
+      operationId: deleteCategory
+      summary: 删除分类
+      description: |
+        删除分类。存在关联流水或子分类时返回 `40001`，应改为停用（`PATCH` 置 `is_archived=true`）。
+
+        **权限**：`admin`。
+      parameters:
+        - $ref: '#/components/parameters/CategoryId'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyResponse'
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /transactions:
+    get:
+      tags: [Transaction]
+      operationId: listTransactions
+      summary: 流水列表（分页 + 筛选）
+      description: |
+        按时间倒序返回流水，支持周期、类型、分类、账户、成员、关键字组合筛选。所有筛选条件为「与」关系。
+
+        `period` 两种写法：
+        - `2026-12`：该自然月（含 `2026-12-01T00:00:00+08:00` 至 `2026-12-31T23:59:59+08:00`）；
+        - `2026-12-01..2026-12-20`：指定日期区间（左闭右闭）。
+        不传 `period` 时默认最近 3 个自然月。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: period
+          in: query
+          required: false
+          description: 统计周期，`YYYY-MM` 或 `YYYY-MM-DD..YYYY-MM-DD`
+          schema:
+            type: string
+            pattern: '^(\d{4}-\d{2}|\d{4}-\d{2}-\d{2}\.\.\d{4}-\d{2}-\d{2})$'
+          examples:
+            month:
+              value: '2026-12'
+            range:
+              value: '2026-12-01..2026-12-20'
+        - name: type
+          in: query
+          required: false
+          description: 流水类型（多值逗号分隔，如 `expense,income`）
+          schema:
+            type: string
+          example: expense,income
+        - name: category_id
+          in: query
+          required: false
+          description: 分类 ID
+          schema:
+            type: integer
+            minimum: 1
+          example: 12
+        - name: account_id
+          in: query
+          required: false
+          description: 账户 ID（转账流水匹配转出或转入账户）
+          schema:
+            type: integer
+            minimum: 1
+          example: 3
+        - name: member_id
+          in: query
+          required: false
+          description: 记账成员的用户 ID
+          schema:
+            type: integer
+            minimum: 1
+          example: 18
+        - name: keyword
+          in: query
+          required: false
+          description: 备注关键字模糊匹配（最长 50 字符）
+          schema:
+            type: string
+            maxLength: 50
+          example: 聚餐
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: 流水列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  items:
+                    - id: 9021
+                      family_id: 21
+                      type: expense
+                      amount_cents: 128050
+                      category_id: 12
+                      account_id: 3
+                      target_account_id: null
+                      member_id: 18
+                      occurred_at: '2026-12-20T19:30:00+08:00'
+                      note: 周末家庭聚餐
+                      attachment_urls:
+                        - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+                      related_transaction_id: null
+                      created_at: '2026-12-20T19:31:00+08:00'
+                      updated_at: '2026-12-20T19:31:00+08:00'
+                    - id: 9020
+                      family_id: 21
+                      type: income
+                      amount_cents: 2500000
+                      category_id: 30
+                      account_id: 3
+                      target_account_id: null
+                      member_id: 7
+                      occurred_at: '2026-12-10T09:00:00+08:00'
+                      note: 12 月工资
+                      attachment_urls: []
+                      related_transaction_id: null
+                      created_at: '2026-12-10T09:01:00+08:00'
+                      updated_at: '2026-12-10T09:01:00+08:00'
+                  pagination:
+                    page: 1
+                    per_page: 20
+                    total: 86
+                    last_page: 5
+                  summary:
+                    expense_cents: 456800
+                    income_cents: 2500000
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Transaction]
+      operationId: createTransaction
+      summary: 新增流水
+      description: |
+        新增一条流水，并按类型联动账户余额：
+
+        - `expense`：`account_id` 账户余额减少；`category_id` 必填且为 `expense` 类型；
+        - `income`：`account_id` 账户余额增加；`category_id` 必填且为 `income` 类型；
+        - `transfer`：`account_id` 转出、`target_account_id` 转入，两者不能相同，`category_id` 必须为空；
+        - `refund`：退款，金额回流至 `account_id`，`category_id` 必填，`related_transaction_id` 指向原支出流水；
+        - `adjustment`：对账调整，`category_id` 可为空。
+
+        **幂等**：支持 `Idempotency-Key` 请求头（建议 UUID v4）。同一家庭 + 同一键 24 小时内重复提交，
+        返回首次创建的流水与 HTTP `200`，不会重复记账；键冲突且请求体不一致返回 `40001`。
+
+        **权限**：`admin` / `bookkeeper` 可为任意成员记账；`member` 仅能为自己记账
+        （`member_id` 缺省为当前用户，指定他人返回 `10003`）。已归档账户不可记账（`40001`）。
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionCreateRequest'
+            example:
+              family_id: 21
+              type: expense
+              amount_cents: 128050
+              category_id: 12
+              account_id: 3
+              occurred_at: '2026-12-20T19:30:00+08:00'
+              note: 周末家庭聚餐
+              attachment_urls:
+                - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 9021
+                  family_id: 21
+                  type: expense
+                  amount_cents: 128050
+                  category_id: 12
+                  account_id: 3
+                  target_account_id: null
+                  member_id: 18
+                  occurred_at: '2026-12-20T19:30:00+08:00'
+                  note: 周末家庭聚餐
+                  attachment_urls:
+                    - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+                  related_transaction_id: null
+                  created_at: '2026-12-20T19:31:00+08:00'
+                  updated_at: '2026-12-20T19:31:00+08:00'
+        '200':
+          description: '幂等命中，返回首次创建的流水（响应头 Idempotent-Replayed: true）'
+          headers:
+            Idempotent-Replayed:
+              description: 命中幂等缓存时为 `true`
+              schema:
+                type: string
+                enum: ['true']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /transactions/{id}:
+    patch:
+      tags: [Transaction]
+      operationId: updateTransaction
+      summary: 修改流水
+      description: |
+        部分更新流水并同步重算账户余额。`type` 创建后不可修改；如需变更类型请删除后重建。
+        转账流水修改金额时，`account_id` 与 `target_account_id` 同步生效。
+
+        **权限**：`admin` / `bookkeeper` 可修改任意流水；`member` 仅可修改本人创建的流水（`member_id = 当前用户`），
+        否则返回 `10003`。
+      parameters:
+        - $ref: '#/components/parameters/TransactionId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransactionUpdateRequest'
+            example:
+              amount_cents: 138050
+              category_id: 12
+              occurred_at: '2026-12-20T20:10:00+08:00'
+              note: 周末家庭聚餐（补录小票）
+      responses:
+        '200':
+          description: 更新后的流水
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TransactionResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 9021
+                  family_id: 21
+                  type: expense
+                  amount_cents: 138050
+                  category_id: 12
+                  account_id: 3
+                  target_account_id: null
+                  member_id: 18
+                  occurred_at: '2026-12-20T20:10:00+08:00'
+                  note: 周末家庭聚餐（补录小票）
+                  attachment_urls:
+                    - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+                  related_transaction_id: null
+                  created_at: '2026-12-20T19:31:00+08:00'
+                  updated_at: '2026-12-20T21:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Transaction]
+      operationId: deleteTransaction
+      summary: 删除流水
+      description: |
+        软删除流水并回滚对应账户余额。已被退款关联的支出流水不可删除（`40001`）。
+
+        **权限**：`admin` / `bookkeeper` 可删除任意流水；`member` 仅可删除本人创建的流水。
+      parameters:
+        - $ref: '#/components/parameters/TransactionId'
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyResponse'
+              example:
+                code: 0
+                message: ok
+                data: null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /families/{id}/reconciliations:
+    post:
+      tags: [Reconciliation]
+      operationId: createReconciliation
+      summary: 账户对账
+      description: |
+        以实际余额（`actual_balance_cents`）核对账户账面余额（`expected_balance_cents`），
+        差额 `difference_cents = actual - expected`。当差额不为 0 且 `create_adjustment=true` 时，
+        自动生成一条 `type=adjustment` 的流水并同步账户余额；否则仅记录对账结果，不改余额。
+
+        同一账户同一 `period` 重复对账返回 `40001`（需先删除上次对账，当前版本不提供删除接口，请联系管理员）。
+
+        **权限**：`admin` / `bookkeeper`。`member` 返回 `10003`。
+      parameters:
+        - $ref: '#/components/parameters/FamilyId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReconciliationCreateRequest'
+            example:
+              account_id: 3
+              period: '2026-12'
+              actual_balance_cents: 8850000
+              create_adjustment: true
+              note: 招行 App 实际余额核对
+      responses:
+        '201':
+          description: 对账完成
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReconciliationResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  id: 301
+                  family_id: 21
+                  account_id: 3
+                  period: '2026-12'
+                  expected_balance_cents: 8856200
+                  actual_balance_cents: 8850000
+                  difference_cents: -6200
+                  adjustment_transaction_id: 9042
+                  note: 招行 App 实际余额核对
+                  created_by: 7
+                  created_at: '2026-12-31T21:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /uploads:
+    post:
+      tags: [Upload]
+      operationId: uploadFile
+      summary: 上传附件（图片 / PDF）
+      description: |
+        `multipart/form-data` 上传凭证图片或账单 PDF，返回可访问 URL，可直接写入流水的 `attachment_urls`。
+
+        限制：单文件 ≤ **10MB**；允许 `image/jpeg`、`image/png`、`image/webp`、`application/pdf`。
+        超限或类型不符返回 `20001`。
+
+        **权限**：已登录用户（需为某个家庭成员，上传目录按 `family_id` 隔离）。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/UploadRequest'
+      responses:
+        '201':
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UploadResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  url: https://cdn.example.com/uploads/2026/12/9f2c1d3e.jpg
+                  mime_type: image/jpeg
+                  size_bytes: 842113
+                  scene: transaction_receipt
+                  uploaded_at: '2026-12-21T11:40:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /budgets:
+    get:
+      tags: [Budget]
+      operationId: getBudgets
+      summary: 查询月度预算
+      description: |
+        查询指定家庭某月预算，返回总额预算（`scope=total`）与分类预算（`scope=category`）明细，
+        并附已用金额 `used_cents`、剩余 `remaining_cents`、使用率 `usage_percent`（保留 2 位小数）。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: period
+          in: query
+          required: false
+          description: 预算月份 `YYYY-MM`，缺省为当前月（+08:00）
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            default: '2026-12'
+          example: '2026-12'
+      responses:
+        '200':
+          description: 预算明细（未设置时 `items` 为空数组）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  period: '2026-12'
+                  total_amount_cents: 800000
+                  total_used_cents: 456800
+                  items:
+                    - id: 71
+                      family_id: 21
+                      period: '2026-12'
+                      scope: total
+                      category_id: null
+                      amount_cents: 800000
+                      used_cents: 456800
+                      remaining_cents: 343200
+                      usage_percent: 57.1
+                      created_at: '2026-12-01T00:05:00+08:00'
+                      updated_at: '2026-12-20T19:31:00+08:00'
+                    - id: 72
+                      family_id: 21
+                      period: '2026-12'
+                      scope: category
+                      category_id: 12
+                      amount_cents: 200000
+                      used_cents: 128050
+                      remaining_cents: 71950
+                      usage_percent: 64.03
+                      created_at: '2026-12-01T00:05:00+08:00'
+                      updated_at: '2026-12-20T19:31:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    put:
+      tags: [Budget]
+      operationId: putBudgets
+      summary: 设置 / 覆盖月度预算
+      description: |
+        整月覆盖式写入：提交的 `items` 为该月完整预算集合，未提交的原预算条目会被删除（置为失效）。
+        `scope=total` 每月最多 1 条；`scope=category` 需指定 `category_id` 且分类须为 `expense` 类型。
+        同一请求内 `scope+category_id` 不可重复（`20001`）。已归档分类不可设置预算（`40001`）。
+
+        **权限**：`admin` / `bookkeeper`。`member` 返回 `10003`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetPutRequest'
+            example:
+              family_id: 21
+              period: '2027-01'
+              items:
+                - scope: total
+                  amount_cents: 900000
+                - scope: category
+                  category_id: 12
+                  amount_cents: 240000
+                - scope: category
+                  category_id: 15
+                  amount_cents: 120000
+      responses:
+        '200':
+          description: 写入后的完整预算
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  period: '2027-01'
+                  total_amount_cents: 900000
+                  total_used_cents: 0
+                  items:
+                    - id: 81
+                      family_id: 21
+                      period: '2027-01'
+                      scope: total
+                      category_id: null
+                      amount_cents: 900000
+                      used_cents: 0
+                      remaining_cents: 900000
+                      usage_percent: 0
+                      created_at: '2026-12-25T10:00:00+08:00'
+                      updated_at: '2026-12-25T10:00:00+08:00'
+                    - id: 82
+                      family_id: 21
+                      period: '2027-01'
+                      scope: category
+                      category_id: 12
+                      amount_cents: 240000
+                      used_cents: 0
+                      remaining_cents: 240000
+                      usage_percent: 0
+                      created_at: '2026-12-25T10:00:00+08:00'
+                      updated_at: '2026-12-25T10:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /budgets/copy:
+    post:
+      tags: [Budget]
+      operationId: copyBudgets
+      summary: 复制上月 / 指定月预算
+      description: |
+        将 `from_period` 的预算整体复制到 `to_period`（金额不变）。`to_period` 已有预算时：
+        `overwrite=true` 覆盖，`overwrite=false` 返回 `40001`。目标月份不得早于来源月份。
+
+        **权限**：`admin` / `bookkeeper`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BudgetCopyRequest'
+            example:
+              family_id: 21
+              from_period: '2026-12'
+              to_period: '2027-01'
+              overwrite: true
+      responses:
+        '201':
+          description: 复制结果
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  period: '2027-01'
+                  total_amount_cents: 800000
+                  total_used_cents: 0
+                  items:
+                    - id: 81
+                      family_id: 21
+                      period: '2027-01'
+                      scope: total
+                      category_id: null
+                      amount_cents: 800000
+                      used_cents: 0
+                      remaining_cents: 800000
+                      usage_percent: 0
+                      created_at: '2026-12-25T10:10:00+08:00'
+                      updated_at: '2026-12-25T10:10:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /reports/monthly:
+    get:
+      tags: [Report]
+      operationId: getMonthlyReport
+      summary: 月度收支报表
+      description: |
+        按月汇总家庭收支：总额、笔数、分类占比、成员贡献、按日趋势。
+        统计口径：`expense` 计入支出，`income` 计入收入，`refund` 冲减支出，`transfer` 不计入收支
+        （仅统计转账笔数），`adjustment` 不计入收支。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: period
+          in: query
+          required: false
+          description: 统计月份 `YYYY-MM`，缺省为当前月（+08:00）
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            default: '2026-12'
+          example: '2026-12'
+      responses:
+        '200':
+          description: 月度报表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReportMonthlyResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  family_id: 21
+                  period: '2026-12'
+                  total_expense_cents: 456800
+                  total_income_cents: 2500000
+                  net_cents: 2043200
+                  transaction_count: 86
+                  refund_cents: 5000
+                  by_category:
+                    - category_id: 12
+                      category_name: 餐饮
+                      type: expense
+                      amount_cents: 128050
+                      percent: 28.03
+                      transaction_count: 21
+                    - category_id: 30
+                      category_name: 工资
+                      type: income
+                      amount_cents: 2500000
+                      percent: 100
+                      transaction_count: 1
+                  by_member:
+                    - user_id: 7
+                      nickname: 张小明
+                      expense_cents: 180000
+                      income_cents: 2500000
+                      transaction_count: 12
+                    - user_id: 18
+                      nickname: 张小红
+                      expense_cents: 276800
+                      income_cents: 0
+                      transaction_count: 74
+                  by_day:
+                    - date: '2026-12-20'
+                      expense_cents: 128050
+                      income_cents: 0
+                    - date: '2026-12-10'
+                      expense_cents: 0
+                      income_cents: 2500000
+                  generated_at: '2026-12-21T12:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /reports/budget-vs-actual:
+    get:
+      tags: [Report]
+      operationId: getBudgetVsActualReport
+      summary: 预算执行对比
+      description: |
+        对比指定月份预算与实际支出。`variance_cents = budget_cents - actual_cents`（正数为结余，负数为超支）；
+        `status`：`on_track`（<80%）、`near_limit`（80%~100%）、`over`（>100%）。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - $ref: '#/components/parameters/FamilyIdQuery'
+        - name: period
+          in: query
+          required: false
+          description: 统计月份 `YYYY-MM`，缺省为当前月（+08:00）
+          schema:
+            type: string
+            pattern: '^\d{4}-\d{2}$'
+            default: '2026-12'
+          example: '2026-12'
+        - name: scope
+          in: query
+          required: false
+          description: 仅返回指定维度明细（不传返回全部）
+          schema:
+            $ref: '#/components/schemas/BudgetScope'
+      responses:
+        '200':
+          description: 预算执行对比
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetVsActualResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  family_id: 21
+                  period: '2026-12'
+                  total:
+                    budget_cents: 800000
+                    actual_cents: 456800
+                    variance_cents: 343200
+                    usage_percent: 57.1
+                    status: on_track
+                  items:
+                    - scope: total
+                      category_id: null
+                      category_name: 总额预算
+                      budget_cents: 800000
+                      actual_cents: 456800
+                      variance_cents: 343200
+                      usage_percent: 57.1
+                      status: on_track
+                    - scope: category
+                      category_id: 12
+                      category_name: 餐饮
+                      budget_cents: 200000
+                      actual_cents: 228050
+                      variance_cents: -28050
+                      usage_percent: 114.03
+                      status: over
+                  generated_at: '2026-12-21T12:00:00+08:00'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
+      description: |
+        Laravel Sanctum 明文 token（形如 `12|J9kQm2xV...`），通过 `POST /auth/login` 获取。
+        请求时置于请求头：`Authorization: Bearer <token>`。
+  parameters:
+    Page:
+      name: page
+      in: query
+      required: false
+      description: 页码，从 1 开始
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      example: 1
+    PerPage:
+      name: per_page
+      in: query
+      required: false
+      description: 每页条数，默认 20，**上限 100**（超过按 100 处理）
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      example: 20
+    FamilyId:
+      name: id
+      in: path
+      required: true
+      description: 家庭 ID
+      schema:
+        type: integer
+        minimum: 1
+      example: 21
+    FamilyIdQuery:
+      name: family_id
+      in: query
+      required: true
+      description: 家庭 ID（决定数据隔离范围，必须为当前用户所属家庭）
+      schema:
+        type: integer
+        minimum: 1
+      example: 21
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      description: 成员的用户 ID
+      schema:
+        type: integer
+        minimum: 1
+      example: 18
+    AccountId:
+      name: id
+      in: path
+      required: true
+      description: 账户 ID
+      schema:
+        type: integer
+        minimum: 1
+      example: 3
+    CategoryId:
+      name: id
+      in: path
+      required: true
+      description: 分类 ID
+      schema:
+        type: integer
+        minimum: 1
+      example: 12
+    TransactionId:
+      name: id
+      in: path
+      required: true
+      description: 流水 ID
+      schema:
+        type: integer
+        minimum: 1
+      example: 9021
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        幂等键，建议 UUID v4。同一家庭 + 同一键在 24 小时内重复提交将返回首次结果（HTTP 200），
+        不会重复记账；相同键但请求体不一致返回 `40001`。
+      schema:
+        type: string
+        minLength: 8
+        maxLength: 64
+      example: 4b1c0f7e-8a52-4f43-9e0b-2c9d1f6a7b31
+  responses:
+    Unauthorized:
+      description: 未登录或令牌失效（`code=10001`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 10001
+            message: 登录已失效，请重新登录
+            data: null
+    Forbidden:
+      description: 无权限（`code=10003`）：角色不足、非家庭成员或资源不属于该家庭
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 10003
+            message: 没有权限执行该操作
+            data: null
+    NotFound:
+      description: 资源不存在（`code=30001`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 30001
+            message: 资源不存在或已被删除
+            data: null
+    ValidationError:
+      description: 参数校验失败（`code=20001`），`data.errors` 为字段级错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+          example:
+            code: 20001
+            message: 参数校验失败
+            data:
+              errors:
+                amount_cents:
+                  - 金额必须为大于 0 的整数（单位：分）
+                occurred_at:
+                  - 发生时间不能晚于当前时间
+    Conflict:
+      description: 业务规则冲突（`code=40001`），如重复加入、移除 owner、预算已存在、账户有流水等
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 40001
+            message: 操作与现有数据冲突，请刷新后重试
+            data: null
+    ServerError:
+      description: 服务器内部错误（`code=50000`）
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            code: 50000
+            message: 服务异常，请稍后重试
+            data: null
+  schemas:
+    # ------------------------------------------------------------------
+    # 枚举
+    # ------------------------------------------------------------------
+    Role:
+      type: string
+      description: 家庭角色。`admin` 管理员 / `bookkeeper` 记账员 / `member` 普通成员
+      enum: [admin, bookkeeper, member]
+      example: admin
+    TransactionType:
+      type: string
+      description: |
+        流水类型：`expense` 支出 / `income` 收入 / `transfer` 账户转账 / `refund` 退款 / `adjustment` 对账调整
+      enum: [expense, income, transfer, refund, adjustment]
+      example: expense
+    AccountType:
+      type: string
+      description: |
+        账户类型：`cash` 现金 / `bank` 银行卡 / `alipay` 支付宝 / `wechat` 微信 / `investment` 投资 /
+        `other` 其他
+      enum: [cash, bank, alipay, wechat, investment, other]
+      example: bank
+    CategoryType:
+      type: string
+      description: 分类收支类型：`expense` 支出分类 / `income` 收入分类
+      enum: [expense, income]
+      example: expense
+    BudgetScope:
+      type: string
+      description: 预算维度：`total` 总额预算 / `category` 分类预算
+      enum: [total, category]
+      example: category
+    BudgetStatus:
+      type: string
+      description: 预算执行状态：`on_track` 正常（<80%）/ `near_limit` 接近上限（80%~100%）/ `over` 超支（>100%）
+      enum: [on_track, near_limit, over]
+      example: on_track
+    # ------------------------------------------------------------------
+    # 通用
+    # ------------------------------------------------------------------
+    ErrorResponse:
+      type: object
+      description: 统一错误响应体，HTTP 状态码表达语义，业务结果以 `code` 为准
+      required: [code, message]
+      properties:
+        code:
+          type: integer
+          description: 业务错误码，非 0 表示失败：10001 未登录 / 10003 无权限 / 20001 参数校验失败 /
+            30001 资源不存在 / 40001 业务冲突 / 50000 服务器错误
+          enum: [10001, 10003, 20001, 30001, 40001, 50000]
+          example: 40001
+        message:
+          type: string
+          description: 面向用户的中文提示，可直接展示
+          example: 操作与现有数据冲突，请刷新后重试
+        data:
+          type: ['object', 'null']
+          description: 附加信息；错误时通常为 `null`
+          default: null
+          additionalProperties: true
+    ValidationErrorResponse:
+      type: object
+      description: 参数校验失败响应（`code=20001`）
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 20001
+          example: 20001
+        message:
+          type: string
+          example: 参数校验失败
+        data:
+          type: object
+          required: [errors]
+          properties:
+            errors:
+              type: object
+              description: 字段名 → 错误提示数组
+              additionalProperties:
+                type: array
+                items:
+                  type: string
+              example:
+                name:
+                  - 家庭名称不能为空
+                amount_cents:
+                  - 金额必须为大于 0 的整数（单位：分）
+    EmptyResponse:
+      type: object
+      description: 无数据返回的成功响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: 'null'
+          example: null
+    Pagination:
+      type: object
+      description: 分页信息
+      required: [page, per_page, total, last_page]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          description: 当前页码
+          example: 1
+        per_page:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: 每页条数（上限 100）
+          example: 20
+        total:
+          type: integer
+          minimum: 0
+          description: 总记录数
+          example: 86
+        last_page:
+          type: integer
+          minimum: 1
+          description: 最后一页页码
+          example: 5
+    # ------------------------------------------------------------------
+    # 用户
+    # ------------------------------------------------------------------
+    User:
+      type: object
+      description: 用户资料
+      required: [id, nickname, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          description: 用户 ID
+          example: 7
+        nickname:
+          type: string
+          description: 昵称，1~30 字符
+          maxLength: 30
+          example: 张小明
+        avatar_url:
+          type: ['string', 'null']
+          format: uri
+          description: 头像地址，未设置时为 `null`
+          example: https://cdn.example.com/avatars/7.png
+        phone:
+          type: ['string', 'null']
+          pattern: '^1[3-9]\d{9}$'
+          description: 手机号（脱敏存储示例为 11 位明文返回），未绑定为 `null`
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          description: 创建时间（ISO8601，+08:00）
+          example: '2026-11-01T09:12:33+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          description: 更新时间（ISO8601，+08:00）
+          example: '2026-12-20T19:30:00+08:00'
+    LoginRequest:
+      type: object
+      description: 微信登录请求
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: '`wx.login` 返回的临时登录凭证 code（5 分钟有效，仅可使用一次）'
+          example: 081Xy0Ga1mZABC0kYHIa1qwertyuiop
+    PhoneBindRequest:
+      type: object
+      description: 手机号绑定请求（当前版本返回 501）
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 小程序 `getPhoneNumber` 回调返回的 code
+          example: 2f8c1a0b9e7d4c6f8a1b3d5e7f9a0c2e
+    LoginResponse:
+      type: object
+      description: 登录成功响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [token, token_type, expires_at, user]
+          properties:
+            token:
+              type: string
+              description: Sanctum 明文 token，仅登录时返回一次，须安全存储
+              example: 12|J9kQm2xVb7LpRt4sYcWn8uZaEfGh3iJkLmNoP
+            token_type:
+              type: string
+              const: Bearer
+              example: Bearer
+            expires_at:
+              type: string
+              format: date-time
+              description: token 过期时间，默认签发后 30 天
+              example: '2027-01-20T20:25:00+08:00'
+            user:
+              $ref: '#/components/schemas/User'
+    FamilyBrief:
+      type: object
+      description: 家庭摘要（用于 `GET /me`）
+      required: [id, name, role, member_count]
+      properties:
+        id:
+          type: integer
+          example: 21
+        name:
+          type: string
+          example: 张家账本
+        role:
+          $ref: '#/components/schemas/Role'
+        member_count:
+          type: integer
+          minimum: 1
+          example: 4
+        currency:
+          type: string
+          description: 币种，当前固定 `CNY`
+          example: CNY
+    MeResponse:
+      type: object
+      description: 当前用户与所属家庭
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [user, families]
+          properties:
+            user:
+              $ref: '#/components/schemas/User'
+            families:
+              type: array
+              description: 已加入的家庭（未加入时为空数组）
+              items:
+                $ref: '#/components/schemas/FamilyBrief'
+    # ------------------------------------------------------------------
+    # 家庭与成员
+    # ------------------------------------------------------------------
+    Family:
+      type: object
+      description: 家庭信息
+      required: [id, name, currency, owner_id, member_count, my_role, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 21
+        name:
+          type: string
+          description: 家庭/账本名称，1~50 字符
+          maxLength: 50
+          example: 张家账本
+        currency:
+          type: string
+          description: 币种，当前固定 `CNY`
+          example: CNY
+        owner_id:
+          type: integer
+          description: 所有者（owner）的用户 ID
+          example: 7
+        member_count:
+          type: integer
+          minimum: 1
+          description: 成员数量（含 owner）
+          example: 4
+        my_role:
+          $ref: '#/components/schemas/Role'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T10:00:00+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T19:30:00+08:00'
+    FamilyCreateRequest:
+      type: object
+      description: 创建家庭请求
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 家庭/账本名称
+          example: 张家账本
+        currency:
+          type: string
+          description: 币种，当前仅支持 `CNY`
+          enum: [CNY]
+          default: CNY
+    FamilyJoinRequest:
+      type: object
+      description: 加入家庭请求
+      required: [invite_code]
+      properties:
+        invite_code:
+          type: string
+          minLength: 6
+          maxLength: 16
+          description: 邀请码（不区分大小写，服务端统一转大写）
+          example: F8K2Q9WZ
+    InviteCreateRequest:
+      type: object
+      description: 生成邀请码请求
+      properties:
+        role:
+          allOf:
+            - $ref: '#/components/schemas/Role'
+          description: 受邀者加入后的角色，默认 `member`
+          default: member
+        expires_in_hours:
+          type: integer
+          minimum: 1
+          maximum: 168
+          default: 72
+          description: 邀请码有效小时数（1~168，即最长 7 天）
+          example: 72
+        max_uses:
+          type: integer
+          minimum: 1
+          maximum: 50
+          default: 1
+          description: 可被使用次数，`1` 表示一次性邀请码
+          example: 3
+    Invite:
+      type: object
+      description: 邀请码
+      required: [id, family_id, invite_code, role, max_uses, used_count, expires_at, created_at]
+      properties:
+        id:
+          type: integer
+          example: 55
+        family_id:
+          type: integer
+          example: 21
+        invite_code:
+          type: string
+          description: 邀请码（8 位大写字母数字）
+          example: F8K2Q9WZ
+        role:
+          $ref: '#/components/schemas/Role'
+        max_uses:
+          type: integer
+          example: 3
+        used_count:
+          type: integer
+          example: 0
+        expires_at:
+          type: string
+          format: date-time
+          example: '2026-12-24T10:10:00+08:00'
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-21T10:10:00+08:00'
+    FamilyMember:
+      type: object
+      description: 家庭成员
+      required: [user_id, nickname, role, is_owner, joined_at]
+      properties:
+        user_id:
+          type: integer
+          description: 用户 ID
+          example: 18
+        nickname:
+          type: string
+          example: 张小红
+        avatar_url:
+          type: ['string', 'null']
+          format: uri
+          example: https://cdn.example.com/avatars/18.png
+        role:
+          $ref: '#/components/schemas/Role'
+        is_owner:
+          type: boolean
+          description: 是否为家庭 owner（owner 恒为 `admin`）
+          example: false
+        joined_at:
+          type: string
+          format: date-time
+          description: 加入时间
+          example: '2026-12-21T10:05:00+08:00'
+    MemberUpdateRequest:
+      type: object
+      description: 调整成员角色请求
+      required: [role]
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+    TransferRequest:
+      type: object
+      description: 转移家庭所有权请求
+      required: [to_user_id]
+      properties:
+        to_user_id:
+          type: integer
+          minimum: 1
+          description: 新 owner 的用户 ID，必须是该家庭成员且不是当前 owner
+          example: 18
+        keep_self_role:
+          type: string
+          description: 转移后原 owner 的角色，仅支持 `admin`，默认 `admin`
+          enum: [admin]
+          default: admin
+    # ------------------------------------------------------------------
+    # 账户 / 分类
+    # ------------------------------------------------------------------
+    Account:
+      type: object
+      description: 资金账户
+      required: [id, family_id, name, type, balance_cents, currency, is_archived, sort_order, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 3
+        family_id:
+          type: integer
+          example: 21
+        name:
+          type: string
+          description: 账户名称，1~30 字符，家庭内唯一
+          maxLength: 30
+          example: 招商银行储蓄卡
+        type:
+          $ref: '#/components/schemas/AccountType'
+        balance_cents:
+          type: integer
+          description: 当前余额，整数分（`8856200` = ¥88,562.00）
+          example: 8856200
+        currency:
+          type: string
+          example: CNY
+        remark:
+          type: ['string', 'null']
+          maxLength: 100
+          example: 家庭主账户
+        is_archived:
+          type: boolean
+          description: 是否已归档（归档后不可记账，列表中默认隐藏）
+          example: false
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          description: 排序值，越小越靠前
+          example: 1
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T10:00:00+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T19:30:00+08:00'
+    AccountCreateRequest:
+      type: object
+      description: 创建账户请求
+      required: [family_id, name, type]
+      properties:
+        family_id:
+          type: integer
+          minimum: 1
+          description: 所属家庭 ID
+          example: 21
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          description: 账户名称，家庭内唯一
+          example: 招商银行储蓄卡
+        type:
+          $ref: '#/components/schemas/AccountType'
+        initial_balance_cents:
+          type: integer
+          description: 开户初始余额，整数分，允许为 0，默认 0
+          default: 0
+          example: 9000000
+        remark:
+          type: string
+          maxLength: 100
+          example: 家庭主账户
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          default: 0
+          example: 1
+    AccountUpdateRequest:
+      type: object
+      description: 更新账户请求（部分更新，余额不可直接编辑）
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 30
+          example: 招商银行工资卡
+        type:
+          $ref: '#/components/schemas/AccountType'
+        remark:
+          type: ['string', 'null']
+          maxLength: 100
+          example: 已改为主工资卡
+        is_archived:
+          type: boolean
+          description: 归档/取消归档
+          example: false
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          example: 2
+    Category:
+      type: object
+      description: 收支分类
+      required: [id, family_id, name, type, is_archived, sort_order, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 12
+        family_id:
+          type: integer
+          example: 21
+        name:
+          type: string
+          description: 分类名称，1~20 字符，同层级同类型唯一
+          maxLength: 20
+          example: 餐饮
+        type:
+          $ref: '#/components/schemas/CategoryType'
+        parent_id:
+          type: ['integer', 'null']
+          description: 父分类 ID，`null` 表示一级分类
+          example: null
+        icon:
+          type: ['string', 'null']
+          maxLength: 32
+          description: 图标标识（小程序内置图标名）
+          example: food
+        color:
+          type: ['string', 'null']
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          description: 展示色值
+          example: '#FF7043'
+        is_archived:
+          type: boolean
+          description: 是否已停用
+          example: false
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          example: 1
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T10:00:00+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T10:00:00+08:00'
+    CategoryCreateRequest:
+      type: object
+      description: 创建分类请求
+      required: [family_id, name, type]
+      properties:
+        family_id:
+          type: integer
+          minimum: 1
+          example: 21
+        name:
+          type: string
+          minLength: 1
+          maxLength: 20
+          example: 餐饮
+        type:
+          $ref: '#/components/schemas/CategoryType'
+        parent_id:
+          type: ['integer', 'null']
+          description: 父分类 ID，须同家庭且 `type` 一致
+          example: null
+        icon:
+          type: string
+          maxLength: 32
+          example: food
+        color:
+          type: string
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          example: '#FF7043'
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          default: 0
+          example: 1
+    CategoryUpdateRequest:
+      type: object
+      description: 更新分类请求（部分更新）
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 20
+          example: 餐饮美食
+        type:
+          $ref: '#/components/schemas/CategoryType'
+        parent_id:
+          type: ['integer', 'null']
+          description: 父分类 ID，置 `null` 表示升级为一级分类
+          example: null
+        icon:
+          type: ['string', 'null']
+          maxLength: 32
+          example: restaurant
+        color:
+          type: ['string', 'null']
+          pattern: '^#[0-9A-Fa-f]{6}$'
+          example: '#FF7043'
+        is_archived:
+          type: boolean
+          example: false
+        sort_order:
+          type: integer
+          minimum: 0
+          maximum: 999
+          example: 2
+    # ------------------------------------------------------------------
+    # 流水
+    # ------------------------------------------------------------------
+    Transaction:
+      type: object
+      description: 流水记录
+      required: [id, family_id, type, amount_cents, account_id, member_id, occurred_at, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 9021
+        family_id:
+          type: integer
+          example: 21
+        type:
+          $ref: '#/components/schemas/TransactionType'
+        amount_cents:
+          type: integer
+          minimum: 1
+          description: 金额，整数分（`128050` = ¥1,280.50）；恒为正数，收支方向由 `type` 决定
+          example: 128050
+        category_id:
+          type: ['integer', 'null']
+          description: 分类 ID；`transfer` 时为 `null`，`adjustment` 可为 `null`
+          example: 12
+        account_id:
+          type: integer
+          description: 资金账户 ID（转账时为转出账户）
+          example: 3
+        target_account_id:
+          type: ['integer', 'null']
+          description: 转入账户 ID，仅 `type=transfer` 时有值
+          example: null
+        member_id:
+          type: integer
+          description: 记账成员的用户 ID
+          example: 18
+        occurred_at:
+          type: string
+          format: date-time
+          description: 发生时间（ISO8601，+08:00），不可晚于当前时间
+          example: '2026-12-20T19:30:00+08:00'
+        note:
+          type: ['string', 'null']
+          maxLength: 200
+          description: 备注
+          example: 周末家庭聚餐
+        attachment_urls:
+          type: array
+          description: 附件 URL 列表（由 `POST /uploads` 返回），最多 9 个
+          maxItems: 9
+          items:
+            type: string
+            format: uri
+          example:
+            - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+        related_transaction_id:
+          type: ['integer', 'null']
+          description: 关联流水 ID（`refund` 指向原支出流水）
+          example: null
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T19:31:00+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T19:31:00+08:00'
+    TransactionCreateRequest:
+      type: object
+      description: |
+        新增流水请求。字段条件必填：
+        - `expense` / `income` / `refund`：`category_id` 必填；
+        - `transfer`：`target_account_id` 必填且与 `account_id` 不同，`category_id` 必须为空；
+        - `adjustment`：`category_id` 可为空。
+      required: [family_id, type, amount_cents, account_id, occurred_at]
+      properties:
+        family_id:
+          type: integer
+          minimum: 1
+          example: 21
+        type:
+          $ref: '#/components/schemas/TransactionType'
+        amount_cents:
+          type: integer
+          minimum: 1
+          description: 金额，整数分（`128050` = ¥1,280.50），必须 > 0
+          example: 128050
+        category_id:
+          type: ['integer', 'null']
+          description: 分类 ID，须属于同一家庭且与流水方向匹配（`expense` 对应支出分类）
+          example: 12
+        account_id:
+          type: integer
+          minimum: 1
+          description: 资金账户 ID（转账时为转出账户）
+          example: 3
+        target_account_id:
+          type: ['integer', 'null']
+          description: 转入账户 ID，`type=transfer` 时必填
+          example: null
+        member_id:
+          type: ['integer', 'null']
+          description: 记账成员的用户 ID；缺省为当前用户，`member` 角色不可指定他人
+          example: 18
+        occurred_at:
+          type: string
+          format: date-time
+          description: 发生时间（ISO8601，+08:00），不可晚于当前时间
+          example: '2026-12-20T19:30:00+08:00'
+        note:
+          type: string
+          maxLength: 200
+          example: 周末家庭聚餐
+        attachment_urls:
+          type: array
+          maxItems: 9
+          items:
+            type: string
+            format: uri
+          example:
+            - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+        related_transaction_id:
+          type: ['integer', 'null']
+          description: 关联流水 ID，`type=refund` 时指向原支出流水
+          example: null
+    TransactionUpdateRequest:
+      type: object
+      description: 修改流水请求（部分更新，`type` 不可修改）
+      properties:
+        amount_cents:
+          type: integer
+          minimum: 1
+          example: 138050
+        category_id:
+          type: ['integer', 'null']
+          example: 12
+        account_id:
+          type: integer
+          minimum: 1
+          example: 3
+        target_account_id:
+          type: ['integer', 'null']
+          description: 仅 `type=transfer` 的流水可修改
+          example: null
+        occurred_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T20:10:00+08:00'
+        note:
+          type: ['string', 'null']
+          maxLength: 200
+          example: 周末家庭聚餐（补录小票）
+        attachment_urls:
+          type: array
+          maxItems: 9
+          items:
+            type: string
+            format: uri
+          example:
+            - https://cdn.example.com/uploads/2026/12/9f2c.jpg
+    # ------------------------------------------------------------------
+    # 对账 / 上传
+    # ------------------------------------------------------------------
+    ReconciliationCreateRequest:
+      type: object
+      description: 账户对账请求
+      required: [account_id, period, actual_balance_cents]
+      properties:
+        account_id:
+          type: integer
+          minimum: 1
+          example: 3
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 对账月份 `YYYY-MM`
+          example: '2026-12'
+        actual_balance_cents:
+          type: integer
+          description: 实际余额，整数分（可为负数，表示透支/欠款）
+          example: 8850000
+        create_adjustment:
+          type: boolean
+          default: true
+          description: 差额不为 0 时是否自动生成 `adjustment` 流水并调整账户余额
+          example: true
+        note:
+          type: string
+          maxLength: 200
+          example: 招行 App 实际余额核对
+    Reconciliation:
+      type: object
+      description: 对账结果
+      required: [id, family_id, account_id, period, expected_balance_cents, actual_balance_cents, difference_cents, created_by, created_at]
+      properties:
+        id:
+          type: integer
+          example: 301
+        family_id:
+          type: integer
+          example: 21
+        account_id:
+          type: integer
+          example: 3
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2026-12'
+        expected_balance_cents:
+          type: integer
+          description: 对账时账面余额，整数分
+          example: 8856200
+        actual_balance_cents:
+          type: integer
+          description: 实际余额，整数分
+          example: 8850000
+        difference_cents:
+          type: integer
+          description: 差额 = `actual_balance_cents - expected_balance_cents`，负数表示账面多记
+          example: -6200
+        adjustment_transaction_id:
+          type: ['integer', 'null']
+          description: 自动生成的调整流水 ID，未生成时为 `null`
+          example: 9042
+        note:
+          type: ['string', 'null']
+          example: 招行 App 实际余额核对
+        created_by:
+          type: integer
+          description: 操作人用户 ID
+          example: 7
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-31T21:00:00+08:00'
+    UploadRequest:
+      type: object
+      description: 上传请求（multipart/form-data）
+      required: [file]
+      properties:
+        file:
+          type: string
+          format: binary
+          description: 文件内容，≤ 10MB，允许 `image/jpeg`、`image/png`、`image/webp`、`application/pdf`
+        scene:
+          type: string
+          description: 使用场景，用于存储目录归类
+          enum: [transaction_receipt, budget_receipt, avatar, other]
+          default: transaction_receipt
+          example: transaction_receipt
+    UploadResult:
+      type: object
+      description: 上传结果
+      required: [url, mime_type, size_bytes, uploaded_at]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: 可公网访问的文件地址
+          example: https://cdn.example.com/uploads/2026/12/9f2c1d3e.jpg
+        mime_type:
+          type: string
+          enum: [image/jpeg, image/png, image/webp, application/pdf]
+          example: image/jpeg
+        size_bytes:
+          type: integer
+          maximum: 10485760
+          description: 文件字节数（≤ 10MB = 10485760）
+          example: 842113
+        scene:
+          type: string
+          enum: [transaction_receipt, budget_receipt, avatar, other]
+          example: transaction_receipt
+        uploaded_at:
+          type: string
+          format: date-time
+          example: '2026-12-21T11:40:00+08:00'
+    # ------------------------------------------------------------------
+    # 预算
+    # ------------------------------------------------------------------
+    Budget:
+      type: object
+      description: 预算条目
+      required: [id, family_id, period, scope, amount_cents, used_cents, remaining_cents, usage_percent, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          example: 71
+        family_id:
+          type: integer
+          example: 21
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 预算月份 `YYYY-MM`
+          example: '2026-12'
+        scope:
+          $ref: '#/components/schemas/BudgetScope'
+        category_id:
+          type: ['integer', 'null']
+          description: 分类 ID；`scope=total` 时为 `null`
+          example: 12
+        amount_cents:
+          type: integer
+          minimum: 1
+          description: 预算金额，整数分（`200000` = ¥2,000.00）
+          example: 200000
+        used_cents:
+          type: integer
+          minimum: 0
+          description: 已用金额，整数分（按当月经该维度的支出汇总，退款冲减）
+          example: 128050
+        remaining_cents:
+          type: integer
+          description: 剩余金额 = `amount_cents - used_cents`，可为负数（超支）
+          example: 71950
+        usage_percent:
+          type: number
+          format: float
+          minimum: 0
+          description: 使用率（百分比数值，保留 2 位小数），如 `64.03` 表示 64.03%
+          example: 64.03
+        created_at:
+          type: string
+          format: date-time
+          example: '2026-12-01T00:05:00+08:00'
+        updated_at:
+          type: string
+          format: date-time
+          example: '2026-12-20T19:31:00+08:00'
+    BudgetItemInput:
+      type: object
+      description: 预算写入条目
+      required: [scope, amount_cents]
+      properties:
+        scope:
+          $ref: '#/components/schemas/BudgetScope'
+        category_id:
+          type: ['integer', 'null']
+          description: '`scope=category` 时必填，须为同家庭 `expense` 分类；`scope=total` 时必须为空'
+          example: 12
+        amount_cents:
+          type: integer
+          minimum: 1
+          description: 预算金额，整数分，必须 > 0
+          example: 240000
+    BudgetPutRequest:
+      type: object
+      description: 设置月度预算请求（整月覆盖）
+      required: [family_id, period, items]
+      properties:
+        family_id:
+          type: integer
+          minimum: 1
+          example: 21
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 预算月份；仅允许当前月及未来 12 个月
+          example: '2027-01'
+        items:
+          type: array
+          description: 该月完整预算集合，`scope=total` 最多 1 条
+          minItems: 1
+          maxItems: 51
+          items:
+            $ref: '#/components/schemas/BudgetItemInput'
+    BudgetCopyRequest:
+      type: object
+      description: 复制预算请求
+      required: [family_id, from_period, to_period]
+      properties:
+        family_id:
+          type: integer
+          minimum: 1
+          example: 21
+        from_period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 来源月份
+          example: '2026-12'
+        to_period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          description: 目标月份，不得早于来源月份
+          example: '2027-01'
+        overwrite:
+          type: boolean
+          default: false
+          description: 目标月份已有预算时是否覆盖
+          example: true
+    # ------------------------------------------------------------------
+    # 报表
+    # ------------------------------------------------------------------
+    ReportMonthly:
+      type: object
+      description: 月度收支报表
+      required: [family_id, period, total_expense_cents, total_income_cents, net_cents, transaction_count, by_category, by_member, by_day, generated_at]
+      properties:
+        family_id:
+          type: integer
+          example: 21
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2026-12'
+        total_expense_cents:
+          type: integer
+          minimum: 0
+          description: 当月总支出，整数分（退款已冲减）
+          example: 456800
+        total_income_cents:
+          type: integer
+          minimum: 0
+          description: 当月总收入，整数分
+          example: 2500000
+        net_cents:
+          type: integer
+          description: 净结余 = `total_income_cents - total_expense_cents`，可为负数
+          example: 2043200
+        transaction_count:
+          type: integer
+          minimum: 0
+          description: 当月流水笔数（含转账，不含 adjustment）
+          example: 86
+        refund_cents:
+          type: integer
+          minimum: 0
+          description: 当月退款金额合计（已从支出中冲减）
+          example: 5000
+        by_category:
+          type: array
+          description: 分类汇总，按金额降序
+          items:
+            type: object
+            required: [category_id, category_name, type, amount_cents, percent, transaction_count]
+            properties:
+              category_id:
+                type: integer
+                example: 12
+              category_name:
+                type: string
+                example: 餐饮
+              type:
+                $ref: '#/components/schemas/CategoryType'
+              amount_cents:
+                type: integer
+                description: 该分类金额合计，整数分
+                example: 128050
+              percent:
+                type: number
+                format: float
+                description: 占同类型（支出/收入）总额百分比，保留 2 位小数
+                example: 28.03
+              transaction_count:
+                type: integer
+                example: 21
+        by_member:
+          type: array
+          description: 成员汇总
+          items:
+            type: object
+            required: [user_id, nickname, expense_cents, income_cents, transaction_count]
+            properties:
+              user_id:
+                type: integer
+                example: 18
+              nickname:
+                type: string
+                example: 张小红
+              expense_cents:
+                type: integer
+                description: 该成员记支出合计，整数分
+                example: 276800
+              income_cents:
+                type: integer
+                description: 该成员记收入合计，整数分
+                example: 0
+              transaction_count:
+                type: integer
+                example: 74
+        by_day:
+          type: array
+          description: 按日汇总（仅返回有流水的日期）
+          items:
+            type: object
+            required: [date, expense_cents, income_cents]
+            properties:
+              date:
+                type: string
+                format: date
+                description: 日期 `YYYY-MM-DD`（东八区）
+                example: '2026-12-20'
+              expense_cents:
+                type: integer
+                example: 128050
+              income_cents:
+                type: integer
+                example: 0
+        generated_at:
+          type: string
+          format: date-time
+          description: 报表生成时间，可用于客户端缓存
+          example: '2026-12-21T12:00:00+08:00'
+    BudgetVsActual:
+      type: object
+      description: 预算执行对比
+      required: [family_id, period, total, items, generated_at]
+      properties:
+        family_id:
+          type: integer
+          example: 21
+        period:
+          type: string
+          pattern: '^\d{4}-\d{2}$'
+          example: '2026-12'
+        total:
+          type: object
+          description: 总额汇总（无 `scope=total` 预算时 `budget_cents` 为 0）
+          required: [budget_cents, actual_cents, variance_cents, usage_percent, status]
+          properties:
+            budget_cents:
+              type: integer
+              minimum: 0
+              description: 总额预算，整数分
+              example: 800000
+            actual_cents:
+              type: integer
+              minimum: 0
+              description: 实际支出合计，整数分
+              example: 456800
+            variance_cents:
+              type: integer
+              description: 差额 = `budget_cents - actual_cents`，负数表示超支
+              example: 343200
+            usage_percent:
+              type: number
+              format: float
+              description: 使用率（百分比数值，保留 2 位小数）
+              example: 57.1
+            status:
+              $ref: '#/components/schemas/BudgetStatus'
+        items:
+          type: array
+          description: 明细（总额 + 各分类）
+          items:
+            type: object
+            required: [scope, category_id, category_name, budget_cents, actual_cents, variance_cents, usage_percent, status]
+            properties:
+              scope:
+                $ref: '#/components/schemas/BudgetScope'
+              category_id:
+                type: ['integer', 'null']
+                example: 12
+              category_name:
+                type: string
+                description: 分类名称；总额维度为「总额预算」
+                example: 餐饮
+              budget_cents:
+                type: integer
+                minimum: 0
+                example: 200000
+              actual_cents:
+                type: integer
+                minimum: 0
+                example: 228050
+              variance_cents:
+                type: integer
+                description: 差额，负数表示超支
+                example: -28050
+              usage_percent:
+                type: number
+                format: float
+                example: 114.03
+              status:
+                $ref: '#/components/schemas/BudgetStatus'
+        generated_at:
+          type: string
+          format: date-time
+          example: '2026-12-21T12:00:00+08:00'
+    # ------------------------------------------------------------------
+    # 响应包装
+    # ------------------------------------------------------------------
+    FamilyResponse:
+      type: object
+      description: 单个家庭响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Family'
+    FamilyListResponse:
+      type: object
+      description: 家庭列表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [items, pagination]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Family'
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+    InviteResponse:
+      type: object
+      description: 邀请码响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Invite'
+    JoinFamilyResponse:
+      type: object
+      description: 加入家庭响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [family, member]
+          properties:
+            family:
+              $ref: '#/components/schemas/Family'
+            member:
+              $ref: '#/components/schemas/FamilyMember'
+    MemberResponse:
+      type: object
+      description: 单个成员响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/FamilyMember'
+    MemberListResponse:
+      type: object
+      description: 成员列表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [items, pagination]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/FamilyMember'
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+    AccountResponse:
+      type: object
+      description: 单个账户响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Account'
+    AccountListResponse:
+      type: object
+      description: 账户列表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [items, pagination]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Account'
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+    CategoryResponse:
+      type: object
+      description: 单个分类响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Category'
+    CategoryListResponse:
+      type: object
+      description: 分类列表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [items, pagination]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Category'
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+    TransactionResponse:
+      type: object
+      description: 单条流水响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Transaction'
+    TransactionListResponse:
+      type: object
+      description: 流水列表响应（附筛选结果的收支合计）
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [items, pagination]
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Transaction'
+            pagination:
+              $ref: '#/components/schemas/Pagination'
+            summary:
+              type: object
+              description: 当前筛选条件下的合计（不受分页影响）
+              required: [expense_cents, income_cents]
+              properties:
+                expense_cents:
+                  type: integer
+                  minimum: 0
+                  description: 支出合计，整数分
+                  example: 456800
+                income_cents:
+                  type: integer
+                  minimum: 0
+                  description: 收入合计，整数分
+                  example: 2500000
+    ReconciliationResponse:
+      type: object
+      description: 对账响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/Reconciliation'
+    UploadResponse:
+      type: object
+      description: 上传响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/UploadResult'
+    BudgetListResponse:
+      type: object
+      description: 预算查询/写入响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [period, items]
+          properties:
+            period:
+              type: string
+              pattern: '^\d{4}-\d{2}$'
+              example: '2026-12'
+            total_amount_cents:
+              type: integer
+              minimum: 0
+              description: 总额预算金额，整数分（未设置时为 0）
+              example: 800000
+            total_used_cents:
+              type: integer
+              minimum: 0
+              description: 当月总支出（用于计算总额预算使用率）
+              example: 456800
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/Budget'
+    ReportMonthlyResponse:
+      type: object
+      description: 月度报表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/ReportMonthly'
+    BudgetVsActualResponse:
+      type: object
+      description: 预算执行对比响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          $ref: '#/components/schemas/BudgetVsActual'

@@ -1,0 +1,11 @@
+<!-- 自定义数字键盘：左侧 4x3 数字键，右侧通栏「完成」 -->
+<view class="kb" wx:if="{{visible}}">
+  <view class="kb__grid">
+    <view class="kb__key" wx:for="{{keys}}" wx:key="key" data-key="{{item.key}}" hover-class="kb__key--active" hover-stay-time="80" bindtap="onKey">
+      <text class="kb__label">{{item.label}}</text>
+    </view>
+  </view>
+  <view class="kb__confirm {{disabled ? 'kb__confirm--disabled' : ''}}" hover-class="kb__confirm--active" hover-stay-time="80" bindtap="onConfirm">
+    <text>{{confirmText}}</text>
+  </view>
+</view>

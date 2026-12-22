@@ -1,0 +1,56 @@
+{
+  "description": "家庭账本小程序 - 项目配置（appid 为占位，请替换为自己的小程序 AppID）",
+  "miniprogramRoot": "./",
+  "compileType": "miniprogram",
+  "appid": "wx0000000000000000",
+  "projectname": "family-finance-miniprogram",
+  "libVersion": "3.5.5",
+  "setting": {
+    "urlCheck": true,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true,
+    "coverView": true,
+    "nodeModules": false,
+    "autoAudits": false,
+    "showShadowRootInWxmlPanel": true,
+    "scopeDataCheck": false,
+    "useCompilerModule": true,
+    "userConfirmedUseCompilerModuleSwitch": false,
+    "packNpmManually": false,
+    "packNpmRelationList": [],
+    "minifyWXSS": true,
+    "minifyWXML": true,
+    "babelSetting": {
+      "ignore": [],
+      "disablePlugins": [],
+      "outputPath": ""
+    }
+  },
+  "condition": {
+    "miniprogram": {
+      "list": [
+        {
+          "name": "首页",
+          "pathName": "pages/index/index",
+          "query": "",
+          "scene": null
+        },
+        {
+          "name": "流水",
+          "pathName": "pages/transactions/index",
+          "query": "",
+          "scene": null
+        },
+        {
+          "name": "报表",
+          "pathName": "pages/report/index",
+          "query": "",
+          "scene": null
+        }
+      ]
+    }
+  }
+}

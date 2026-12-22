@@ -1,0 +1,15 @@
+<!-- 分类宫格：emoji 无需图片资源，选中态用主色描边 -->
+<view class="grid">
+  <view
+    class="grid__item {{item.id === value ? 'grid__item--active' : ''}}"
+    wx:for="{{categories}}"
+    wx:key="id"
+    data-id="{{item.id}}"
+    bindtap="onTap"
+  >
+    <view class="grid__icon" style="background: {{item.color}}">
+      <text>{{item.icon}}</text>
+    </view>
+    <text class="grid__name">{{item.name}}</text>
+  </view>
+</view>

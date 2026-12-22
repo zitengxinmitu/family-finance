@@ -1,0 +1,106 @@
+.members__head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40rpx 28rpx 32rpx;
+}
+
+.stack {
+  display: flex;
+  align-items: center;
+  padding-left: 16rpx;
+}
+
+.stack__item {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  border: 4rpx solid #FFFFFF;
+  margin-left: -16rpx;
+  color: #FFFFFF;
+  font-size: 30rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.members__count {
+  margin-top: 20rpx;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.members__family {
+  margin-top: 4rpx;
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+.members__list {
+  margin-top: 24rpx;
+  padding: 4rpx 28rpx;
+}
+
+.member-row {
+  display: flex;
+  align-items: center;
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.member-row:last-child {
+  border-bottom: none;
+}
+
+.member-row__avatar {
+  width: 72rpx;
+  height: 72rpx;
+  font-size: 28rpx;
+}
+
+.member-row__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 20rpx;
+}
+
+.member-row__name {
+  display: block;
+  font-size: 28rpx;
+  color: #1F2329;
+}
+
+.member-row__sub {
+  display: block;
+  margin-top: 4rpx;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.role-tag {
+  flex-shrink: 0;
+}
+
+.role-tag--owner {
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+}
+
+.role-tag--admin {
+  background: rgba(122, 90, 248, 0.1);
+  color: #7A5AF8;
+}
+
+.role-tag--member {
+  background: #F2F3F5;
+  color: #8A9099;
+}
+
+.members__tip {
+  margin-top: 24rpx;
+  padding: 0 8rpx;
+  font-size: 22rpx;
+  color: #B4B9C0;
+}

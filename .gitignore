@@ -1,0 +1,16 @@
+# 依赖与构建产物
+vendor/
+node_modules/
+
+# 本地环境与密钥
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# 系统与编辑器临时文件
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

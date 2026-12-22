@@ -1,0 +1,111 @@
+<view class="page report">
+  <view class="container">
+    <!-- 月份 -->
+    <view class="report__head">
+      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
+        <view class="report__month">
+          <text class="report__month-text">{{monthLabel}}</text>
+          <text class="report__caret">▾</text>
+        </view>
+      </picker>
+      <text class="report__count">共 {{count}} 笔</text>
+    </view>
+
+    <!-- 概览 -->
+    <view class="card overview">
+      <view class="overview__col">
+        <text class="overview__label">收入</text>
+        <text class="overview__value num text-income">¥{{incomeText}}</text>
+      </view>
+      <view class="overview__vline"></view>
+      <view class="overview__col">
+        <text class="overview__label">支出</text>
+        <text class="overview__value num">¥{{expenseText}}</text>
+      </view>
+      <view class="overview__vline"></view>
+      <view class="overview__col">
+        <text class="overview__label">结余</text>
+        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">¥{{balanceText}}</text>
+      </view>
+    </view>
+
+    <!-- 分类占比 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">支出分类占比</text>
+        <text class="muted">按金额排序</text>
+      </view>
+
+      <view class="ring" wx:if="{{byCategory.length}}">
+        <canvas type="2d" id="ring" class="ring__canvas"></canvas>
+        <view class="ring__center">
+          <text class="ring__center-label">总支出</text>
+          <text class="ring__center-value num">¥{{expenseText}}</text>
+        </view>
+      </view>
+
+      <view class="legend" wx:if="{{byCategory.length}}">
+        <view class="legend__item" wx:for="{{byCategory}}" wx:key="category_id">
+          <view class="legend__dot" style="background: {{item.color}}"></view>
+          <text class="legend__name ellipsis">{{item.name}}</text>
+          <text class="legend__percent num">{{item.percent}}%</text>
+          <text class="legend__amount num">¥{{item.amountText}}</text>
+        </view>
+      </view>
+
+      <view class="conclusion" wx:if="{{categoryConclusion}}">
+        <text class="conclusion__dot">·</text>
+        <text>{{categoryConclusion}}</text>
+      </view>
+
+      <empty-state wx:if="{{!byCategory.length && !loading}}" text="本月还没有支出" hint="记一笔后这里会出现分类占比" />
+    </view>
+
+    <!-- 6 个月趋势 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">近 6 个月趋势</text>
+        <view class="legend-mini">
+          <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--income"></view><text>收入</text></view>
+          <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--expense"></view><text>支出</text></view>
+        </view>
+      </view>
+      <canvas type="2d" id="trend" class="trend__canvas"></canvas>
+      <view class="conclusion" wx:if="{{trendConclusion}}">
+        <text class="conclusion__dot">·</text>
+        <text>{{trendConclusion}}</text>
+      </view>
+    </view>
+
+    <!-- 成员支出对比 -->
+    <view class="card">
+      <view class="row-between">
+        <text class="card-title">成员支出对比</text>
+        <text class="muted">本月</text>
+      </view>
+
+      <view class="members" wx:if="{{members.length}}">
+        <view class="member" wx:for="{{members}}" wx:key="member_id">
+          <view class="avatar avatar--sm member__avatar" style="background: {{item.color}}">{{item.initial}}</view>
+          <view class="member__main">
+            <view class="row-between member__row">
+              <text class="member__name ellipsis">{{item.name}}</text>
+              <text class="member__amount num">¥{{item.amountText}}</text>
+            </view>
+            <view class="progress member__progress">
+              <view class="progress-bar" style="width: {{item.barWidth}}%; background: {{item.color}}"></view>
+            </view>
+            <text class="member__percent">{{item.percent}}%</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="conclusion" wx:if="{{memberConclusion}}">
+        <text class="conclusion__dot">·</text>
+        <text>{{memberConclusion}}</text>
+      </view>
+    </view>
+
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+  </view>
+</view>

@@ -1,0 +1,248 @@
+.report {
+  padding-bottom: 48rpx;
+}
+
+.report__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8rpx 8rpx 20rpx;
+}
+
+.report__month {
+  display: flex;
+  align-items: center;
+}
+
+.report__month-text {
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.report__caret {
+  font-size: 22rpx;
+  color: #8A9099;
+  margin-left: 8rpx;
+}
+
+.report__count {
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+/* 概览 */
+.overview {
+  display: flex;
+  align-items: center;
+  padding: 28rpx 20rpx;
+}
+
+.overview__col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.overview__label {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.overview__value {
+  margin-top: 6rpx;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.overview__vline {
+  width: 1rpx;
+  height: 48rpx;
+  background: #EEF0F2;
+}
+
+/* 环形图 */
+.ring {
+  position: relative;
+  width: 400rpx;
+  height: 400rpx;
+  margin: 24rpx auto 8rpx;
+}
+
+.ring__canvas {
+  width: 400rpx;
+  height: 400rpx;
+}
+
+.ring__center {
+  position: absolute;
+  left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.ring__center-label {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.ring__center-value {
+  margin-top: 4rpx;
+  font-size: 34rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+/* 图例 */
+.legend {
+  margin-top: 8rpx;
+}
+
+.legend__item {
+  display: flex;
+  align-items: center;
+  padding: 14rpx 0;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.legend__item:last-child {
+  border-bottom: none;
+}
+
+.legend__dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 4rpx;
+  margin-right: 14rpx;
+  flex-shrink: 0;
+}
+
+.legend__name {
+  flex: 1;
+  font-size: 26rpx;
+  color: #1F2329;
+  max-width: 240rpx;
+}
+
+.legend__percent {
+  width: 100rpx;
+  text-align: right;
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
+.legend__amount {
+  width: 180rpx;
+  text-align: right;
+  font-size: 26rpx;
+  color: #1F2329;
+}
+
+/* 结论文案 */
+.conclusion {
+  display: flex;
+  align-items: flex-start;
+  margin-top: 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 16rpx;
+  background: #F7F8FA;
+  font-size: 23rpx;
+  color: #5A6069;
+  line-height: 1.6;
+}
+
+.conclusion__dot {
+  color: #0E7490;
+  font-weight: 700;
+  margin-right: 10rpx;
+}
+
+/* 趋势图 */
+.trend__canvas {
+  width: 100%;
+  height: 360rpx;
+  margin-top: 16rpx;
+}
+
+.legend-mini {
+  display: flex;
+  align-items: center;
+}
+
+.legend-mini__item {
+  display: flex;
+  align-items: center;
+  margin-left: 20rpx;
+  font-size: 21rpx;
+  color: #8A9099;
+}
+
+.legend-mini__block {
+  width: 16rpx;
+  height: 16rpx;
+  border-radius: 4rpx;
+  margin-right: 8rpx;
+}
+
+.legend-mini__block--income {
+  background: #12B76A;
+}
+
+.legend-mini__block--expense {
+  background: #0E7490;
+}
+
+/* 成员对比 */
+.members {
+  margin-top: 12rpx;
+}
+
+.member {
+  display: flex;
+  align-items: flex-start;
+  padding: 18rpx 0;
+}
+
+.member__avatar {
+  margin-top: 4rpx;
+}
+
+.member__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 18rpx;
+}
+
+.member__row {
+  margin-bottom: 10rpx;
+}
+
+.member__name {
+  font-size: 27rpx;
+  color: #1F2329;
+  max-width: 300rpx;
+}
+
+.member__amount {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.member__progress {
+  height: 10rpx;
+}
+
+.member__percent {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #8A9099;
+}

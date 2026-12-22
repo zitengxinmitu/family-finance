@@ -1,0 +1,205 @@
+/**
+ * mock 基础数据（演示用，仅用于后端未就绪时预览）
+ * 数据按当前日期动态生成最近 6 个月，保证「首页 / 流水 / 报表」都有内容。
+ */
+
+const { monthKey, shiftMonth, dateStr } = require('../utils/format')
+
+function seeded (seed) {
+  let s = seed
+  return function () {
+    s = (s * 1103515245 + 12345) % 2147483648
+    return s / 2147483648
+  }
+}
+
+function pick (rand, list) {
+  return list[Math.floor(rand() * list.length) % list.length]
+}
+
+const CATEGORIES = [
+  { id: 'c_meal', name: '餐饮', icon: '餐', color: '#FF8A3D', type: 'expense', min: 15, max: 180 },
+  { id: 'c_traffic', name: '交通', icon: '行', color: '#0E7490', type: 'expense', min: 6, max: 120 },
+  { id: 'c_shop', name: '购物', icon: '购', color: '#7A5AF8', type: 'expense', min: 30, max: 600 },
+  { id: 'c_home', name: '居住', icon: '住', color: '#F79009', type: 'expense', min: 200, max: 2200 },
+  { id: 'c_medical', name: '医疗', icon: '医', color: '#12B76A', type: 'expense', min: 30, max: 400 },
+  { id: 'c_edu', name: '教育', icon: '学', color: '#2E90FA', type: 'expense', min: 150, max: 1200 },
+  { id: 'c_fun', name: '娱乐', icon: '乐', color: '#EE46BC', type: 'expense', min: 30, max: 300 },
+  { id: 'c_gift', name: '人情', icon: '礼', color: '#6172F3', type: 'expense', min: 100, max: 800 },
+  { id: 'c_other', name: '其他', icon: '他', color: '#8A9099', type: 'expense', min: 10, max: 100 },
+  { id: 'c_salary', name: '工资', icon: '薪', color: '#12B76A', type: 'income', min: 12000, max: 16000 },
+  { id: 'c_bonus', name: '奖金', icon: '奖', color: '#0E7490', type: 'income', min: 800, max: 4000 },
+  { id: 'c_invest', name: '理财', icon: '财', color: '#6172F3', type: 'income', min: 100, max: 900 },
+  { id: 'c_redpack', name: '红包', icon: '红', color: '#F79009', type: 'income', min: 100, max: 600 },
+  { id: 'c_income_other', name: '其他收入', icon: '收', color: '#8A9099', type: 'income', min: 100, max: 500 }
+]
+
+const NOTES = {
+  c_meal: ['午饭', '家庭聚餐', '买菜', '外卖', '早餐', '水果零食'],
+  c_traffic: ['地铁', '打车', '加油', '停车费', '高铁票'],
+  c_shop: ['日用品', '超市采购', '衣服', '家居小物', '数码配件'],
+  c_home: ['房租', '物业费', '水电燃气', '宽带续费'],
+  c_medical: ['感冒药', '体检', '门诊', '口腔洁牙'],
+  c_edu: ['绘本', '兴趣班', '学费', '文具'],
+  c_fun: ['电影票', '游乐场', '周末出游', '会员续费'],
+  c_gift: ['份子钱', '给爸妈', '生日礼物', '孝心红包'],
+  c_other: ['杂项', '快递费', '其他支出'],
+  c_salary: ['工资发放'],
+  c_bonus: ['季度奖金', '项目奖金'],
+  c_invest: ['基金赎回', '利息收入'],
+  c_redpack: ['长辈红包', '亲友红包'],
+  c_income_other: ['报销款', '二手转让']
+}
+
+const ACCOUNTS = [
+  { id: 'a_wechat', name: '微信钱包', type: 'wallet', icon: '微', color: '#12B76A', balance: 2860.5 },
+  { id: 'a_alipay', name: '支付宝', type: 'wallet', icon: '支', color: '#2E90FA', balance: 5120.0 },
+  { id: 'a_bank', name: '招商银行储蓄卡', type: 'bank', icon: '招', color: '#F04438', balance: 42300.0 },
+  { id: 'a_cash', name: '家庭现金', type: 'cash', icon: '现', color: '#F79009', balance: 800.0 }
+]
+
+const MEMBERS = [
+  { id: 'm_dad', name: '陈小满', role: 'owner', role_label: '创建者', color: '#0E7490', initial: '陈' },
+  { id: 'm_mom', name: '林小青', role: 'admin', role_label: '管理员', color: '#7A5AF8', initial: '林' },
+  { id: 'm_girl', name: '陈一诺', role: 'member', role_label: '成员', color: '#F79009', initial: '诺' },
+  { id: 'm_boy', name: '陈一禾', role: 'member', role_label: '成员', color: '#12B76A', initial: '禾' }
+]
+
+const BUDGET_ITEMS = [
+  { category_id: 'c_meal', amount: 3000 },
+  { category_id: 'c_traffic', amount: 800 },
+  { category_id: 'c_shop', amount: 2000 },
+  { category_id: 'c_home', amount: 4500 },
+  { category_id: 'c_edu', amount: 1500 },
+  { category_id: 'c_fun', amount: 600 }
+]
+
+function buildTransactions (familyId, members) {
+  const rand = seeded(20261221)
+  const list = []
+  const now = new Date()
+  const today = dateStr(now)
+  const current = monthKey(now)
+  let seq = 0
+
+  for (let i = 5; i >= 0; i--) {
+    const mk = shiftMonth(current, -i)
+    const parts = mk.split('-')
+    const year = Number(parts[0])
+    const month = Number(parts[1])
+    const daysInMonth = new Date(year, month, 0).getDate()
+    const isCurrent = i === 0
+    const maxDay = isCurrent ? now.getDate() : daysInMonth
+    const count = isCurrent ? 18 : 14 + Math.floor(rand() * 8)
+
+    // 每月固定一笔工资，便于报表有稳定收入
+    if (!isCurrent || now.getDate() >= 10) {
+      seq += 1
+      list.push({
+        id: 'tx_' + seq,
+        family_id: familyId,
+        type: 'income',
+        amount: 14800 + Math.round(rand() * 1200),
+        category_id: 'c_salary',
+        account_id: 'a_bank',
+        member_id: 'm_dad',
+        date: year + '-' + (month < 10 ? '0' + month : month) + '-' + (isCurrent ? '10' : '10'),
+        note: '工资发放',
+        attachments: [],
+        created_at: year + '-' + (month < 10 ? '0' + month : month) + '-10 09:20:00'
+      })
+    }
+
+    for (let k = 0; k < count; k++) {
+      const cat = pick(rand, CATEGORIES.filter(function (c) { return c.type === 'expense' }))
+      const day = Math.max(1, Math.min(maxDay, Math.floor(rand() * maxDay) + 1))
+      const amount = Math.round((cat.min + rand() * (cat.max - cat.min)) * 10) / 10
+      seq += 1
+      list.push({
+        id: 'tx_' + seq,
+        family_id: familyId,
+        type: 'expense',
+        amount: amount,
+        category_id: cat.id,
+        account_id: pick(rand, ACCOUNTS).id,
+        member_id: pick(rand, members).id,
+        date: year + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day),
+        note: pick(rand, NOTES[cat.id] || ['']),
+        attachments: [],
+        created_at: ''
+      })
+    }
+  }
+
+  // 额外补几笔本月收入，让收支两栏更真实
+  if (today) {
+    const mk = current
+    seq += 1
+    list.push({
+      id: 'tx_' + seq,
+      family_id: familyId,
+      type: 'income',
+      amount: 1280,
+      category_id: 'c_redpack',
+      account_id: 'a_wechat',
+      member_id: 'm_mom',
+      date: mk + '-05',
+      note: '长辈红包',
+      attachments: [],
+      created_at: ''
+    })
+  }
+
+  list.sort(function (a, b) {
+    if (a.date === b.date) return a.id < b.id ? 1 : -1
+    return a.date < b.date ? 1 : -1
+  })
+  return list
+}
+
+function buildDb () {
+  const now = new Date()
+  const current = monthKey(now)
+  const transactions = buildTransactions('fam_home', MEMBERS)
+  return {
+    version: 1,
+    user: {
+      id: 'u_1',
+      nickname: '陈小满',
+      phone: '138****6021',
+      initial: '陈',
+      color: '#0E7490'
+    },
+    current_family_id: 'fam_home',
+    families: [
+      { id: 'fam_home', name: '温馨小家', role: 'owner', role_label: '创建者', member_count: MEMBERS.length, created_at: '2024-03-08' },
+      { id: 'fam_parents', name: '爸妈的家', role: 'member', role_label: '成员', member_count: 2, created_at: '2025-01-12' }
+    ],
+    members: {
+      fam_home: MEMBERS,
+      fam_parents: [
+        { id: 'm_gp1', name: '陈建国', role: 'owner', role_label: '创建者', color: '#6172F3', initial: '建' },
+        { id: 'm_gp2', name: '王秀兰', role: 'admin', role_label: '管理员', color: '#EE46BC', initial: '秀' }
+      ]
+    },
+    accounts: ACCOUNTS,
+    categories: CATEGORIES.map(function (c) {
+      return {
+        id: c.id,
+        name: c.name,
+        icon: c.icon,
+        color: c.color,
+        type: c.type
+      }
+    }),
+    transactions: transactions,
+    budgets: {
+      [current]: {
+        total: 12000,
+        items: BUDGET_ITEMS.slice()
+      }
+    }
+  }
+}
+
+module.exports = { buildDb, BUDGET_ITEMS }

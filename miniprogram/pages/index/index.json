@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "家庭账本",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
+  "usingComponents": {
+    "record-sheet": "../../components/record-sheet/index",
+    "empty-state": "../../components/empty-state/index"
+  }
+}

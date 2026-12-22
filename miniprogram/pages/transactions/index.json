@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "流水",
+  "enablePullDownRefresh": false,
+  "usingComponents": {
+    "record-sheet": "../../components/record-sheet/index",
+    "empty-state": "../../components/empty-state/index"
+  }
+}

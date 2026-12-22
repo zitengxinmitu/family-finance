@@ -1,0 +1,26 @@
+<view class="page accounts">
+  <view class="container">
+    <view class="card accounts__total">
+      <text class="accounts__label">账户总余额</text>
+      <view class="accounts__amount">
+        <text class="accounts__symbol">¥</text>
+        <text class="accounts__num num">{{totalText}}</text>
+      </view>
+      <text class="accounts__hint">共 {{accounts.length}} 个账户</text>
+    </view>
+
+    <view class="card accounts__list">
+      <view class="account" wx:for="{{accounts}}" wx:key="id">
+        <view class="account__icon" style="background: {{item.color}}">{{item.icon}}</view>
+        <view class="account__main">
+          <text class="account__name">{{item.name}}</text>
+          <text class="account__type">{{item.typeLabel}}</text>
+        </view>
+        <text class="account__balance num">¥{{item.balanceText}}</text>
+      </view>
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+    </view>
+
+    <view class="accounts__tip">账户的新增与编辑由后端接口负责，MVP 先展示家庭现有账户。</view>
+  </view>
+</view>

@@ -1,0 +1,32 @@
+<view class="page members">
+  <view class="container">
+    <!-- 头像堆叠 -->
+    <view class="card members__head">
+      <view class="stack">
+        <view
+          class="stack__item"
+          wx:for="{{members}}"
+          wx:key="id"
+          style="background: {{item.color}}; z-index: {{members.length - index}}"
+        >{{item.initial}}</view>
+      </view>
+      <text class="members__count">{{members.length}} 位成员</text>
+      <text class="members__family">{{familyName}}</text>
+    </view>
+
+    <view class="card members__list">
+      <view class="member-row" wx:for="{{members}}" wx:key="id">
+        <view class="avatar member-row__avatar" style="background: {{item.color}}">{{item.initial}}</view>
+        <view class="member-row__main">
+          <text class="member-row__name">{{item.name}}</text>
+          <text class="member-row__sub">{{item.desc}}</text>
+        </view>
+        <text class="tag role-tag role-tag--{{item.role}}">{{item.role_label}}</text>
+      </view>
+
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+    </view>
+
+    <view class="members__tip">邀请成员、调整角色请在后端接口完成后开放。</view>
+  </view>
+</view>
