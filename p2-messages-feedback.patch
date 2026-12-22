@@ -1,0 +1,2286 @@
+diff --git a/server/app/Filament/Resources/FeedbackResource.php b/server/app/Filament/Resources/FeedbackResource.php
+new file mode 100644
+index 0000000..fbf6a0e
+--- /dev/null
++++ b/server/app/Filament/Resources/FeedbackResource.php
+@@ -0,0 +1,226 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\FeedbackResource\Pages;
++use App\Models\Admin;
++use App\Modules\Notification\Models\Feedback;
++use App\Modules\Notification\Services\FeedbackService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Forms;
++use Filament\Infolists;
++use Filament\Infolists\Infolist;
++use Filament\Notifications\Notification;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Support\Facades\Auth;
++
++class FeedbackResource extends Resource
++{
++    protected static ?string $model = Feedback::class;
++
++    protected static ?string $slug = 'feedbacks';
++
++    protected static ?string $navigationIcon = 'heroicon-o-chat-bubble-left-right';
++
++    protected static ?string $navigationLabel = '反馈管理';
++
++    protected static ?string $modelLabel = '反馈';
++
++    protected static ?string $pluralModelLabel = '反馈管理';
++
++    protected static ?int $navigationSort = 13;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS);
++    }
++
++    public static function canCreate(): bool
++    {
++        return false;
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery()->with(['user', 'family', 'repliedByAdmin']);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('user.name')->label('用户')->placeholder('—'),
++                Tables\Columns\TextColumn::make('user.email')->label('用户邮箱')->placeholder('—'),
++                Tables\Columns\TextColumn::make('family.name')->label('家庭')->placeholder('—'),
++                Tables\Columns\TextColumn::make('subject')->label('主题')->searchable()->limit(40),
++                Tables\Columns\TextColumn::make('content')->label('内容')->limit(40),
++                Tables\Columns\TextColumn::make('contact')->label('联系方式')->placeholder('—'),
++                Tables\Columns\TextColumn::make('status')
++                    ->label('状态')
++                    ->badge()
++                    ->formatStateUsing(fn (?string $state): string => Feedback::STATUSES[$state] ?? (string) $state)
++                    ->color(fn (?string $state): string => match ($state) {
++                        Feedback::STATUS_PENDING => 'warning',
++                        Feedback::STATUS_PROCESSING => 'info',
++                        Feedback::STATUS_RESOLVED => 'success',
++                        default => 'gray',
++                    }),
++                Tables\Columns\TextColumn::make('repliedByAdmin.name')->label('回复管理员')->placeholder('—'),
++                Tables\Columns\TextColumn::make('replied_at')->label('回复时间')->dateTime('Y-m-d H:i:s')->placeholder('—'),
++                Tables\Columns\TextColumn::make('created_at')->label('提交时间')->dateTime('Y-m-d H:i:s')->sortable(),
++            ])
++            ->defaultSort('id', 'desc')
++            ->filters([
++                Tables\Filters\SelectFilter::make('status')
++                    ->label('状态')
++                    ->options(Feedback::STATUSES),
++            ])
++            ->actions([
++                Tables\Actions\ViewAction::make()->label('查看'),
++                Tables\Actions\Action::make('reply')
++                    ->label('回复')
++                    ->icon('heroicon-o-chat-bubble-left-ellipsis')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS))
++                    ->form(self::replyFormSchema())
++                    ->fillForm(fn (Feedback $record): array => [
++                        'status' => $record->status,
++                        'admin_reply' => $record->admin_reply ?? '',
++                    ])
++                    ->modalHeading('回复反馈')
++                    ->action(function (Feedback $record, array $data): void {
++                        self::handleReply($record, $data);
++                    }),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function infolist(Infolist $infolist): Infolist
++    {
++        return $infolist->schema([
++            Infolists\Components\Section::make('反馈信息')
++                ->schema([
++                    Infolists\Components\TextEntry::make('id')->label('反馈 ID'),
++                    Infolists\Components\TextEntry::make('user.name')->label('用户')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('user.email')->label('用户邮箱')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('family.name')->label('家庭')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('subject')->label('主题'),
++                    Infolists\Components\TextEntry::make('contact')->label('联系方式')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('status')
++                        ->label('状态')
++                        ->badge()
++                        ->formatStateUsing(fn (?string $state): string => Feedback::STATUSES[$state] ?? (string) $state)
++                        ->color(fn (?string $state): string => match ($state) {
++                            Feedback::STATUS_PENDING => 'warning',
++                            Feedback::STATUS_PROCESSING => 'info',
++                            Feedback::STATUS_RESOLVED => 'success',
++                            default => 'gray',
++                        }),
++                    Infolists\Components\TextEntry::make('created_at')->label('提交时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('content')
++                        ->label('反馈内容')
++                        ->columnSpanFull(),
++                ])
++                ->columns(2),
++            Infolists\Components\Section::make('回复信息')
++                ->schema([
++                    Infolists\Components\TextEntry::make('admin_reply')
++                        ->label('管理员回复')
++                        ->placeholder('暂未回复')
++                        ->columnSpanFull(),
++                    Infolists\Components\TextEntry::make('repliedByAdmin.name')->label('回复管理员')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('replied_at')->label('回复时间')->dateTime('Y-m-d H:i:s')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('updated_at')->label('更新时间')->dateTime('Y-m-d H:i:s'),
++                ])
++                ->columns(2),
++        ]);
++    }
++
++    /**
++     * @return array<int, Forms\Components\Component>
++     */
++    public static function replyFormSchema(): array
++    {
++        return [
++            Forms\Components\Select::make('status')
++                ->label('状态')
++                ->options(Feedback::STATUSES)
++                ->required()
++                ->in(array_keys(Feedback::STATUSES))
++                ->validationMessages([
++                    'required' => '请选择反馈状态',
++                    'in' => '反馈状态无效',
++                ]),
++            Forms\Components\Textarea::make('admin_reply')
++                ->label('回复内容')
++                ->required()
++                ->rows(5)
++                ->maxLength(2000)
++                ->validationMessages([
++                    'required' => '请输入回复内容',
++                    'max' => '回复内容不能超过 2000 个字符',
++                ]),
++        ];
++    }
++
++    public static function handleReply(Feedback $record, array $data): void
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_FEEDBACKS);
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        try {
++            FeedbackService::reply(
++                $record,
++                $admin,
++                (string) ($data['status'] ?? ''),
++                (string) ($data['admin_reply'] ?? ''),
++                request()->ip(),
++            );
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('回复失败')->body($e->getMessage())->send();
++
++            return;
++        }
++
++        Notification::make()->success()->title('反馈已回复')->send();
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListFeedbacks::route('/'),
++            'view' => Pages\ViewFeedback::route('/{record}'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/FeedbackResource/Pages/ListFeedbacks.php b/server/app/Filament/Resources/FeedbackResource/Pages/ListFeedbacks.php
+new file mode 100644
+index 0000000..868c4e4
+--- /dev/null
++++ b/server/app/Filament/Resources/FeedbackResource/Pages/ListFeedbacks.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Filament\Resources\FeedbackResource\Pages;
++
++use App\Filament\Resources\FeedbackResource;
++use Filament\Resources\Pages\ListRecords;
++
++class ListFeedbacks extends ListRecords
++{
++    protected static string $resource = FeedbackResource::class;
++}
+diff --git a/server/app/Filament/Resources/FeedbackResource/Pages/ViewFeedback.php b/server/app/Filament/Resources/FeedbackResource/Pages/ViewFeedback.php
+new file mode 100644
+index 0000000..eae49ae
+--- /dev/null
++++ b/server/app/Filament/Resources/FeedbackResource/Pages/ViewFeedback.php
+@@ -0,0 +1,34 @@
++<?php
++
++namespace App\Filament\Resources\FeedbackResource\Pages;
++
++use App\Filament\Resources\FeedbackResource;
++use App\Modules\Notification\Models\Feedback;
++use App\Support\AdminPermissions;
++use Filament\Actions;
++use Filament\Resources\Pages\ViewRecord;
++
++class ViewFeedback extends ViewRecord
++{
++    protected static string $resource = FeedbackResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\Action::make('reply')
++                ->label('回复')
++                ->icon('heroicon-o-chat-bubble-left-ellipsis')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS))
++                ->form(FeedbackResource::replyFormSchema())
++                ->fillForm(fn (Feedback $record): array => [
++                    'status' => $record->status,
++                    'admin_reply' => $record->admin_reply ?? '',
++                ])
++                ->modalHeading('回复反馈')
++                ->action(function (Feedback $record, array $data): void {
++                    FeedbackResource::handleReply($record, $data);
++                    $this->refreshFormData(['status', 'admin_reply', 'repliedByAdmin.name', 'replied_at', 'updated_at']);
++                }),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/MessageResource.php b/server/app/Filament/Resources/MessageResource.php
+new file mode 100644
+index 0000000..6eed94e
+--- /dev/null
++++ b/server/app/Filament/Resources/MessageResource.php
+@@ -0,0 +1,232 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\MessageResource\Pages;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Notification\Models\Message;
++use App\Support\AdminPermissions;
++use Filament\Forms;
++use Filament\Forms\Form;
++use Filament\Forms\Get;
++use Filament\Forms\Set;
++use Filament\Infolists;
++use Filament\Infolists\Infolist;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++
++class MessageResource extends Resource
++{
++    protected static ?string $model = Message::class;
++
++    protected static ?string $navigationIcon = 'heroicon-o-envelope';
++
++    protected static ?string $navigationLabel = '消息管理';
++
++    protected static ?string $modelLabel = '消息';
++
++    protected static ?string $pluralModelLabel = '消息管理';
++
++    protected static ?int $navigationSort = 12;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_MESSAGES);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_MESSAGES);
++    }
++
++    public static function canCreate(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_MESSAGES);
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery()
++            ->with(['targetFamily', 'targetUser', 'admin'])
++            ->withCount([
++                'userMessages as read_count' => fn (Builder $query) => $query->whereNotNull('read_at'),
++            ]);
++    }
++
++    public static function form(Form $form): Form
++    {
++        return $form
++            ->schema([
++                Forms\Components\Section::make('发送站内消息')
++                    ->description('保存后按发送对象生成用户站内消息，已发送内容不可修改。')
++                    ->schema([
++                        Forms\Components\TextInput::make('title')
++                            ->label('标题')
++                            ->required()
++                            ->maxLength(100)
++                            ->validationMessages([
++                                'required' => '请输入消息标题',
++                                'max' => '消息标题不能超过 100 个字符',
++                            ]),
++                        Forms\Components\Textarea::make('content')
++                            ->label('内容')
++                            ->required()
++                            ->rows(6)
++                            ->maxLength(2000)
++                            ->validationMessages([
++                                'required' => '请输入消息内容',
++                                'max' => '消息内容不能超过 2000 个字符',
++                            ])
++                            ->columnSpanFull(),
++                        Forms\Components\Select::make('target_type')
++                            ->label('发送对象')
++                            ->options(Message::TARGETS)
++                            ->default(Message::TARGET_ALL)
++                            ->required()
++                            ->live()
++                            ->afterStateUpdated(function (Set $set, ?string $state): void {
++                                if ($state !== Message::TARGET_FAMILY) {
++                                    $set('target_family_id', null);
++                                }
++
++                                if ($state !== Message::TARGET_USER) {
++                                    $set('target_user_id', null);
++                                }
++                            })
++                            ->validationMessages([
++                                'required' => '请选择发送对象',
++                            ]),
++                        Forms\Components\Select::make('target_family_id')
++                            ->label('指定家庭')
++                            ->options(fn (): array => Family::query()->orderBy('id')->pluck('name', 'id')->all())
++                            ->searchable()
++                            ->visible(fn (Get $get): bool => $get('target_type') === Message::TARGET_FAMILY)
++                            ->required(fn (Get $get): bool => $get('target_type') === Message::TARGET_FAMILY)
++                            ->dehydrated(fn (Get $get): bool => $get('target_type') === Message::TARGET_FAMILY)
++                            ->exists('families', 'id')
++                            ->validationMessages([
++                                'required' => '请选择家庭',
++                                'exists' => '所选家庭不存在',
++                            ]),
++                        Forms\Components\Select::make('target_user_id')
++                            ->label('指定用户')
++                            ->options(fn (): array => User::query()
++                                ->orderBy('id')
++                                ->get()
++                                ->mapWithKeys(fn (User $user): array => [
++                                    (int) $user->id => $user->email !== null && $user->email !== ''
++                                        ? $user->name.'（'.$user->email.'）'
++                                        : $user->name,
++                                ])
++                                ->all())
++                            ->searchable()
++                            ->visible(fn (Get $get): bool => $get('target_type') === Message::TARGET_USER)
++                            ->required(fn (Get $get): bool => $get('target_type') === Message::TARGET_USER)
++                            ->dehydrated(fn (Get $get): bool => $get('target_type') === Message::TARGET_USER)
++                            ->exists('users', 'id')
++                            ->validationMessages([
++                                'required' => '请选择用户',
++                                'exists' => '所选用户不存在',
++                            ]),
++                    ])
++                    ->columns(2),
++            ]);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('title')->label('标题')->searchable()->limit(40),
++                Tables\Columns\TextColumn::make('target_label')
++                    ->label('发送对象')
++                    ->state(fn (Message $record): string => $record->targetLabel()),
++                Tables\Columns\TextColumn::make('recipients_count')->label('接收人数')->alignEnd()->sortable(),
++                Tables\Columns\TextColumn::make('read_count')->label('已读人数')->alignEnd(),
++                Tables\Columns\TextColumn::make('admin.name')->label('发送人')->placeholder('—'),
++                Tables\Columns\TextColumn::make('created_at')->label('发送时间')->dateTime('Y-m-d H:i:s')->sortable(),
++            ])
++            ->defaultSort('id', 'desc')
++            ->actions([
++                Tables\Actions\ViewAction::make()->label('查看'),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function infolist(Infolist $infolist): Infolist
++    {
++        return $infolist->schema([
++            Infolists\Components\Section::make('消息信息（只读）')
++                ->schema([
++                    Infolists\Components\TextEntry::make('id')->label('消息 ID'),
++                    Infolists\Components\TextEntry::make('title')->label('标题'),
++                    Infolists\Components\TextEntry::make('target_label')
++                        ->label('发送对象')
++                        ->state(fn (Message $record): string => $record->targetLabel()),
++                    Infolists\Components\TextEntry::make('recipients_count')->label('接收人数'),
++                    Infolists\Components\TextEntry::make('read_count')->label('已读人数'),
++                    Infolists\Components\TextEntry::make('admin.name')->label('发送人')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('created_at')->label('发送时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('content')
++                        ->label('内容')
++                        ->columnSpanFull(),
++                ])
++                ->columns(2),
++            Infolists\Components\Section::make('接收明细（只读）')
++                ->schema([
++                    Infolists\Components\TextEntry::make('recipients_summary')
++                        ->label('接收用户与已读状态')
++                        ->state(function (Message $record): string {
++                            $rows = $record->userMessages()
++                                ->with('user')
++                                ->orderBy('id')
++                                ->get();
++
++                            if ($rows->isEmpty()) {
++                                return '暂无接收人';
++                            }
++
++                            return $rows
++                                ->map(fn ($item) => ($item->user?->name ?? '用户 #'.$item->user_id)
++                                    .'（'.($item->read_at !== null ? '已读' : '未读').'）')
++                                ->implode('；');
++                        })
++                        ->columnSpanFull(),
++                ]),
++        ]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListMessages::route('/'),
++            'create' => Pages\CreateMessage::route('/create'),
++            'view' => Pages\ViewMessage::route('/{record}'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/MessageResource/Pages/CreateMessage.php b/server/app/Filament/Resources/MessageResource/Pages/CreateMessage.php
+new file mode 100644
+index 0000000..2c884de
+--- /dev/null
++++ b/server/app/Filament/Resources/MessageResource/Pages/CreateMessage.php
+@@ -0,0 +1,48 @@
++<?php
++
++namespace App\Filament\Resources\MessageResource\Pages;
++
++use App\Filament\Resources\MessageResource;
++use App\Models\Admin;
++use App\Modules\Notification\Services\MessageService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Notifications\Notification;
++use Filament\Resources\Pages\CreateRecord;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Support\Facades\Auth;
++
++class CreateMessage extends CreateRecord
++{
++    protected static string $resource = MessageResource::class;
++
++    protected function mutateFormDataBeforeCreate(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_MESSAGES);
++
++        return $data;
++    }
++
++    protected function handleRecordCreation(array $data): Model
++    {
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        try {
++            return MessageService::send($admin, $data);
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('发送失败')->body($e->getMessage())->send();
++            $this->halt();
++        }
++    }
++
++    protected function getCreatedNotificationTitle(): ?string
++    {
++        return '消息已发送';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/MessageResource/Pages/ListMessages.php b/server/app/Filament/Resources/MessageResource/Pages/ListMessages.php
+new file mode 100644
+index 0000000..cb35088
+--- /dev/null
++++ b/server/app/Filament/Resources/MessageResource/Pages/ListMessages.php
+@@ -0,0 +1,21 @@
++<?php
++
++namespace App\Filament\Resources\MessageResource\Pages;
++
++use App\Filament\Resources\MessageResource;
++use Filament\Actions;
++use Filament\Resources\Pages\ListRecords;
++
++class ListMessages extends ListRecords
++{
++    protected static string $resource = MessageResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\CreateAction::make()
++                ->label('新建消息')
++                ->visible(fn (): bool => MessageResource::canCreate()),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/MessageResource/Pages/ViewMessage.php b/server/app/Filament/Resources/MessageResource/Pages/ViewMessage.php
+new file mode 100644
+index 0000000..26963ee
+--- /dev/null
++++ b/server/app/Filament/Resources/MessageResource/Pages/ViewMessage.php
+@@ -0,0 +1,16 @@
++<?php
++
++namespace App\Filament\Resources\MessageResource\Pages;
++
++use App\Filament\Resources\MessageResource;
++use Filament\Resources\Pages\ViewRecord;
++
++class ViewMessage extends ViewRecord
++{
++    protected static string $resource = MessageResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [];
++    }
++}
+diff --git a/server/app/Modules/Notification/Http/Controllers/MessageController.php b/server/app/Modules/Notification/Http/Controllers/MessageController.php
+new file mode 100644
+index 0000000..c7be4ee
+--- /dev/null
++++ b/server/app/Modules/Notification/Http/Controllers/MessageController.php
+@@ -0,0 +1,52 @@
++<?php
++
++namespace App\Modules\Notification\Http\Controllers;
++
++use App\Http\Controllers\Controller;
++use App\Modules\Notification\Http\Requests\MessageIndexRequest;
++use App\Modules\Notification\Models\UserMessage;
++use App\Modules\Notification\Services\MessageService;
++use App\Support\ApiResponse;
++use App\Support\BusinessException;
++use Illuminate\Http\JsonResponse;
++use Illuminate\Http\Request;
++
++class MessageController extends Controller
++{
++    public function index(MessageIndexRequest $request): JsonResponse
++    {
++        $user = $request->user();
++        $data = $request->validated();
++        $perPage = (int) ($data['per_page'] ?? 20);
++        $page = (int) ($data['page'] ?? 1);
++
++        $paginator = MessageService::queryForUser($user)
++            ->paginate($perPage, ['*'], 'page', $page);
++
++        $items = collect($paginator->items())
++            ->map(fn (UserMessage $message) => MessageService::present($message))
++            ->all();
++
++        return ApiResponse::success([
++            'items' => $items,
++            'unread_count' => MessageService::unreadCount($user),
++            'total' => $paginator->total(),
++            'current_page' => $paginator->currentPage(),
++            'per_page' => $paginator->perPage(),
++            'last_page' => $paginator->lastPage(),
++        ]);
++    }
++
++    public function markRead(Request $request, UserMessage $message): JsonResponse
++    {
++        $user = $request->user();
++
++        if (! MessageService::belongsTo($message, $user)) {
++            throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '无权限操作该消息', 403);
++        }
++
++        $message = MessageService::markRead($message, $user);
++
++        return ApiResponse::success(MessageService::present($message));
++    }
++}
+diff --git a/server/app/Modules/Notification/Http/Requests/MessageIndexRequest.php b/server/app/Modules/Notification/Http/Requests/MessageIndexRequest.php
+new file mode 100644
+index 0000000..f4436b4
+--- /dev/null
++++ b/server/app/Modules/Notification/Http/Requests/MessageIndexRequest.php
+@@ -0,0 +1,32 @@
++<?php
++
++namespace App\Modules\Notification\Http\Requests;
++
++use App\Http\Requests\ApiRequest;
++
++class MessageIndexRequest extends ApiRequest
++{
++    public function authorize(): bool
++    {
++        return $this->user() !== null;
++    }
++
++    public function rules(): array
++    {
++        return [
++            'page' => ['nullable', 'integer', 'min:1'],
++            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
++        ];
++    }
++
++    public function messages(): array
++    {
++        return [
++            'page.integer' => '页码格式不正确',
++            'page.min' => '页码必须大于 0',
++            'per_page.integer' => '每页数量格式不正确',
++            'per_page.min' => '每页数量必须大于 0',
++            'per_page.max' => '每页数量不能超过 100',
++        ];
++    }
++}
+diff --git a/server/app/Modules/Notification/Models/Feedback.php b/server/app/Modules/Notification/Models/Feedback.php
+new file mode 100644
+index 0000000..d3972e3
+--- /dev/null
++++ b/server/app/Modules/Notification/Models/Feedback.php
+@@ -0,0 +1,72 @@
++<?php
++
++namespace App\Modules\Notification\Models;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class Feedback extends BaseModel
++{
++    public const STATUS_PENDING = 'pending';
++
++    public const STATUS_PROCESSING = 'processing';
++
++    public const STATUS_RESOLVED = 'resolved';
++
++    public const STATUSES = [
++        self::STATUS_PENDING => '待处理',
++        self::STATUS_PROCESSING => '处理中',
++        self::STATUS_RESOLVED => '已解决',
++    ];
++
++    protected $table = 'feedbacks';
++
++    protected $fillable = [
++        'user_id',
++        'family_id',
++        'subject',
++        'content',
++        'contact',
++        'status',
++        'admin_reply',
++        'replied_by_admin_id',
++        'replied_at',
++    ];
++
++    protected $attributes = [
++        'status' => self::STATUS_PENDING,
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'user_id' => 'integer',
++            'family_id' => 'integer',
++            'replied_by_admin_id' => 'integer',
++            'replied_at' => 'datetime',
++        ];
++    }
++
++    public function user(): BelongsTo
++    {
++        return $this->belongsTo(User::class);
++    }
++
++    public function family(): BelongsTo
++    {
++        return $this->belongsTo(Family::class);
++    }
++
++    public function repliedByAdmin(): BelongsTo
++    {
++        return $this->belongsTo(Admin::class, 'replied_by_admin_id');
++    }
++
++    public function statusLabel(): string
++    {
++        return self::STATUSES[$this->status] ?? (string) $this->status;
++    }
++}
+diff --git a/server/app/Modules/Notification/Models/Message.php b/server/app/Modules/Notification/Models/Message.php
+new file mode 100644
+index 0000000..157e4a6
+--- /dev/null
++++ b/server/app/Modules/Notification/Models/Message.php
+@@ -0,0 +1,76 @@
++<?php
++
++namespace App\Modules\Notification\Models;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++use Illuminate\Database\Eloquent\Relations\HasMany;
++
++class Message extends BaseModel
++{
++    public const TARGET_ALL = 'all';
++
++    public const TARGET_FAMILY = 'family';
++
++    public const TARGET_USER = 'user';
++
++    public const TARGETS = [
++        self::TARGET_ALL => '全部用户',
++        self::TARGET_FAMILY => '指定家庭',
++        self::TARGET_USER => '指定用户',
++    ];
++
++    protected $table = 'messages';
++
++    protected $fillable = [
++        'title',
++        'content',
++        'target_type',
++        'target_family_id',
++        'target_user_id',
++        'recipients_count',
++        'created_by_admin_id',
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'target_family_id' => 'integer',
++            'target_user_id' => 'integer',
++            'recipients_count' => 'integer',
++            'created_by_admin_id' => 'integer',
++        ];
++    }
++
++    public function targetFamily(): BelongsTo
++    {
++        return $this->belongsTo(Family::class, 'target_family_id');
++    }
++
++    public function targetUser(): BelongsTo
++    {
++        return $this->belongsTo(User::class, 'target_user_id');
++    }
++
++    public function admin(): BelongsTo
++    {
++        return $this->belongsTo(Admin::class, 'created_by_admin_id');
++    }
++
++    public function userMessages(): HasMany
++    {
++        return $this->hasMany(UserMessage::class, 'message_id');
++    }
++
++    public function targetLabel(): string
++    {
++        return match ($this->target_type) {
++            self::TARGET_FAMILY => '指定家庭：'.($this->targetFamily?->name ?? '家庭 #'.$this->target_family_id),
++            self::TARGET_USER => '指定用户：'.($this->targetUser?->name ?? '用户 #'.$this->target_user_id),
++            default => self::TARGETS[self::TARGET_ALL] ?? '全部用户',
++        };
++    }
++}
+diff --git a/server/app/Modules/Notification/Models/UserMessage.php b/server/app/Modules/Notification/Models/UserMessage.php
+new file mode 100644
+index 0000000..c03a7bd
+--- /dev/null
++++ b/server/app/Modules/Notification/Models/UserMessage.php
+@@ -0,0 +1,60 @@
++<?php
++
++namespace App\Modules\Notification\Models;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class UserMessage extends BaseModel
++{
++    protected $table = 'user_messages';
++
++    protected $fillable = [
++        'message_id',
++        'user_id',
++        'family_id',
++        'title',
++        'content',
++        'read_at',
++        'created_by_admin_id',
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'message_id' => 'integer',
++            'user_id' => 'integer',
++            'family_id' => 'integer',
++            'read_at' => 'datetime',
++            'created_by_admin_id' => 'integer',
++        ];
++    }
++
++    public function message(): BelongsTo
++    {
++        return $this->belongsTo(Message::class, 'message_id');
++    }
++
++    public function user(): BelongsTo
++    {
++        return $this->belongsTo(User::class);
++    }
++
++    public function family(): BelongsTo
++    {
++        return $this->belongsTo(Family::class);
++    }
++
++    public function admin(): BelongsTo
++    {
++        return $this->belongsTo(Admin::class, 'created_by_admin_id');
++    }
++
++    public function isRead(): bool
++    {
++        return $this->read_at !== null;
++    }
++}
+diff --git a/server/app/Modules/Notification/Services/FeedbackService.php b/server/app/Modules/Notification/Services/FeedbackService.php
+new file mode 100644
+index 0000000..6c2adb0
+--- /dev/null
++++ b/server/app/Modules/Notification/Services/FeedbackService.php
+@@ -0,0 +1,82 @@
++<?php
++
++namespace App\Modules\Notification\Services;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Services\AuditLogService;
++use App\Modules\Notification\Models\Feedback;
++use App\Support\ApiResponse;
++use App\Support\BusinessException;
++use Illuminate\Support\Facades\DB;
++
++class FeedbackService
++{
++    public static function submit(User $user, array $data): Feedback
++    {
++        $subject = trim((string) ($data['subject'] ?? ''));
++        $content = trim((string) ($data['content'] ?? ''));
++        $contact = trim((string) ($data['contact'] ?? ''));
++
++        if ($subject === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入反馈主题', 422);
++        }
++
++        if ($content === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入反馈内容', 422);
++        }
++
++        return Feedback::create([
++            'user_id' => (int) $user->id,
++            'family_id' => null,
++            'subject' => $subject,
++            'content' => $content,
++            'contact' => $contact !== '' ? $contact : null,
++            'status' => Feedback::STATUS_PENDING,
++            'admin_reply' => null,
++            'replied_by_admin_id' => null,
++            'replied_at' => null,
++        ]);
++    }
++
++    public static function reply(
++        Feedback $feedback,
++        Admin $admin,
++        string $status,
++        string $reply,
++        ?string $ip = null,
++    ): Feedback {
++        if (! array_key_exists($status, Feedback::STATUSES)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '反馈状态无效', 422);
++        }
++
++        $reply = trim($reply);
++        if ($reply === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入回复内容', 422);
++        }
++
++        return DB::transaction(function () use ($feedback, $admin, $status, $reply, $ip): Feedback {
++            $feedback->status = $status;
++            $feedback->admin_reply = $reply;
++            $feedback->replied_by_admin_id = (int) $admin->id;
++            $feedback->replied_at = now();
++            $feedback->save();
++
++            AuditLogService::recordAdmin(
++                $admin,
++                'feedback.reply_by_admin',
++                'feedback',
++                (int) $feedback->id,
++                [
++                    'feedback_id' => (int) $feedback->id,
++                    'status' => $status,
++                    'admin_reply' => $reply,
++                ],
++                $feedback->family_id !== null ? (int) $feedback->family_id : null,
++                $ip,
++            );
++
++            return $feedback->fresh(['user', 'family', 'repliedByAdmin']);
++        });
++    }
++}
+diff --git a/server/app/Modules/Notification/Services/MessageService.php b/server/app/Modules/Notification/Services/MessageService.php
+new file mode 100644
+index 0000000..7d35abe
+--- /dev/null
++++ b/server/app/Modules/Notification/Services/MessageService.php
+@@ -0,0 +1,164 @@
++<?php
++
++namespace App\Modules\Notification\Services;
++
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Family\Models\FamilyMember;
++use App\Modules\Notification\Models\Message;
++use App\Modules\Notification\Models\UserMessage;
++use App\Support\ApiResponse;
++use App\Support\BusinessException;
++use App\Support\DateHelper;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Support\Facades\DB;
++
++class MessageService
++{
++    /**
++     * 创建后台消息，并按发送对象生成 user_messages 收件记录。
++     */
++    public static function send(Admin $admin, array $data): Message
++    {
++        $title = trim((string) ($data['title'] ?? ''));
++        $content = trim((string) ($data['content'] ?? ''));
++
++        if ($title === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入消息标题', 422);
++        }
++
++        if ($content === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入消息内容', 422);
++        }
++
++        $targetType = (string) ($data['target_type'] ?? Message::TARGET_ALL);
++        if (! array_key_exists($targetType, Message::TARGETS)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '发送对象无效', 422);
++        }
++
++        $targetFamilyId = null;
++        $targetUserId = null;
++        $recipientIds = [];
++
++        if ($targetType === Message::TARGET_ALL) {
++            $recipientIds = User::query()
++                ->orderBy('id')
++                ->pluck('id')
++                ->map(fn ($id): int => (int) $id)
++                ->all();
++        } elseif ($targetType === Message::TARGET_FAMILY) {
++            $targetFamilyId = (int) ($data['target_family_id'] ?? 0);
++            $family = Family::query()->find($targetFamilyId);
++
++            if ($family === null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '所选家庭不存在', 422);
++            }
++
++            $recipientIds = FamilyMember::query()
++                ->where('family_id', $targetFamilyId)
++                ->orderBy('user_id')
++                ->pluck('user_id')
++                ->map(fn ($id): int => (int) $id)
++                ->unique()
++                ->values()
++                ->all();
++        } else {
++            $targetUserId = (int) ($data['target_user_id'] ?? 0);
++            $user = User::query()->find($targetUserId);
++
++            if ($user === null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '所选用户不存在', 422);
++            }
++
++            $recipientIds = [$targetUserId];
++        }
++
++        return DB::transaction(function () use (
++            $admin,
++            $title,
++            $content,
++            $targetType,
++            $targetFamilyId,
++            $targetUserId,
++            $recipientIds,
++        ): Message {
++            $message = Message::create([
++                'title' => $title,
++                'content' => $content,
++                'target_type' => $targetType,
++                'target_family_id' => $targetFamilyId,
++                'target_user_id' => $targetUserId,
++                'recipients_count' => count($recipientIds),
++                'created_by_admin_id' => (int) $admin->id,
++            ]);
++
++            foreach ($recipientIds as $userId) {
++                UserMessage::create([
++                    'message_id' => (int) $message->id,
++                    'user_id' => $userId,
++                    'family_id' => $targetType === Message::TARGET_FAMILY ? $targetFamilyId : null,
++                    'title' => $title,
++                    'content' => $content,
++                    'read_at' => null,
++                    'created_by_admin_id' => (int) $admin->id,
++                ]);
++            }
++
++            return $message->load(['targetFamily', 'targetUser', 'admin']);
++        });
++    }
++
++    public static function queryForUser(User $user): Builder
++    {
++        return UserMessage::query()
++            ->with(['family', 'admin'])
++            ->where('user_id', (int) $user->id)
++            ->orderByDesc('created_at')
++            ->orderByDesc('id');
++    }
++
++    public static function unreadCount(User $user): int
++    {
++        return UserMessage::query()
++            ->where('user_id', (int) $user->id)
++            ->whereNull('read_at')
++            ->count();
++    }
++
++    public static function belongsTo(UserMessage $message, User $user): bool
++    {
++        return (int) $message->user_id === (int) $user->id;
++    }
++
++    public static function markRead(UserMessage $message, User $user): UserMessage
++    {
++        if (! self::belongsTo($message, $user)) {
++            throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '无权限操作该消息', 403);
++        }
++
++        if ($message->read_at === null) {
++            $message->read_at = now();
++            $message->save();
++        }
++
++        return $message;
++    }
++
++    /**
++     * @return array<string, mixed>
++     */
++    public static function present(UserMessage $message): array
++    {
++        return [
++            'id' => (int) $message->id,
++            'message_id' => $message->message_id !== null ? (int) $message->message_id : null,
++            'family_id' => $message->family_id !== null ? (int) $message->family_id : null,
++            'title' => (string) $message->title,
++            'content' => (string) $message->content,
++            'is_read' => $message->isRead(),
++            'read_at' => DateHelper::iso($message->read_at),
++            'created_at' => DateHelper::iso($message->created_at),
++        ];
++    }
++}
+diff --git a/server/app/Modules/Portal/Http/Controllers/FeedbackController.php b/server/app/Modules/Portal/Http/Controllers/FeedbackController.php
+new file mode 100644
+index 0000000..86c562d
+--- /dev/null
++++ b/server/app/Modules/Portal/Http/Controllers/FeedbackController.php
+@@ -0,0 +1,40 @@
++<?php
++
++namespace App\Modules\Portal\Http\Controllers;
++
++use App\Http\Controllers\Controller;
++use App\Modules\Notification\Models\Feedback;
++use App\Modules\Notification\Services\FeedbackService;
++use App\Modules\Portal\Http\Requests\StoreFeedbackRequest;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Auth;
++use Illuminate\View\View;
++
++class FeedbackController extends Controller
++{
++    public function index(Request $request): View
++    {
++        $user = Auth::guard('web')->user();
++        $feedbacks = Feedback::query()
++            ->with('repliedByAdmin')
++            ->where('user_id', (int) $user->id)
++            ->orderByDesc('id')
++            ->paginate(10)
++            ->withQueryString();
++
++        return view('portal.feedback.index', [
++            'feedbacks' => $feedbacks,
++        ]);
++    }
++
++    public function store(StoreFeedbackRequest $request): RedirectResponse
++    {
++        $user = Auth::guard('web')->user();
++        FeedbackService::submit($user, $request->validated());
++
++        return redirect()
++            ->route('portal.feedback.index')
++            ->with('success', '反馈已提交，我们会尽快处理');
++    }
++}
+diff --git a/server/app/Modules/Portal/Http/Controllers/MessageController.php b/server/app/Modules/Portal/Http/Controllers/MessageController.php
+new file mode 100644
+index 0000000..4a58d74
+--- /dev/null
++++ b/server/app/Modules/Portal/Http/Controllers/MessageController.php
+@@ -0,0 +1,58 @@
++<?php
++
++namespace App\Modules\Portal\Http\Controllers;
++
++use App\Http\Controllers\Controller;
++use App\Modules\Notification\Models\UserMessage;
++use App\Modules\Notification\Services\MessageService;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\Http\Request;
++use Illuminate\Support\Facades\Auth;
++use Illuminate\View\View;
++
++class MessageController extends Controller
++{
++    public function index(Request $request): View
++    {
++        $user = Auth::guard('web')->user();
++        $messages = MessageService::queryForUser($user)
++            ->paginate(15)
++            ->withQueryString();
++
++        return view('portal.messages.index', [
++            'messages' => $messages,
++            'unreadCount' => MessageService::unreadCount($user),
++        ]);
++    }
++
++    public function show(Request $request, UserMessage $message): View
++    {
++        $user = Auth::guard('web')->user();
++
++        if (! MessageService::belongsTo($message, $user)) {
++            abort(403, '无权限查看该消息');
++        }
++
++        MessageService::markRead($message, $user);
++        $message->load(['family', 'admin']);
++
++        return view('portal.messages.show', [
++            'message' => $message,
++        ]);
++    }
++
++    public function read(Request $request, UserMessage $message): RedirectResponse
++    {
++        $user = Auth::guard('web')->user();
++
++        if (! MessageService::belongsTo($message, $user)) {
++            abort(403, '无权限操作该消息');
++        }
++
++        MessageService::markRead($message, $user);
++
++        return redirect()
++            ->route('portal.messages.index')
++            ->with('success', '消息已标记为已读');
++    }
++}
+diff --git a/server/app/Modules/Portal/Http/Requests/StoreFeedbackRequest.php b/server/app/Modules/Portal/Http/Requests/StoreFeedbackRequest.php
+new file mode 100644
+index 0000000..03f6336
+--- /dev/null
++++ b/server/app/Modules/Portal/Http/Requests/StoreFeedbackRequest.php
+@@ -0,0 +1,36 @@
++<?php
++
++namespace App\Modules\Portal\Http\Requests;
++
++use Illuminate\Foundation\Http\FormRequest;
++
++class StoreFeedbackRequest extends FormRequest
++{
++    public function authorize(): bool
++    {
++        return $this->user() !== null;
++    }
++
++    public function rules(): array
++    {
++        return [
++            'subject' => ['required', 'string', 'max:100'],
++            'content' => ['required', 'string', 'max:2000'],
++            'contact' => ['nullable', 'string', 'max:100'],
++        ];
++    }
++
++    public function messages(): array
++    {
++        return [
++            'subject.required' => '请输入反馈主题',
++            'subject.string' => '反馈主题格式不正确',
++            'subject.max' => '反馈主题不能超过 100 个字符',
++            'content.required' => '请输入反馈内容',
++            'content.string' => '反馈内容格式不正确',
++            'content.max' => '反馈内容不能超过 2000 个字符',
++            'contact.string' => '联系方式格式不正确',
++            'contact.max' => '联系方式不能超过 100 个字符',
++        ];
++    }
++}
+diff --git a/server/app/Providers/AppServiceProvider.php b/server/app/Providers/AppServiceProvider.php
+index 234af68..924bce8 100644
+--- a/server/app/Providers/AppServiceProvider.php
++++ b/server/app/Providers/AppServiceProvider.php
+@@ -10,6 +10,7 @@
+ use App\Modules\Family\Services\FamilyService;
+ use App\Modules\Ledger\Models\Transaction;
+ use App\Modules\Ledger\Policies\TransactionPolicy;
++use App\Modules\Notification\Services\MessageService;
+ use App\Support\FamilyAccess;
+ use Filament\Facades\Filament;
+ use Illuminate\Auth\Events\Login;
+@@ -84,6 +85,7 @@ public function boot(): void
+                 'portalFamilies' => $families,
+                 'portalFamily' => $currentFamily,
+                 'portalRole' => $role,
++                'portalUnreadMessages' => $user !== null ? MessageService::unreadCount($user) : 0,
+             ]);
+         });
+     }
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index 3ab2eb0..3ac4b51 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -25,6 +25,8 @@ class AdminPermissions
+     public const VIEW_ANNOUNCEMENTS = 'announcements.view';
+     public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
+     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
++    public const MANAGE_MESSAGES = 'messages.manage';
++    public const MANAGE_FEEDBACKS = 'feedbacks.manage';
+ 
+     /**
+      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+@@ -50,6 +52,8 @@ class AdminPermissions
+             self::VIEW_ANNOUNCEMENTS,
+             self::MANAGE_ANNOUNCEMENTS,
+             self::VIEW_AUDIT_LOGS,
++            self::MANAGE_MESSAGES,
++            self::MANAGE_FEEDBACKS,
+         ],
+         Admin::ROLE_FINANCE => [
+             self::DASHBOARD,
+diff --git a/server/app/Support/Labels.php b/server/app/Support/Labels.php
+index 5246439..e574aaa 100644
+--- a/server/app/Support/Labels.php
++++ b/server/app/Support/Labels.php
+@@ -42,6 +42,12 @@ class Labels
+         'published' => '已发布',
+     ];
+ 
++    public const FEEDBACK_STATUSES = [
++        'pending' => '待处理',
++        'processing' => '处理中',
++        'resolved' => '已解决',
++    ];
++
+     public static function transactionType(?string $type): string
+     {
+         return self::TRANSACTION_TYPES[$type] ?? (string) $type;
+@@ -71,4 +77,9 @@ public static function announcementStatus(?string $status): string
+     {
+         return self::ANNOUNCEMENT_STATUSES[$status] ?? (string) $status;
+     }
++
++    public static function feedbackStatus(?string $status): string
++    {
++        return self::FEEDBACK_STATUSES[$status] ?? (string) $status;
++    }
+ }
+diff --git a/server/database/migrations/2026_12_22_000003_create_messages_user_messages_and_feedbacks_tables.php b/server/database/migrations/2026_12_22_000003_create_messages_user_messages_and_feedbacks_tables.php
+new file mode 100644
+index 0000000..86a8246
+--- /dev/null
++++ b/server/database/migrations/2026_12_22_000003_create_messages_user_messages_and_feedbacks_tables.php
+@@ -0,0 +1,64 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::create('messages', function (Blueprint $table) {
++            $table->id();
++            $table->string('title', 100);
++            $table->text('content');
++            $table->string('target_type', 20)->default('all');
++            $table->foreignId('target_family_id')->nullable()->constrained('families')->nullOnDelete();
++            $table->foreignId('target_user_id')->nullable()->constrained('users')->nullOnDelete();
++            $table->unsignedInteger('recipients_count')->default(0);
++            $table->foreignId('created_by_admin_id')->nullable()->constrained('admins')->nullOnDelete();
++            $table->timestamps();
++
++            $table->index(['target_type', 'created_at']);
++        });
++
++        Schema::create('user_messages', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('message_id')->nullable()->constrained('messages')->nullOnDelete();
++            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
++            $table->foreignId('family_id')->nullable()->constrained('families')->nullOnDelete();
++            $table->string('title', 100);
++            $table->text('content');
++            $table->timestamp('read_at')->nullable();
++            $table->foreignId('created_by_admin_id')->nullable()->constrained('admins')->nullOnDelete();
++            $table->timestamps();
++
++            $table->index(['user_id', 'read_at']);
++            $table->index(['user_id', 'created_at']);
++        });
++
++        Schema::create('feedbacks', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
++            $table->foreignId('family_id')->nullable()->constrained('families')->nullOnDelete();
++            $table->string('subject', 100);
++            $table->text('content');
++            $table->string('contact', 100)->nullable();
++            $table->string('status', 20)->default('pending');
++            $table->text('admin_reply')->nullable();
++            $table->foreignId('replied_by_admin_id')->nullable()->constrained('admins')->nullOnDelete();
++            $table->timestamp('replied_at')->nullable();
++            $table->timestamps();
++
++            $table->index(['status', 'created_at']);
++            $table->index(['user_id', 'created_at']);
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('feedbacks');
++        Schema::dropIfExists('user_messages');
++        Schema::dropIfExists('messages');
++    }
++};
+diff --git a/server/resources/views/layouts/portal.blade.php b/server/resources/views/layouts/portal.blade.php
+index d3d6956..eb31c2b 100644
+--- a/server/resources/views/layouts/portal.blade.php
++++ b/server/resources/views/layouts/portal.blade.php
+@@ -51,6 +51,15 @@
+             @endif
+             <a class="{{ request()->routeIs('portal.announcements.*') ? 'active' : '' }}"
+                href="{{ route('portal.announcements.index') }}">公告</a>
++            <a class="{{ request()->routeIs('portal.messages.*') ? 'active' : '' }}"
++               href="{{ route('portal.messages.index') }}">
++                消息
++                @if (($portalUnreadMessages ?? 0) > 0)
++                    <span class="tag tag-strong">{{ $portalUnreadMessages }}</span>
++                @endif
++            </a>
++            <a class="{{ request()->routeIs('portal.feedback.*') ? 'active' : '' }}"
++               href="{{ route('portal.feedback.index') }}">反馈</a>
+             <a class="{{ request()->routeIs('portal.profile') ? 'active' : '' }}"
+                href="{{ route('portal.profile') }}">个人资料</a>
+         </nav>
+diff --git a/server/resources/views/portal/feedback/index.blade.php b/server/resources/views/portal/feedback/index.blade.php
+new file mode 100644
+index 0000000..e11fd27
+--- /dev/null
++++ b/server/resources/views/portal/feedback/index.blade.php
+@@ -0,0 +1,76 @@
++@extends('layouts.portal')
++
++@section('title', '意见反馈')
++
++@section('content')
++<div class="page-head">
++    <div>
++        <h1 class="page-title">意见反馈</h1>
++        <p class="page-desc">提交问题或建议，并在这里查看处理状态与管理员回复。</p>
++    </div>
++</div>
++
++<div class="card">
++    <h2 class="section-title">提交反馈</h2>
++    <form method="POST" action="{{ route('portal.feedback.store') }}">
++        @csrf
++        <div class="stack">
++            <div class="field">
++                <label for="feedback-subject">主题</label>
++                <input id="feedback-subject" type="text" name="subject" value="{{ old('subject') }}" required maxlength="100" placeholder="请简要描述反馈主题">
++            </div>
++            <div class="field">
++                <label for="feedback-content">反馈内容</label>
++                <textarea id="feedback-content" name="content" rows="6" required maxlength="2000" placeholder="请详细描述遇到的问题或建议">{{ old('content') }}</textarea>
++            </div>
++            <div class="field">
++                <label for="feedback-contact">联系方式（可选）</label>
++                <input id="feedback-contact" type="text" name="contact" value="{{ old('contact') }}" maxlength="100" placeholder="邮箱、手机号或微信号">
++            </div>
++        </div>
++        <div class="form-actions">
++            <button type="submit" class="btn btn-primary">提交反馈</button>
++        </div>
++    </form>
++</div>
++
++<h2 class="section-title" style="margin-top: 24px;">我的反馈</h2>
++
++@if ($feedbacks->isEmpty())
++    <div class="card">
++        <div class="empty">暂无反馈记录。</div>
++    </div>
++@else
++    @foreach ($feedbacks as $feedback)
++        <div class="card" style="margin-bottom: 12px;">
++            <div class="announcement-item-head">
++                <strong>{{ $feedback->subject }}</strong>
++                <span class="tag {{ $feedback->status === \App\Modules\Notification\Models\Feedback::STATUS_RESOLVED ? 'tag-strong' : '' }}">
++                    {{ \App\Support\Labels::feedbackStatus($feedback->status) }}
++                </span>
++                <span class="muted small">{{ $feedback->created_at?->format('Y-m-d H:i') }}</span>
++            </div>
++            <div style="white-space: pre-wrap; margin-top: 8px;">{{ $feedback->content }}</div>
++            @if ($feedback->contact)
++                <div class="muted small" style="margin-top: 6px;">联系方式：{{ $feedback->contact }}</div>
++            @endif
++            @if ($feedback->admin_reply !== null && $feedback->admin_reply !== '')
++                <div class="alert" style="margin-top: 12px;">
++                    <strong>管理员回复</strong>
++                    <div style="white-space: pre-wrap; margin-top: 6px;">{{ $feedback->admin_reply }}</div>
++                    <div class="muted small" style="margin-top: 6px;">
++                        回复时间：{{ $feedback->replied_at?->format('Y-m-d H:i') }}
++                        @if ($feedback->repliedByAdmin)
++                            · {{ $feedback->repliedByAdmin->name }}
++                        @endif
++                    </div>
++                </div>
++            @else
++                <div class="muted small" style="margin-top: 8px;">暂未回复</div>
++            @endif
++        </div>
++    @endforeach
++
++    {!! $feedbacks->links('partials.pagination') !!}
++@endif
++@endsection
+diff --git a/server/resources/views/portal/messages/index.blade.php b/server/resources/views/portal/messages/index.blade.php
+new file mode 100644
+index 0000000..53d7d88
+--- /dev/null
++++ b/server/resources/views/portal/messages/index.blade.php
+@@ -0,0 +1,53 @@
++@extends('layouts.portal')
++
++@section('title', '消息中心')
++
++@section('content')
++<div class="page-head">
++    <div>
++        <h1 class="page-title">消息中心</h1>
++        <p class="page-desc">共 {{ $messages->total() }} 条消息，未读 {{ $unreadCount }} 条。</p>
++    </div>
++</div>
++
++@if ($messages->isEmpty())
++    <div class="card">
++        <div class="empty">暂无消息。</div>
++    </div>
++@else
++    <div class="card">
++        <div class="announcement-list">
++            @foreach ($messages as $message)
++                <div class="announcement-item" style="display: block;">
++                    <div class="announcement-item-main">
++                        <div class="announcement-item-head">
++                            <a href="{{ route('portal.messages.show', ['message' => $message->id]) }}">
++                                <strong>{{ $message->title }}</strong>
++                            </a>
++                            <span class="tag {{ $message->read_at === null ? 'tag-strong' : '' }}">
++                                {{ $message->read_at === null ? '未读' : '已读' }}
++                            </span>
++                            @if ($message->family)
++                                <span class="tag">{{ $message->family->name }}</span>
++                            @endif
++                        </div>
++                        <div class="muted small">{{ \Illuminate\Support\Str::limit($message->content, 100) }}</div>
++                        <div class="muted small">{{ $message->created_at?->format('Y-m-d H:i') }}</div>
++                    </div>
++                    <div style="margin-top: 8px; display: flex; align-items: center; gap: 8px;">
++                        <a class="btn btn-sm btn-outline" href="{{ route('portal.messages.show', ['message' => $message->id]) }}">查看详情</a>
++                        @if ($message->read_at === null)
++                            <form method="POST" action="{{ route('portal.messages.read', ['message' => $message->id]) }}">
++                                @csrf
++                                <button type="submit" class="btn btn-sm btn-ghost">标记已读</button>
++                            </form>
++                        @endif
++                    </div>
++                </div>
++            @endforeach
++        </div>
++    </div>
++
++    {!! $messages->links('partials.pagination') !!}
++@endif
++@endsection
+diff --git a/server/resources/views/portal/messages/show.blade.php b/server/resources/views/portal/messages/show.blade.php
+new file mode 100644
+index 0000000..04f6e22
+--- /dev/null
++++ b/server/resources/views/portal/messages/show.blade.php
+@@ -0,0 +1,25 @@
++@extends('layouts.portal')
++
++@section('title', $message->title)
++
++@section('content')
++<div class="page-head">
++    <div>
++        <h1 class="page-title">{{ $message->title }}</h1>
++        <p class="page-desc">
++            <span class="tag">已读</span>
++            @if ($message->family)
++                <span class="tag">{{ $message->family->name }}</span>
++            @endif
++            <span class="muted small" style="margin-left: 8px;">
++                发送时间：{{ $message->created_at?->format('Y-m-d H:i') }}
++            </span>
++        </p>
++    </div>
++    <a class="btn btn-outline" href="{{ route('portal.messages.index') }}">返回消息列表</a>
++</div>
++
++<div class="card">
++    <div style="white-space: pre-wrap; line-height: 1.7;">{{ $message->content }}</div>
++</div>
++@endsection
+diff --git a/server/routes/api.php b/server/routes/api.php
+index 52c2c44..338ad2b 100644
+--- a/server/routes/api.php
++++ b/server/routes/api.php
+@@ -11,6 +11,7 @@
+ use App\Modules\Ledger\Http\Controllers\TransactionController;
+ use App\Modules\Ledger\Http\Controllers\UploadController;
+ use App\Modules\Notification\Http\Controllers\AnnouncementController;
++use App\Modules\Notification\Http\Controllers\MessageController;
+ use App\Modules\Report\Http\Controllers\ReportController;
+ use App\Support\ApiResponse;
+ use Illuminate\Support\Facades\Route;
+@@ -80,5 +81,9 @@
+         // 系统公告
+         Route::get('/announcements', [AnnouncementController::class, 'index']);
+         Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
++
++        // 站内消息
++        Route::get('/messages', [MessageController::class, 'index']);
++        Route::post('/messages/{message}/read', [MessageController::class, 'markRead']);
+     });
+ });
+diff --git a/server/routes/web.php b/server/routes/web.php
+index b45030c..1f3fa64 100644
+--- a/server/routes/web.php
++++ b/server/routes/web.php
+@@ -7,7 +7,9 @@
+ use App\Modules\Portal\Http\Controllers\CategoryController as PortalCategoryController;
+ use App\Modules\Portal\Http\Controllers\DashboardController as PortalDashboardController;
+ use App\Modules\Portal\Http\Controllers\FamilyController as PortalFamilyController;
++use App\Modules\Portal\Http\Controllers\FeedbackController as PortalFeedbackController;
+ use App\Modules\Portal\Http\Controllers\MemberController as PortalMemberController;
++use App\Modules\Portal\Http\Controllers\MessageController as PortalMessageController;
+ use App\Modules\Portal\Http\Controllers\ProfileController as PortalProfileController;
+ use App\Modules\Portal\Http\Controllers\ReportController as PortalReportController;
+ use App\Modules\Portal\Http\Controllers\TransactionController as PortalTransactionController;
+@@ -42,6 +44,13 @@
+         Route::get('/announcements', [PortalAnnouncementController::class, 'index'])->name('announcements.index');
+         Route::get('/announcements/{announcement}', [PortalAnnouncementController::class, 'show'])->name('announcements.show');
+ 
++        Route::get('/messages', [PortalMessageController::class, 'index'])->name('messages.index');
++        Route::get('/messages/{message}', [PortalMessageController::class, 'show'])->name('messages.show');
++        Route::post('/messages/{message}/read', [PortalMessageController::class, 'read'])->name('messages.read');
++
++        Route::get('/feedback', [PortalFeedbackController::class, 'index'])->name('feedback.index');
++        Route::post('/feedback', [PortalFeedbackController::class, 'store'])->name('feedback.store');
++
+         Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
+             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
+ 
+diff --git a/server/tests/Feature/MessageFeedbackTest.php b/server/tests/Feature/MessageFeedbackTest.php
+new file mode 100644
+index 0000000..5abdf35
+--- /dev/null
++++ b/server/tests/Feature/MessageFeedbackTest.php
+@@ -0,0 +1,537 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Resources\FeedbackResource;
++use App\Filament\Resources\FeedbackResource\Pages\ListFeedbacks;
++use App\Filament\Resources\FeedbackResource\Pages\ViewFeedback;
++use App\Filament\Resources\MessageResource;
++use App\Filament\Resources\MessageResource\Pages\CreateMessage;
++use App\Filament\Resources\MessageResource\Pages\ListMessages;
++use App\Filament\Resources\MessageResource\Pages\ViewMessage;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Notification\Models\Feedback;
++use App\Modules\Notification\Models\Message;
++use App\Modules\Notification\Models\UserMessage;
++use App\Modules\Notification\Services\FeedbackService;
++use App\Modules\Notification\Services\MessageService;
++use App\Support\AdminPermissions;
++use Filament\Facades\Filament;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Laravel\Sanctum\Sanctum;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class MessageFeedbackTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'msg'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "message-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function makeUser(string $name, string $email): User
++    {
++        return User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => 'secret123',
++        ]);
++    }
++
++    public function test_admin_can_send_messages_to_all_family_and_specific_user(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'send');
++        $user1 = $this->makeUser('用户甲', 'msg-u1@example.com');
++        $user2 = $this->makeUser('用户乙', 'msg-u2@example.com');
++        $user3 = $this->makeUser('用户丙', 'msg-u3@example.com');
++        $family = $this->createFamilyAs($user1, '消息家庭');
++        $this->addMember($family, $user2, 'member');
++
++        $this->actingAs($admin, 'admin');
++
++        // 全部用户
++        Livewire::test(CreateMessage::class)
++            ->fillForm([
++                'title' => '全员通知',
++                'content' => '这是一条全员消息',
++                'target_type' => Message::TARGET_ALL,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $allMessage = Message::query()->where('title', '全员通知')->firstOrFail();
++        $this->assertSame(Message::TARGET_ALL, $allMessage->target_type);
++        $this->assertSame(3, $allMessage->recipients_count);
++        $this->assertSame($admin->id, $allMessage->created_by_admin_id);
++        $this->assertSame(3, UserMessage::query()->where('message_id', $allMessage->id)->count());
++        $this->assertDatabaseHas('user_messages', [
++            'message_id' => $allMessage->id,
++            'user_id' => $user3->id,
++            'family_id' => null,
++            'title' => '全员通知',
++            'content' => '这是一条全员消息',
++            'created_by_admin_id' => $admin->id,
++            'read_at' => null,
++        ]);
++
++        // 指定家庭
++        Livewire::test(CreateMessage::class)
++            ->fillForm([
++                'title' => '家庭通知',
++                'content' => '这是一条家庭消息',
++                'target_type' => Message::TARGET_FAMILY,
++                'target_family_id' => $family->id,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $familyMessage = Message::query()->where('title', '家庭通知')->firstOrFail();
++        $this->assertSame(Message::TARGET_FAMILY, $familyMessage->target_type);
++        $this->assertSame($family->id, $familyMessage->target_family_id);
++        $this->assertSame(2, $familyMessage->recipients_count);
++        $this->assertSame(2, UserMessage::query()->where('message_id', $familyMessage->id)->count());
++        $this->assertDatabaseHas('user_messages', [
++            'message_id' => $familyMessage->id,
++            'user_id' => $user1->id,
++            'family_id' => $family->id,
++        ]);
++        $this->assertDatabaseHas('user_messages', [
++            'message_id' => $familyMessage->id,
++            'user_id' => $user2->id,
++            'family_id' => $family->id,
++        ]);
++        $this->assertDatabaseMissing('user_messages', [
++            'message_id' => $familyMessage->id,
++            'user_id' => $user3->id,
++        ]);
++
++        // 指定用户
++        Livewire::test(CreateMessage::class)
++            ->fillForm([
++                'title' => '个人通知',
++                'content' => '这是一条个人消息',
++                'target_type' => Message::TARGET_USER,
++                'target_user_id' => $user3->id,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $userMessageBatch = Message::query()->where('title', '个人通知')->firstOrFail();
++        $this->assertSame(Message::TARGET_USER, $userMessageBatch->target_type);
++        $this->assertSame($user3->id, $userMessageBatch->target_user_id);
++        $this->assertSame(1, $userMessageBatch->recipients_count);
++        $this->assertDatabaseHas('user_messages', [
++            'message_id' => $userMessageBatch->id,
++            'user_id' => $user3->id,
++            'family_id' => null,
++        ]);
++
++        // 必填与存在性校验中文提示
++        Livewire::test(CreateMessage::class)
++            ->fillForm([
++                'title' => '',
++                'content' => '',
++                'target_type' => Message::TARGET_FAMILY,
++                'target_family_id' => 999999,
++            ])
++            ->call('create')
++            ->assertHasFormErrors([
++                'title' => '请输入消息标题',
++                'content' => '请输入消息内容',
++                'target_family_id' => '所选家庭不存在',
++            ]);
++
++        // 列表统计与只读详情
++        $firstRecipient = UserMessage::query()->where('message_id', $allMessage->id)->firstOrFail();
++        $firstRecipient->update(['read_at' => now()]);
++
++        Livewire::test(ListMessages::class)
++            ->assertCanSeeTableRecords([$allMessage, $familyMessage, $userMessageBatch])
++            ->assertSee('全员通知')
++            ->assertSee('接收人数');
++
++        $row = MessageResource::getEloquentQuery()->findOrFail($allMessage->id);
++        $this->assertSame(1, (int) $row->read_count);
++
++        $this->get("/admin/messages/{$allMessage->id}")
++            ->assertOk()
++            ->assertSee('全员通知')
++            ->assertSee('这是一条全员消息')
++            ->assertSee('接收用户与已读状态')
++            ->assertDontSee('保存修改');
++
++        $this->assertFalse(MessageResource::canEdit($allMessage));
++        $this->assertFalse(MessageResource::canDelete($allMessage));
++        $this->get("/admin/messages/{$allMessage->id}/edit")->assertNotFound();
++    }
++
++    public function test_portal_message_center_only_shows_own_messages_and_mark_read(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'portal');
++        $user1 = $this->makeUser('甲用户', 'portal-msg-u1@example.com');
++        $user2 = $this->makeUser('乙用户', 'portal-msg-u2@example.com');
++
++        MessageService::send($admin, [
++            'title' => '消息A',
++            'content' => '甲用户的第一条消息',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user1->id,
++        ]);
++        MessageService::send($admin, [
++            'title' => '消息B',
++            'content' => '甲用户的第二条消息',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user1->id,
++        ]);
++        MessageService::send($admin, [
++            'title' => '给乙用户的消息',
++            'content' => '乙用户专属内容',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user2->id,
++        ]);
++
++        $msgA = UserMessage::query()->where('title', '消息A')->firstOrFail();
++        $msgB = UserMessage::query()->where('title', '消息B')->firstOrFail();
++        $msgOther = UserMessage::query()->where('title', '给乙用户的消息')->firstOrFail();
++
++        $this->actingAs($user1, 'web');
++
++        $this->get('/portal/messages')
++            ->assertOk()
++            ->assertSee('消息中心')
++            ->assertSee('消息A')
++            ->assertSee('消息B')
++            ->assertSee('未读 2 条')
++            ->assertDontSee('给乙用户的消息');
++
++        // 不能查看/标记他人的消息
++        $this->get("/portal/messages/{$msgOther->id}")->assertForbidden();
++        $this->post("/portal/messages/{$msgOther->id}/read")->assertForbidden();
++        $this->assertNull($msgOther->fresh()->read_at);
++
++        // 查看详情自动标记已读
++        $this->get("/portal/messages/{$msgA->id}")
++            ->assertOk()
++            ->assertSee('消息A')
++            ->assertSee('甲用户的第一条消息');
++        $this->assertNotNull($msgA->fresh()->read_at);
++
++        // 显式标记已读
++        $this->post("/portal/messages/{$msgB->id}/read")
++            ->assertRedirect(route('portal.messages.index'))
++            ->assertSessionHas('success', '消息已标记为已读');
++        $this->assertNotNull($msgB->fresh()->read_at);
++
++        $this->get('/portal/messages')
++            ->assertOk()
++            ->assertSee('未读 0 条');
++    }
++
++    public function test_api_messages_pagination_unread_count_and_mark_read(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'api');
++        $user1 = $this->makeUser('接口用户一', 'api-msg-u1@example.com');
++        $user2 = $this->makeUser('接口用户二', 'api-msg-u2@example.com');
++
++        MessageService::send($admin, [
++            'title' => '接口消息A',
++            'content' => '接口第一条内容',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user1->id,
++        ]);
++        MessageService::send($admin, [
++            'title' => '接口消息B',
++            'content' => '接口第二条内容',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user1->id,
++        ]);
++        MessageService::send($admin, [
++            'title' => '接口他人消息',
++            'content' => '他人内容',
++            'target_type' => Message::TARGET_USER,
++            'target_user_id' => $user2->id,
++        ]);
++
++        $user1Messages = UserMessage::query()->where('user_id', $user1->id)->orderBy('id')->get();
++        $otherMessage = UserMessage::query()->where('user_id', $user2->id)->firstOrFail();
++
++        Sanctum::actingAs($user1);
++
++        $page1 = $this->getJson('/api/v1/messages?per_page=1&page=1')
++            ->assertOk()
++            ->assertJsonPath('code', 0)
++            ->assertJsonPath('data.unread_count', 2)
++            ->assertJsonPath('data.total', 2)
++            ->assertJsonPath('data.current_page', 1)
++            ->assertJsonPath('data.per_page', 1)
++            ->assertJsonPath('data.last_page', 2)
++            ->assertJsonCount(1, 'data.items')
++            ->assertJsonPath('data.items.0.title', '接口消息B')
++            ->assertJsonPath('data.items.0.is_read', false);
++
++        $this->getJson('/api/v1/messages?per_page=1&page=2')
++            ->assertOk()
++            ->assertJsonPath('data.items.0.title', '接口消息A')
++            ->assertJsonPath('data.unread_count', 2);
++
++        // 标记自己的消息已读
++        $this->postJson("/api/v1/messages/{$user1Messages[0]->id}/read")
++            ->assertOk()
++            ->assertJsonPath('code', 0)
++            ->assertJsonPath('data.id', $user1Messages[0]->id)
++            ->assertJsonPath('data.is_read', true);
++        $this->assertNotNull($user1Messages[0]->fresh()->read_at);
++
++        $this->getJson('/api/v1/messages')
++            ->assertOk()
++            ->assertJsonPath('data.unread_count', 1);
++
++        // 不能标记他人消息
++        $this->postJson("/api/v1/messages/{$otherMessage->id}/read")
++            ->assertStatus(403)
++            ->assertJsonPath('code', 30001)
++            ->assertJsonPath('message', '无权限操作该消息');
++        $this->assertNull($otherMessage->fresh()->read_at);
++
++        $this->app['auth']->forgetGuards();
++        $this->getJson('/api/v1/messages')
++            ->assertStatus(401)
++            ->assertJsonPath('code', 10003);
++    }
++
++    public function test_portal_feedback_submission_and_admin_reply_with_audit_log(): void
++    {
++        $user1 = $this->makeUser('反馈用户一', 'feedback-u1@example.com');
++        $user2 = $this->makeUser('反馈用户二', 'feedback-u2@example.com');
++        $operator = $this->makeAdmin(Admin::ROLE_OPERATOR, 'feedback');
++
++        $this->actingAs($user1, 'web');
++
++        $this->get('/portal/feedback')
++            ->assertOk()
++            ->assertSee('意见反馈');
++
++        $this->post('/portal/feedback', [
++            'subject' => '记账问题',
++            'content' => '保存流水时提示错误',
++            'contact' => 'wx-feedback-1',
++        ])
++            ->assertRedirect(route('portal.feedback.index'))
++            ->assertSessionHas('success', '反馈已提交，我们会尽快处理');
++
++        $feedback = Feedback::query()->where('user_id', $user1->id)->firstOrFail();
++        $this->assertSame('记账问题', $feedback->subject);
++        $this->assertSame('保存流水时提示错误', $feedback->content);
++        $this->assertSame('wx-feedback-1', $feedback->contact);
++        $this->assertSame(Feedback::STATUS_PENDING, $feedback->status);
++        $this->assertNull($feedback->admin_reply);
++
++        FeedbackService::submit($user2, [
++            'subject' => '乙用户的反馈',
++            'content' => '不应展示给甲用户',
++            'contact' => null,
++        ]);
++
++        $this->get('/portal/feedback')
++            ->assertOk()
++            ->assertSee('记账问题')
++            ->assertSee('保存流水时提示错误')
++            ->assertSee('待处理')
++            ->assertSee('暂未回复')
++            ->assertDontSee('乙用户的反馈');
++
++        // 校验错误中文提示
++        $this->from('/portal/feedback')
++            ->post('/portal/feedback', ['subject' => '', 'content' => ''])
++            ->assertRedirect('/portal/feedback')
++            ->assertSessionHasErrors([
++                'subject' => '请输入反馈主题',
++                'content' => '请输入反馈内容',
++            ]);
++
++        $this->actingAs($operator, 'admin');
++
++        $this->get('/admin/feedbacks')
++            ->assertOk()
++            ->assertSee('反馈管理')
++            ->assertSee('记账问题')
++            ->assertSee('乙用户的反馈');
++
++        Livewire::test(ListFeedbacks::class)
++            ->filterTable('status', Feedback::STATUS_PENDING)
++            ->assertCanSeeTableRecords([$feedback])
++            ->callTableAction('reply', $feedback, data: [
++                'status' => Feedback::STATUS_RESOLVED,
++                'admin_reply' => '已修复，请重新尝试',
++            ])
++            ->assertNotified('反馈已回复');
++
++        $feedback->refresh();
++        $this->assertSame(Feedback::STATUS_RESOLVED, $feedback->status);
++        $this->assertSame('已修复，请重新尝试', $feedback->admin_reply);
++        $this->assertSame($operator->id, $feedback->replied_by_admin_id);
++        $this->assertNotNull($feedback->replied_at);
++
++        $this->assertDatabaseHas('audit_logs', [
++            'admin_id' => $operator->id,
++            'user_id' => null,
++            'family_id' => null,
++            'action' => 'feedback.reply_by_admin',
++            'target_type' => 'feedback',
++            'target_id' => $feedback->id,
++        ]);
++        $log = \App\Modules\Family\Models\AuditLog::query()
++            ->where('action', 'feedback.reply_by_admin')
++            ->firstOrFail();
++        $this->assertSame(Feedback::STATUS_RESOLVED, $log->changes['status']);
++        $this->assertSame('已修复，请重新尝试', $log->changes['admin_reply']);
++
++        Livewire::test(ListFeedbacks::class)
++            ->filterTable('status', Feedback::STATUS_RESOLVED)
++            ->assertCanSeeTableRecords([$feedback]);
++
++        $this->get("/admin/feedbacks/{$feedback->id}")
++            ->assertOk()
++            ->assertSee('反馈信息')
++            ->assertSee('记账问题')
++            ->assertSee('已修复，请重新尝试')
++            ->assertSee($operator->name);
++
++        Livewire::test(ViewFeedback::class, ['record' => $feedback->getRouteKey()])
++            ->assertOk()
++            ->assertActionVisible('reply')
++            ->callAction('reply', data: [
++                'status' => Feedback::STATUS_PROCESSING,
++                'admin_reply' => '已收到，正在继续处理',
++            ])
++            ->assertNotified('反馈已回复');
++
++        $feedback->refresh();
++        $this->assertSame(Feedback::STATUS_PROCESSING, $feedback->status);
++        $this->assertSame('已收到，正在继续处理', $feedback->admin_reply);
++
++        $this->assertFalse(FeedbackResource::canEdit($feedback));
++        $this->assertFalse(FeedbackResource::canDelete($feedback));
++        $this->get("/admin/feedbacks/{$feedback->id}/edit")->assertNotFound();
++
++        // 用户可在门户看到状态和管理员回复
++        $this->flushSession();
++        $this->app['auth']->forgetGuards();
++        $this->actingAs($user1, 'web');
++
++        $this->get('/portal/feedback')
++            ->assertOk()
++            ->assertSee('处理中')
++            ->assertSee('已收到，正在继续处理')
++            ->assertDontSee('乙用户的反馈');
++    }
++
++    public function test_message_and_feedback_permission_matrix_and_non_admin_blocked(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'perm-super');
++        $user = $this->makeUser('权限反馈用户', 'perm-feedback-user@example.com');
++        $feedback = FeedbackService::submit($user, [
++            'subject' => '权限测试反馈',
++            'content' => '权限测试内容',
++        ]);
++
++        $this->actingAs($super, 'admin');
++
++        $messageComponent = Livewire::test(CreateMessage::class)
++            ->fillForm([
++                'title' => '权限测试消息',
++                'content' => '权限测试内容',
++                'target_type' => Message::TARGET_USER,
++                'target_user_id' => $user->id,
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++        $message = Message::query()->where('title', '权限测试消息')->firstOrFail();
++
++        foreach ([Admin::ROLE_SUPER_ADMIN, Admin::ROLE_OPERATOR] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'perm-allowed-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->get('/admin/messages')->assertOk();
++            $this->get('/admin/messages/create')->assertOk();
++            $this->get("/admin/messages/{$message->id}")->assertOk();
++            $this->get('/admin/feedbacks')->assertOk();
++            $this->get("/admin/feedbacks/{$feedback->id}")->assertOk();
++
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::MANAGE_MESSAGES));
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS));
++            $this->assertTrue(MessageResource::canCreate());
++            $this->assertTrue(FeedbackResource::canViewAny());
++        }
++
++        foreach ([Admin::ROLE_FINANCE, Admin::ROLE_READ_ONLY] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'perm-denied-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->get('/admin/messages')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get('/admin/messages/create')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get("/admin/messages/{$message->id}")->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get('/admin/feedbacks')->assertForbidden()->assertSee('无权限执行此操作');
++            $this->get("/admin/feedbacks/{$feedback->id}")->assertForbidden()->assertSee('无权限执行此操作');
++
++            $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_MESSAGES));
++            $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_FEEDBACKS));
++            $this->assertFalse(MessageResource::canViewAny());
++            $this->assertFalse(MessageResource::canCreate());
++            $this->assertFalse(FeedbackResource::canViewAny());
++        }
++
++        $this->assertNotNull($super->id);
++        $this->assertNotNull($messageComponent);
++    }
++
++    public function test_guest_and_portal_user_cannot_access_message_and_feedback_management(): void
++    {
++        $user = $this->makeUser('普通用户', 'guest-msg-user@example.com');
++        $message = UserMessage::create([
++            'message_id' => null,
++            'user_id' => $user->id,
++            'family_id' => null,
++            'title' => '普通用户消息',
++            'content' => '内容',
++            'read_at' => null,
++            'created_by_admin_id' => null,
++        ]);
++
++        $adminLoginUrl = route('filament.admin.auth.login');
++        $portalLoginUrl = route('portal.login');
++
++        $this->get('/admin/messages')->assertRedirect($adminLoginUrl);
++        $this->get('/admin/feedbacks')->assertRedirect($adminLoginUrl);
++
++        $this->get('/portal/messages')->assertRedirect($portalLoginUrl);
++        $this->get("/portal/messages/{$message->id}")->assertRedirect($portalLoginUrl);
++        $this->get('/portal/feedback')->assertRedirect($portalLoginUrl);
++
++        $this->actingAs($user, 'web');
++        $this->get('/admin/messages')->assertRedirect($adminLoginUrl);
++        $this->get('/admin/feedbacks')->assertRedirect($adminLoginUrl);
++    }
++}

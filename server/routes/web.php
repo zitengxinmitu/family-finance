@@ -7,7 +7,9 @@ use App\Modules\Portal\Http\Controllers\BudgetController as PortalBudgetControll
 use App\Modules\Portal\Http\Controllers\CategoryController as PortalCategoryController;
 use App\Modules\Portal\Http\Controllers\DashboardController as PortalDashboardController;
 use App\Modules\Portal\Http\Controllers\FamilyController as PortalFamilyController;
+use App\Modules\Portal\Http\Controllers\FeedbackController as PortalFeedbackController;
 use App\Modules\Portal\Http\Controllers\MemberController as PortalMemberController;
+use App\Modules\Portal\Http\Controllers\MessageController as PortalMessageController;
 use App\Modules\Portal\Http\Controllers\ProfileController as PortalProfileController;
 use App\Modules\Portal\Http\Controllers\ReportController as PortalReportController;
 use App\Modules\Portal\Http\Controllers\TransactionController as PortalTransactionController;
@@ -41,6 +43,13 @@ Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\Ensure
 
         Route::get('/announcements', [PortalAnnouncementController::class, 'index'])->name('announcements.index');
         Route::get('/announcements/{announcement}', [PortalAnnouncementController::class, 'show'])->name('announcements.show');
+
+        Route::get('/messages', [PortalMessageController::class, 'index'])->name('messages.index');
+        Route::get('/messages/{message}', [PortalMessageController::class, 'show'])->name('messages.show');
+        Route::post('/messages/{message}/read', [PortalMessageController::class, 'read'])->name('messages.read');
+
+        Route::get('/feedback', [PortalFeedbackController::class, 'index'])->name('feedback.index');
+        Route::post('/feedback', [PortalFeedbackController::class, 'store'])->name('feedback.store');
 
         Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');

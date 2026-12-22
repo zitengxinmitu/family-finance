@@ -25,6 +25,8 @@ class AdminPermissions
     public const VIEW_ANNOUNCEMENTS = 'announcements.view';
     public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
+    public const MANAGE_MESSAGES = 'messages.manage';
+    public const MANAGE_FEEDBACKS = 'feedbacks.manage';
 
     /**
      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
@@ -50,6 +52,8 @@ class AdminPermissions
             self::VIEW_ANNOUNCEMENTS,
             self::MANAGE_ANNOUNCEMENTS,
             self::VIEW_AUDIT_LOGS,
+            self::MANAGE_MESSAGES,
+            self::MANAGE_FEEDBACKS,
         ],
         Admin::ROLE_FINANCE => [
             self::DASHBOARD,

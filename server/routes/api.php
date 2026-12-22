@@ -11,6 +11,7 @@ use App\Modules\Ledger\Http\Controllers\ReconciliationController;
 use App\Modules\Ledger\Http\Controllers\TransactionController;
 use App\Modules\Ledger\Http\Controllers\UploadController;
 use App\Modules\Notification\Http\Controllers\AnnouncementController;
+use App\Modules\Notification\Http\Controllers\MessageController;
 use App\Modules\Report\Http\Controllers\ReportController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
@@ -80,5 +81,9 @@ Route::prefix('v1')->group(function () {
         // 系统公告
         Route::get('/announcements', [AnnouncementController::class, 'index']);
         Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
+
+        // 站内消息
+        Route::get('/messages', [MessageController::class, 'index']);
+        Route::post('/messages/{message}/read', [MessageController::class, 'markRead']);
     });
 });

@@ -10,6 +10,7 @@ use App\Modules\Family\Policies\FamilyPolicy;
 use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Policies\TransactionPolicy;
+use App\Modules\Notification\Services\MessageService;
 use App\Support\FamilyAccess;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Events\Login;
@@ -84,6 +85,7 @@ class AppServiceProvider extends ServiceProvider
                 'portalFamilies' => $families,
                 'portalFamily' => $currentFamily,
                 'portalRole' => $role,
+                'portalUnreadMessages' => $user !== null ? MessageService::unreadCount($user) : 0,
             ]);
         });
     }
