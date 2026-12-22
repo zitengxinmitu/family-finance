@@ -49,26 +49,42 @@ class UpdateBudgetRequest extends ApiRequest
 
                 $familyId = $this->familyId();
                 $items = $this->input('items', []);
+                $seen = [];
 
                 foreach ($items as $index => $item) {
-                    if (($item['scope'] ?? null) !== Budget::SCOPE_CATEGORY) {
-                        continue;
-                    }
+                    $scope = $item['scope'] ?? null;
+                    if ($scope === Budget::SCOPE_CATEGORY) {
+                        $categoryId = $item['category_id'] ?? null;
+                        if ($categoryId === null) {
+                            $validator->errors()->add("items.{$index}.category_id", '分类预算必须指定 category_id');
+                            continue;
+                        }
 
-                    $categoryId = $item['category_id'] ?? null;
-                    if ($categoryId === null) {
-                        $validator->errors()->add("items.{$index}.category_id", '分类预算必须指定 category_id');
-                        continue;
-                    }
+                        $duplicateKey = 'category_'.(int) $categoryId;
+                        if (isset($seen[$duplicateKey])) {
+                            $validator->errors()->add("items.{$index}.category_id", '同一分类预算项重复');
 
-                    $category = Category::query()
-                        ->where('family_id', $familyId)
-                        ->find((int) $categoryId);
+                            continue;
+                        }
+                        $seen[$duplicateKey] = true;
 
-                    if ($category === null) {
-                        $validator->errors()->add("items.{$index}.category_id", '分类不存在或不属于当前家庭');
-                    } elseif ($category->type !== Category::TYPE_EXPENSE) {
-                        $validator->errors()->add("items.{$index}.category_id", '只能为支出分类设置预算');
+                        $category = Category::query()
+                            ->where('family_id', $familyId)
+                            ->find((int) $categoryId);
+
+                        if ($category === null) {
+                            $validator->errors()->add("items.{$index}.category_id", '分类不存在或不属于当前家庭');
+                        } elseif ($category->type !== Category::TYPE_EXPENSE) {
+                            $validator->errors()->add("items.{$index}.category_id", '只能为支出分类设置预算');
+                        } elseif ($category->archived) {
+                            $validator->errors()->add("items.{$index}.category_id", '分类已归档，无法设置预算');
+                        }
+                    } elseif ($scope === Budget::SCOPE_TOTAL) {
+                        if (isset($seen['total'])) {
+                            $validator->errors()->add("items.{$index}.scope", '总预算项重复');
+                            continue;
+                        }
+                        $seen['total'] = true;
                     }
                 }
             },

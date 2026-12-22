@@ -104,7 +104,7 @@ class FamilyService
         return self::presentFamily($family, FamilyMember::ROLE_ADMIN);
     }
 
-    public static function createInvite(Family $family, User $actor, string $role, ?int $expiresInDays = null): array
+    public static function createInvite(Family $family, User $actor, string $role, ?int $expiresInDays = null, ?string $ip = null): array
     {
         $days = $expiresInDays ?? 7;
 
@@ -112,22 +112,36 @@ class FamilyService
             $code = Str::upper(Str::random(8));
         } while (FamilyInvite::query()->where('code', $code)->exists());
 
-        $invite = FamilyInvite::create([
-            'family_id' => $family->id,
-            'role' => $role,
-            'code' => $code,
-            'expires_at' => now()->addDays($days),
-            'created_by' => $actor->id,
-        ]);
+        $invite = DB::transaction(function () use ($family, $actor, $role, $days, $code, $ip) {
+            $invite = FamilyInvite::create([
+                'family_id' => $family->id,
+                'role' => $role,
+                'code' => $code,
+                'expires_at' => now()->addDays($days),
+                'created_by' => $actor->id,
+            ]);
+
+            AuditLogService::record(
+                (int) $family->id,
+                (int) $actor->id,
+                'invite.create',
+                'family_invite',
+                (int) $invite->id,
+                ['role' => $role, 'expires_at' => DateHelper::iso($invite->expires_at)],
+                $ip,
+            );
+
+            return $invite;
+        });
 
         return self::presentInvite($invite);
     }
 
-    public static function joinFamily(User $user, string $code): array
+    public static function joinFamily(User $user, string $code, ?string $ip = null): array
     {
         $code = strtoupper(trim($code));
 
-        return DB::transaction(function () use ($user, $code) {
+        return DB::transaction(function () use ($user, $code, $ip) {
             $invite = FamilyInvite::query()
                 ->where('code', $code)
                 ->lockForUpdate()
@@ -167,6 +181,16 @@ class FamilyService
             $invite->used_by = $user->id;
             $invite->save();
 
+            AuditLogService::record(
+                (int) $family->id,
+                (int) $user->id,
+                'member.join',
+                'user',
+                (int) $user->id,
+                ['role' => $invite->role, 'invite_id' => (int) $invite->id],
+                $ip,
+            );
+
             return [
                 'family' => self::presentFamily($family, $invite->role),
                 'role' => $invite->role,
@@ -185,9 +209,14 @@ class FamilyService
             ->all();
     }
 
-    public static function updateMemberRole(Family $family, int $targetUserId, string $role): array
-    {
-        return DB::transaction(function () use ($family, $targetUserId, $role): array {
+    public static function updateMemberRole(
+        Family $family,
+        int $targetUserId,
+        string $role,
+        ?User $actor = null,
+        ?string $ip = null,
+    ): array {
+        return DB::transaction(function () use ($family, $targetUserId, $role, $actor, $ip): array {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
 
             $member = FamilyMember::query()
@@ -223,16 +252,33 @@ class FamilyService
                 );
             }
 
+            $oldRole = $member->role;
             $member->role = $role;
             $member->save();
+
+            if ($actor !== null) {
+                AuditLogService::record(
+                    (int) $lockedFamily->id,
+                    (int) $actor->id,
+                    'member.role_change',
+                    'family_member',
+                    (int) $member->id,
+                    ['user_id' => (int) $member->user_id, 'from' => $oldRole, 'to' => $role],
+                    $ip,
+                );
+            }
 
             return self::presentMember($member, $lockedFamily);
         });
     }
 
-    public static function removeMember(Family $family, int $targetUserId): void
-    {
-        DB::transaction(function () use ($family, $targetUserId): void {
+    public static function removeMember(
+        Family $family,
+        int $targetUserId,
+        ?User $actor = null,
+        ?string $ip = null,
+    ): void {
+        DB::transaction(function () use ($family, $targetUserId, $actor, $ip): void {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
 
             if ((int) $lockedFamily->owner_id === $targetUserId) {
@@ -257,13 +303,25 @@ class FamilyService
                 );
             }
 
+            if ($actor !== null) {
+                AuditLogService::record(
+                    (int) $lockedFamily->id,
+                    (int) $actor->id,
+                    'member.remove',
+                    'family_member',
+                    (int) $member->id,
+                    ['user_id' => (int) $member->user_id, 'role' => $member->role],
+                    $ip,
+                );
+            }
+
             $member->delete();
         });
     }
 
-    public static function leaveFamily(Family $family, User $user): void
+    public static function leaveFamily(Family $family, User $user, ?string $ip = null): void
     {
-        DB::transaction(function () use ($family, $user): void {
+        DB::transaction(function () use ($family, $user, $ip): void {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
 
             $member = FamilyMember::query()
@@ -291,6 +349,16 @@ class FamilyService
                     409,
                 );
             }
+
+            AuditLogService::record(
+                (int) $lockedFamily->id,
+                (int) $user->id,
+                'member.leave',
+                'family_member',
+                (int) $member->id,
+                ['user_id' => (int) $user->id, 'role' => $member->role],
+                $ip,
+            );
 
             $member->delete();
         });
@@ -353,11 +421,11 @@ class FamilyService
         return self::presentFamily($family, $role);
     }
 
-    public static function dissolve(Family $family): void
+    public static function dissolve(Family $family, ?User $actor = null, ?string $ip = null): void
     {
         $files = File::query()->where('family_id', $family->id)->get(['id', 'disk', 'path']);
 
-        DB::transaction(function () use ($family) {
+        DB::transaction(function () use ($family, $actor, $ip) {
             $lockedFamily = Family::query()->whereKey($family->id)->lockForUpdate()->firstOrFail();
 
             $transactionIds = Transaction::withTrashed()
@@ -377,6 +445,19 @@ class FamilyService
             FamilyInvite::query()->where('family_id', $lockedFamily->id)->delete();
             FamilyMember::query()->where('family_id', $lockedFamily->id)->delete();
             IdempotencyKey::query()->where('family_id', $lockedFamily->id)->delete();
+
+            if ($actor !== null) {
+                AuditLogService::record(
+                    (int) $lockedFamily->id,
+                    (int) $actor->id,
+                    'family.dissolve',
+                    'family',
+                    (int) $lockedFamily->id,
+                    ['name' => $lockedFamily->name, 'owner_id' => (int) $lockedFamily->owner_id],
+                    $ip,
+                );
+            }
+
             $lockedFamily->delete();
         });
 

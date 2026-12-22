@@ -12,7 +12,6 @@ use App\Modules\Ledger\Services\LedgerService;
 use App\Modules\Ledger\Services\TransactionService;
 use App\Support\ApiResponse;
 use App\Support\BusinessException;
-use App\Support\DateHelper;
 use App\Support\FamilyAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -28,41 +27,10 @@ class TransactionController extends Controller
 
         $filters = $request->validated();
 
-        $query = Transaction::query()->where('family_id', $family->id);
-
-        if (! empty($filters['period'])) {
-            [$start, $end] = DateHelper::monthRange($filters['period']);
-            $query->whereBetween('occurred_at', [$start, $end]);
-        }
-
-        if (! empty($filters['type'])) {
-            $query->where('type', $filters['type']);
-        }
-
-        if (! empty($filters['category_id'])) {
-            $query->where('category_id', (int) $filters['category_id']);
-        }
-
-        if (! empty($filters['account_id'])) {
-            $accountId = (int) $filters['account_id'];
-            $query->where(function ($q) use ($accountId) {
-                $q->where('account_id', $accountId)
-                    ->orWhere('to_account_id', $accountId);
-            });
-        }
-
-        if (! empty($filters['member_id'])) {
-            $query->where('member_id', (int) $filters['member_id']);
-        }
-
-        if (! empty($filters['keyword'])) {
-            $query->where('note', 'like', '%'.$filters['keyword'].'%');
-        }
-
         $perPage = (int) ($filters['per_page'] ?? 20);
         $page = (int) ($filters['page'] ?? 1);
 
-        $paginator = $query
+        $paginator = TransactionService::queryForFamily($family, $filters)
             ->with(['account', 'toAccount', 'category', 'member', 'attachments'])
             ->orderByDesc('occurred_at')
             ->orderByDesc('id')

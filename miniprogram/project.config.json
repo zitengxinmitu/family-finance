@@ -2,7 +2,7 @@
   "description": "家庭账本小程序 - 项目配置（appid 为占位，请替换为自己的小程序 AppID）",
   "miniprogramRoot": "./",
   "compileType": "miniprogram",
-  "appid": "wx0000000000000000",
+  "appid": "wxcf0485d6646f9c77",
   "projectname": "family-finance-miniprogram",
   "libVersion": "3.5.5",
   "setting": {
@@ -27,7 +27,14 @@
       "ignore": [],
       "disablePlugins": [],
       "outputPath": ""
-    }
+    },
+    "compileWorklet": false,
+    "uglifyFileName": false,
+    "uploadWithSourceMap": true,
+    "localPlugins": false,
+    "disableUseStrict": false,
+    "useCompilerPlugins": false,
+    "condition": false
   },
   "condition": {
     "miniprogram": {
@@ -52,5 +59,11 @@
         }
       ]
     }
-  }
+  },
+  "simulatorPluginLibVersion": {},
+  "packOptions": {
+    "ignore": [],
+    "include": []
+  },
+  "editorSetting": {}
 }

@@ -7,17 +7,67 @@ use App\Modules\Family\Models\Family;
 use App\Modules\Family\Services\AuditLogService;
 use App\Modules\Ledger\Models\Account;
 use App\Modules\Ledger\Models\Category;
+use App\Modules\Ledger\Models\File;
 use App\Modules\Ledger\Models\IdempotencyKey;
 use App\Modules\Ledger\Models\Transaction;
 use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
 
 class TransactionService
 {
+    /**
+     * 按筛选条件构建家庭流水查询（API 与 Web 门户共用）。
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public static function queryForFamily(Family $family, array $filters = []): Builder
+    {
+        $query = Transaction::query()->where('family_id', $family->id);
+
+        if (! empty($filters['period'])) {
+            [$start, $end] = DateHelper::monthRange((string) $filters['period']);
+            $query->whereBetween('occurred_at', [$start, $end]);
+        }
+
+        if (! empty($filters['type'])) {
+            $query->where('type', $filters['type']);
+        }
+
+        if (! empty($filters['category_id'])) {
+            $query->where('category_id', (int) $filters['category_id']);
+        }
+
+        if (! empty($filters['account_id'])) {
+            $accountId = (int) $filters['account_id'];
+            $query->where(function ($q) use ($accountId) {
+                $q->where('account_id', $accountId)
+                    ->orWhere('to_account_id', $accountId);
+            });
+        }
+
+        if (! empty($filters['member_id'])) {
+            $query->where('member_id', (int) $filters['member_id']);
+        }
+
+        if (! empty($filters['keyword'])) {
+            $escaped = str_replace(
+                ['!', '%', '_'],
+                ['!!', '!%', '!_'],
+                (string) $filters['keyword'],
+            );
+            $query->whereRaw("note LIKE ? ESCAPE '!'", ['%'.$escaped.'%']);
+        }
+
+        return $query;
+    }
+
     /**
      * @return array{transaction: array, replayed: bool}
      */
@@ -35,7 +85,7 @@ class TransactionService
             throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, 'Idempotency-Key 长度不能超过 128 个字符', 422);
         }
 
-        $hash = self::requestHash($family, $data);
+        $hash = self::requestHash($family, $actor, $data);
 
         $run = function () use ($family, $actor, $payload, $key, $hash): array {
             return DB::transaction(function () use ($family, $actor, $payload, $key, $hash): array {
@@ -130,7 +180,9 @@ class TransactionService
 
     public static function update(Transaction $transaction, User $actor, array $data, ?string $ip = null): array
     {
-        return DB::transaction(function () use ($transaction, $actor, $data, $ip): array {
+        $filesToDelete = [];
+
+        $result = DB::transaction(function () use ($transaction, $actor, $data, $ip, &$filesToDelete): array {
             $accountIds = [
                 $transaction->account_id,
                 $transaction->to_account_id,
@@ -204,11 +256,28 @@ class TransactionService
                 }
             }
 
+            $attachmentsProvided = array_key_exists('attachment_ids', $data) && is_array($data['attachment_ids']);
+            $newAttachmentIds = $attachmentsProvided
+                ? array_values(array_unique(array_map('intval', $data['attachment_ids'])))
+                : [];
+            sort($newAttachmentIds);
+            $sortedBeforeAttachments = $before['attachment_ids'];
+            sort($sortedBeforeAttachments);
+            $attachmentsChanged = $attachmentsProvided && $newAttachmentIds !== $sortedBeforeAttachments;
+
+            if (! $locked->isDirty() && ! $attachmentsChanged) {
+                return LedgerService::presentTransaction($locked);
+            }
+
             $locked->updated_by = $actor->id;
             $locked->save();
 
-            if (array_key_exists('attachment_ids', $data) && is_array($data['attachment_ids'])) {
-                $locked->attachments()->sync($data['attachment_ids']);
+            if ($attachmentsChanged) {
+                $locked->attachments()->sync($newAttachmentIds);
+                $removedIds = array_values(array_diff($before['attachment_ids'], $newAttachmentIds));
+                if ($removedIds !== []) {
+                    $filesToDelete = array_merge($filesToDelete, self::deleteOrphanFileRecords($removedIds));
+                }
             }
 
             $locked->refresh();
@@ -230,11 +299,17 @@ class TransactionService
 
             return LedgerService::presentTransaction($locked);
         });
+
+        self::deleteStoredFiles($filesToDelete);
+
+        return $result;
     }
 
     public static function delete(Transaction $transaction, User $actor, ?string $ip = null): void
     {
-        DB::transaction(function () use ($transaction, $actor, $ip): void {
+        $filesToDelete = [];
+
+        DB::transaction(function () use ($transaction, $actor, $ip, &$filesToDelete): void {
             $locked = Transaction::query()
                 ->where('family_id', $transaction->family_id)
                 ->whereKey($transaction->id)
@@ -266,6 +341,16 @@ class TransactionService
             $familyId = (int) $locked->family_id;
             $transactionId = (int) $locked->id;
 
+            $attachmentIds = $locked->attachments()->pluck('files.id')
+                ->map(fn ($id) => (int) $id)
+                ->values()
+                ->all();
+
+            if ($attachmentIds !== []) {
+                $locked->attachments()->detach();
+                $filesToDelete = array_merge($filesToDelete, self::deleteOrphanFileRecords($attachmentIds));
+            }
+
             $locked->delete();
 
             if ($wasOthers && FamilyAccess::isAdmin($actor->id, $familyId)) {
@@ -280,11 +365,18 @@ class TransactionService
                 );
             }
         });
+
+        self::deleteStoredFiles($filesToDelete);
     }
 
     public static function reconcile(Family $family, User $actor, array $data, ?string $ip = null): array
     {
         $occurredAt = DateHelper::parse((string) $data['occurred_at']);
+
+        if ($occurredAt->gt(now())) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '对账时间不能晚于当前时间', 422);
+        }
+
         $actual = (int) $data['actual_balance_cents'];
 
         return DB::transaction(function () use ($family, $actor, $data, $ip, $occurredAt, $actual): array {
@@ -373,14 +465,20 @@ class TransactionService
     }
 
     /**
-     * 基于原始请求参数计算幂等指纹（不依赖服务端默认值，避免重放时因 now() 变化导致误判）。
+     * 基于规范化后的请求参数计算幂等指纹：
+     * - occurred_at 统一解析为同一时区 ISO8601，等价时间格式得到相同指纹；
+     * - member_id 省略时按当前用户补齐，与显式传当前用户 ID 得到相同指纹。
      */
-    private static function requestHash(Family $family, array $data): string
+    private static function requestHash(Family $family, User $actor, array $data): string
     {
         $attachments = array_key_exists('attachment_ids', $data) && is_array($data['attachment_ids'])
             ? array_map('intval', $data['attachment_ids'])
             : [];
         sort($attachments);
+
+        $occurredAt = isset($data['occurred_at']) && $data['occurred_at'] !== null
+            ? DateHelper::parse((string) $data['occurred_at'])->toIso8601String()
+            : null;
 
         return hash('sha256', json_encode([
             'family_id' => (int) $family->id,
@@ -389,8 +487,10 @@ class TransactionService
             'account_id' => isset($data['account_id']) ? (int) $data['account_id'] : null,
             'to_account_id' => isset($data['to_account_id']) ? (int) $data['to_account_id'] : null,
             'category_id' => isset($data['category_id']) ? (int) $data['category_id'] : null,
-            'member_id' => isset($data['member_id']) ? (int) $data['member_id'] : null,
-            'occurred_at' => $data['occurred_at'] ?? null,
+            'member_id' => isset($data['member_id']) && $data['member_id'] !== null
+                ? (int) $data['member_id']
+                : (int) $actor->id,
+            'occurred_at' => $occurredAt,
             'note' => $data['note'] ?? null,
             'related_transaction_id' => isset($data['related_transaction_id'])
                 ? (int) $data['related_transaction_id']
@@ -437,7 +537,70 @@ class TransactionService
             );
         }
 
-        return ['transaction' => $existing->response, 'replayed' => true];
+        $response = $existing->response;
+        $transactionId = isset($response['id']) ? (int) $response['id'] : 0;
+
+        if ($transactionId > 0) {
+            $fresh = Transaction::query()
+                ->where('family_id', $existing->family_id)
+                ->find($transactionId);
+
+            if ($fresh !== null) {
+                $response = LedgerService::presentTransaction($fresh);
+            }
+        }
+
+        return ['transaction' => $response, 'replayed' => true];
+    }
+
+    /**
+     * 删除已无任何流水引用的文件记录，返回待清理的物理文件信息。
+     *
+     * @param  array<int, int|string>  $fileIds
+     * @return array<int, array{disk: string, path: string}>
+     */
+    private static function deleteOrphanFileRecords(array $fileIds): array
+    {
+        $ids = array_values(array_unique(array_filter(
+            array_map(static fn ($id) => (int) $id, $fileIds),
+            static fn (int $id) => $id > 0,
+        )));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $files = File::query()->whereIn('id', $ids)->get();
+        $removed = [];
+
+        foreach ($files as $file) {
+            $stillAttached = DB::table('transaction_attachment')
+                ->where('file_id', $file->id)
+                ->exists();
+
+            if ($stillAttached) {
+                continue;
+            }
+
+            $removed[] = ['disk' => (string) $file->disk, 'path' => (string) $file->path];
+            $file->delete();
+        }
+
+        return $removed;
+    }
+
+    /**
+     * @param  array<int, array{disk: string, path: string}>  $files
+     */
+    private static function deleteStoredFiles(array $files): void
+    {
+        foreach ($files as $file) {
+            try {
+                Storage::disk($file['disk'])->delete($file['path']);
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
     }
 
     private static function lockAccounts(array $accountIds): void

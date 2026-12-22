@@ -44,7 +44,7 @@ class UploadController extends Controller
                 'path' => $path,
                 'mime' => $uploaded->getMimeType() ?: 'application/octet-stream',
                 'size' => (int) $uploaded->getSize(),
-                'original_name' => $uploaded->getClientOriginalName(),
+                'original_name' => $this->sanitizeOriginalName($uploaded->getClientOriginalName()),
             ]);
         } catch (Throwable $e) {
             Storage::disk($disk)->delete($path);
@@ -73,5 +73,19 @@ class UploadController extends Controller
         }
 
         return $disk->download($file->path, $file->original_name);
+    }
+
+    private function sanitizeOriginalName(string $name): string
+    {
+        $name = str_replace('\\', '/', $name);
+        $name = basename($name);
+        $name = preg_replace('/[\x00-\x1F\x7F]/u', '', $name) ?? '';
+        $name = trim($name);
+
+        if ($name === '' || $name === '.' || $name === '..') {
+            $name = 'file';
+        }
+
+        return mb_substr($name, 0, 255);
     }
 }

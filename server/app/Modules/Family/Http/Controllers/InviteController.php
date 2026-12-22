@@ -25,6 +25,7 @@ class InviteController extends Controller
             $user,
             $data['role'],
             isset($data['expires_in_days']) ? (int) $data['expires_in_days'] : null,
+            $request->ip(),
         );
 
         return ApiResponse::success($invite, 'ok', 201);
