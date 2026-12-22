@@ -43,23 +43,48 @@ class StoreCategoryRequest extends ApiRequest
                     return;
                 }
 
+                $familyId = $this->familyId();
                 $parentId = $this->input('parent_id');
-                if ($parentId === null) {
-                    return;
+                $normalizedParentId = $parentId !== null ? (int) $parentId : null;
+                $type = (string) $this->input('type');
+
+                if ($normalizedParentId !== null) {
+                    $parent = Category::query()
+                        ->where('family_id', $familyId)
+                        ->find($normalizedParentId);
+
+                    if ($parent === null) {
+                        $validator->errors()->add('parent_id', '父分类不存在');
+
+                        return;
+                    }
+
+                    if ($parent->type !== $type) {
+                        $validator->errors()->add('parent_id', '父分类类型与当前分类不一致');
+
+                        return;
+                    }
+
+                    if ($parent->archived) {
+                        $validator->errors()->add('parent_id', '父分类已归档，无法使用');
+
+                        return;
+                    }
                 }
 
-                $parent = Category::query()
-                    ->where('family_id', $this->familyId())
-                    ->find((int) $parentId);
+                $duplicateQuery = Category::query()
+                    ->where('family_id', $familyId)
+                    ->where('type', $type)
+                    ->where('name', (string) $this->input('name'));
 
-                if ($parent === null) {
-                    $validator->errors()->add('parent_id', '父分类不存在');
-
-                    return;
+                if ($normalizedParentId === null) {
+                    $duplicateQuery->whereNull('parent_id');
+                } else {
+                    $duplicateQuery->where('parent_id', $normalizedParentId);
                 }
 
-                if ($parent->type !== $this->input('type')) {
-                    $validator->errors()->add('parent_id', '父分类类型与当前分类不一致');
+                if ($duplicateQuery->exists()) {
+                    $validator->errors()->add('name', '同家庭同类型同层级下已存在同名分类');
                 }
             },
         ];

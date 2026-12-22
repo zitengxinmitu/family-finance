@@ -23,7 +23,7 @@ class ReconciliationRequest extends ApiRequest
                 Rule::exists('accounts', 'id')->where('family_id', $familyId),
             ],
             'actual_balance_cents' => ['required', 'integer'],
-            'occurred_at' => ['required', 'date'],
+            'occurred_at' => ['required', 'date', 'before_or_equal:now'],
             'note' => ['nullable', 'string', 'max:500'],
         ];
     }
@@ -36,6 +36,7 @@ class ReconciliationRequest extends ApiRequest
             'actual_balance_cents.required' => '请输入实际余额（整数分）',
             'actual_balance_cents.integer' => '实际余额必须为整数分',
             'occurred_at.required' => '请选择对账时间',
+            'occurred_at.before_or_equal' => '对账时间不能晚于当前时间',
         ];
     }
 }

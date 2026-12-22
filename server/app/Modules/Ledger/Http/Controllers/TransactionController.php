@@ -56,7 +56,12 @@ class TransactionController extends Controller
         }
 
         if (! empty($filters['keyword'])) {
-            $query->where('note', 'like', '%'.$filters['keyword'].'%');
+            $escaped = str_replace(
+                ['!', '%', '_'],
+                ['!!', '!%', '!_'],
+                (string) $filters['keyword'],
+            );
+            $query->whereRaw("note LIKE ? ESCAPE '!'", ['%'.$escaped.'%']);
         }
 
         $perPage = (int) ($filters['per_page'] ?? 20);

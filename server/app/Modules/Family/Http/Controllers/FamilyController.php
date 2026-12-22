@@ -33,7 +33,7 @@ class FamilyController extends Controller
     {
         $data = $request->validated();
 
-        return ApiResponse::success(FamilyService::joinFamily($request->user(), $data['invite_code']));
+        return ApiResponse::success(FamilyService::joinFamily($request->user(), $data['invite_code'], $request->ip()));
     }
 
     public function transfer(TransferFamilyRequest $request, Family $family): JsonResponse
@@ -55,7 +55,7 @@ class FamilyController extends Controller
         FamilyAccess::memberOrFail((int) $user->id, $family);
         Gate::authorize('dissolve', $family);
 
-        FamilyService::dissolve($family);
+        FamilyService::dissolve($family, $user, $request->ip());
 
         return ApiResponse::success(null);
     }

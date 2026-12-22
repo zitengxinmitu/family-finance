@@ -18,6 +18,8 @@ return [
 
     'faker_locale' => env('APP_FAKER_LOCALE', 'en_US'),
 
+    'trusted_proxies' => env('TRUSTED_PROXIES'),
+
     'cipher' => 'AES-256-CBC',
 
     'key' => env('APP_KEY'),

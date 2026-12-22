@@ -13,7 +13,7 @@ return new class extends Migration
             $table->foreignId('family_id')->constrained('families')->cascadeOnDelete();
             $table->char('period', 7);
             $table->enum('scope', ['total', 'category']);
-            $table->unsignedBigInteger('category_id')->default(0);
+            $table->foreignId('category_id')->nullable()->constrained('categories')->restrictOnDelete();
             $table->bigInteger('amount_cents');
             $table->timestamps();
 

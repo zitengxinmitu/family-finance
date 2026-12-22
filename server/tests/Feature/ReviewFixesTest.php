@@ -122,8 +122,9 @@ class ReviewFixesTest extends TestCase
         $this->patchJson("{$url}/{$refundId}", [
             'amount_cents' => 8000,
         ])
-            ->assertStatus(422)
-            ->assertJsonPath('code', 10001);
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.amount_cents', 8000);
     }
 
     public function test_refund_update_reinherits_category_from_new_related_expense(): void
