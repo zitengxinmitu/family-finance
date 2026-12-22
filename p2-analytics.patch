@@ -1,0 +1,1253 @@
+diff --git a/server/app/Filament/Pages/Analytics.php b/server/app/Filament/Pages/Analytics.php
+new file mode 100644
+index 0000000..2ec50f3
+--- /dev/null
++++ b/server/app/Filament/Pages/Analytics.php
+@@ -0,0 +1,41 @@
++<?php
++
++namespace App\Filament\Pages;
++
++use App\Modules\Admin\Services\AnalyticsService;
++use App\Support\AdminPermissions;
++use Filament\Pages\Page;
++
++class Analytics extends Page
++{
++    protected static ?string $navigationIcon = 'heroicon-o-chart-bar';
++
++    protected static ?string $navigationLabel = '运营看板';
++
++    protected static ?string $title = '运营看板';
++
++    protected static ?int $navigationSort = 3;
++
++    protected static string $view = 'filament.pages.analytics';
++
++    protected static ?string $slug = 'analytics';
++
++    public int $days = 30;
++
++    /**
++     * @var array<string, mixed>
++     */
++    public array $report = [];
++
++    public static function canAccess(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_ANALYTICS);
++    }
++
++    public function mount(): void
++    {
++        $days = (int) request()->query('days', 30);
++        $this->days = AnalyticsService::normalizeDays($days);
++        $this->report = AnalyticsService::dashboard($this->days);
++    }
++}
+diff --git a/server/app/Filament/Widgets/AnalyticsOverview.php b/server/app/Filament/Widgets/AnalyticsOverview.php
+new file mode 100644
+index 0000000..14e17fc
+--- /dev/null
++++ b/server/app/Filament/Widgets/AnalyticsOverview.php
+@@ -0,0 +1,45 @@
++<?php
++
++namespace App\Filament\Widgets;
++
++use App\Modules\Admin\Services\AnalyticsService;
++use App\Support\AdminPermissions;
++use Filament\Widgets\StatsOverviewWidget;
++use Filament\Widgets\StatsOverviewWidget\Stat;
++
++class AnalyticsOverview extends StatsOverviewWidget
++{
++    protected static ?int $sort = 2;
++
++    protected static bool $isLazy = false;
++
++    protected int|string|array $columnSpan = 'full';
++
++    public static function canView(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_ANALYTICS);
++    }
++
++    protected function getStats(): array
++    {
++        $metrics = AnalyticsService::keyMetrics(30);
++
++        return [
++            Stat::make('新增家庭（近 30 天）', number_format($metrics['new_families']))
++                ->description('统计范围：近 30 天')
++                ->descriptionIcon('heroicon-m-home-modern')
++                ->color('primary'),
++            Stat::make('活跃家庭（近 30 天）', number_format($metrics['active_families']))
++                ->description('活跃率 '.$metrics['active_rate_label'].'（总家庭 '.$metrics['total_families'].'）')
++                ->descriptionIcon('heroicon-m-bolt')
++                ->color('success'),
++            Stat::make(
++                '失败任务（近 7 天）',
++                $metrics['queue_available'] ? number_format($metrics['failed_recent']) : '—',
++            )
++                ->description($metrics['queue_available'] ? '来自 failed_jobs 队列' : '队列未启用或暂无数据')
++                ->descriptionIcon('heroicon-m-exclamation-triangle')
++                ->color($metrics['queue_available'] && $metrics['failed_recent'] > 0 ? 'danger' : 'gray'),
++        ];
++    }
++}
+diff --git a/server/app/Modules/Admin/Services/AnalyticsService.php b/server/app/Modules/Admin/Services/AnalyticsService.php
+new file mode 100644
+index 0000000..0f408b5
+--- /dev/null
++++ b/server/app/Modules/Admin/Services/AnalyticsService.php
+@@ -0,0 +1,353 @@
++<?php
++
++namespace App\Modules\Admin\Services;
++
++use App\Modules\Budget\Models\Budget;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Notification\Models\AnnouncementRead;
++use App\Modules\Notification\Models\UserMessage;
++use Carbon\Carbon;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
++
++class AnalyticsService
++{
++    public const RANGES = [7, 30, 90];
++
++    public static function normalizeDays(int $days): int
++    {
++        return in_array($days, self::RANGES, true) ? $days : 30;
++    }
++
++    /**
++     * 运营看板完整统计数据。
++     *
++     * @return array<string, mixed>
++     */
++    public static function dashboard(int $days = 30): array
++    {
++        $days = self::normalizeDays($days);
++        $end = now()->endOfDay();
++        $start = now()->subDays($days - 1)->startOfDay();
++        $granularity = $days > 30 ? 'week' : 'day';
++
++        $userTrend = self::createdTrend('users', $start, $end, $granularity);
++        $familyTrend = self::createdTrend('families', $start, $end, $granularity);
++
++        $activeFamiliesCount = count(self::activeFamilyIdsBetween($start, $end));
++        $totalFamilies = Family::query()->count();
++        $activeRate = $totalFamilies > 0
++            ? round($activeFamiliesCount / $totalFamilies * 100, 1)
++            : 0.0;
++
++        $transactionsCount = Transaction::query()
++            ->whereBetween('occurred_at', [$start, $end])
++            ->count();
++        $budgetFamiliesCount = Budget::query()
++            ->whereBetween('created_at', [$start, $end])
++            ->distinct()
++            ->count('family_id');
++        $announcementReads = AnnouncementRead::query()
++            ->whereBetween('read_at', [$start, $end])
++            ->count();
++        $messageReads = UserMessage::query()
++            ->whereNotNull('read_at')
++            ->whereBetween('read_at', [$start, $end])
++            ->count();
++
++        return [
++            'days' => $days,
++            'start' => $start->toDateTimeString(),
++            'end' => $end->toDateTimeString(),
++            'granularity' => $granularity,
++            'granularity_label' => $granularity === 'week' ? '按周聚合' : '按天聚合',
++            'new_users' => [
++                'total' => $userTrend['total'],
++                'trend' => $userTrend['buckets'],
++            ],
++            'new_families' => [
++                'total' => $familyTrend['total'],
++                'trend' => $familyTrend['buckets'],
++            ],
++            'active_families' => [
++                'count' => $activeFamiliesCount,
++                'total_families' => $totalFamilies,
++                'rate' => $activeRate,
++                'rate_label' => self::percent($activeRate),
++            ],
++            'retention' => self::monthlyRetention(6),
++            'feature_usage' => [
++                'transactions' => $transactionsCount,
++                'budget_families' => $budgetFamiliesCount,
++                'announcement_reads' => $announcementReads,
++                'message_reads' => $messageReads,
++            ],
++            'queue' => self::queueHealth($start, $end, $granularity),
++        ];
++    }
++
++    /**
++     * 仪表盘关键卡片使用的轻量指标。
++     *
++     * @return array<string, mixed>
++     */
++    public static function keyMetrics(int $days = 30): array
++    {
++        $days = self::normalizeDays($days);
++        $end = now()->endOfDay();
++        $start = now()->subDays($days - 1)->startOfDay();
++
++        $newFamilies = Family::query()
++            ->whereBetween('created_at', [$start, $end])
++            ->count();
++        $activeFamilies = count(self::activeFamilyIdsBetween($start, $end));
++        $totalFamilies = Family::query()->count();
++        $activeRate = $totalFamilies > 0
++            ? round($activeFamilies / $totalFamilies * 100, 1)
++            : 0.0;
++
++        $queueAvailable = Schema::hasTable('failed_jobs');
++        $failedRecent = 0;
++
++        if ($queueAvailable) {
++            $failedRecent = (int) DB::table('failed_jobs')
++                ->where('failed_at', '>=', now()->subDays(7))
++                ->count();
++        }
++
++        return [
++            'days' => $days,
++            'new_families' => $newFamilies,
++            'active_families' => $activeFamilies,
++            'total_families' => $totalFamilies,
++            'active_rate' => $activeRate,
++            'active_rate_label' => self::percent($activeRate),
++            'queue_available' => $queueAvailable,
++            'failed_recent' => $failedRecent,
++        ];
++    }
++
++    /**
++     * 最近 N 个月记账留存：每月活跃家庭与上月活跃家庭交集占比。
++     *
++     * @return array<int, array<string, mixed>>
++     */
++    public static function monthlyRetention(int $months = 6): array
++    {
++        $currentMonth = now()->startOfMonth();
++        $firstMonth = $currentMonth->copy()->subMonths($months - 1);
++
++        $previousIds = self::activeFamilyIdsBetween(
++            $firstMonth->copy()->subMonth()->startOfMonth(),
++            $firstMonth->copy()->subMonth()->endOfMonth(),
++        );
++
++        $rows = [];
++
++        for ($i = 0; $i < $months; $i++) {
++            $monthStart = $firstMonth->copy()->addMonths($i)->startOfMonth();
++            $monthEnd = $monthStart->copy()->endOfMonth();
++
++            $ids = self::activeFamilyIdsBetween($monthStart, $monthEnd);
++            $previousCount = count($previousIds);
++            $retainedCount = count(array_intersect($ids, $previousIds));
++            $rate = $previousCount > 0
++                ? round($retainedCount / $previousCount * 100, 1)
++                : null;
++
++            $rows[] = [
++                'month' => $monthStart->format('Y-m'),
++                'active_count' => count($ids),
++                'previous_active_count' => $previousCount,
++                'retained_count' => $retainedCount,
++                'retention_rate' => $rate,
++                'retention_label' => $rate === null ? '—' : self::percent($rate),
++            ];
++
++            $previousIds = $ids;
++        }
++
++        return $rows;
++    }
++
++    /**
++     * 队列健康：failed_jobs 按天/周计数、最近 7 天失败数与最近失败记录。
++     * 未创建 failed_jobs 表时安全降级为全 0 / 空列表。
++     *
++     * @return array<string, mixed>
++     */
++    public static function queueHealth(Carbon $start, Carbon $end, string $granularity = 'day'): array
++    {
++        $buckets = self::emptyBuckets($start, $end, $granularity);
++
++        if (! Schema::hasTable('failed_jobs')) {
++            return [
++                'available' => false,
++                'granularity' => $granularity,
++                'buckets' => $buckets,
++                'total' => 0,
++                'recent_count' => 0,
++                'latest' => [],
++            ];
++        }
++
++        $daily = DB::table('failed_jobs')
++            ->whereNotNull('failed_at')
++            ->whereBetween('failed_at', [$start, $end])
++            ->selectRaw('DATE(failed_at) as day, COUNT(*) as total')
++            ->groupByRaw('DATE(failed_at)')
++            ->pluck('total', 'day')
++            ->all();
++
++        $buckets = self::fillBuckets($buckets, $daily, $start, $granularity);
++
++        $total = array_sum(array_column($buckets, 'value'));
++        $recentCount = (int) DB::table('failed_jobs')
++            ->where('failed_at', '>=', now()->subDays(7))
++            ->count();
++
++        $latest = DB::table('failed_jobs')
++            ->orderByDesc('failed_at')
++            ->orderByDesc('id')
++            ->limit(5)
++            ->get(['uuid', 'connection', 'queue', 'failed_at', 'exception'])
++            ->map(function ($row): array {
++                $firstLine = trim(strtok((string) $row->exception, "\n") ?: '');
++
++                return [
++                    'uuid' => (string) ($row->uuid ?? ''),
++                    'connection' => (string) ($row->connection ?? ''),
++                    'queue' => (string) ($row->queue ?? ''),
++                    'failed_at' => (string) ($row->failed_at ?? ''),
++                    'exception_summary' => mb_substr($firstLine, 0, 160),
++                ];
++            })
++            ->all();
++
++        return [
++            'available' => true,
++            'granularity' => $granularity,
++            'buckets' => $buckets,
++            'total' => $total,
++            'recent_count' => $recentCount,
++            'latest' => $latest,
++        ];
++    }
++
++    public static function percent(?float $rate): string
++    {
++        if ($rate === null) {
++            return '—';
++        }
++
++        $formatted = rtrim(rtrim(number_format($rate, 1, '.', ''), '0'), '.');
++
++        return $formatted.'%';
++    }
++
++    /**
++     * 指定期间内有流水（未软删）的不同家庭 ID。
++     *
++     * @return array<int, int>
++     */
++    private static function activeFamilyIdsBetween(Carbon $start, Carbon $end): array
++    {
++        return Transaction::query()
++            ->whereBetween('occurred_at', [$start, $end])
++            ->distinct()
++            ->pluck('family_id')
++            ->map(fn ($id): int => (int) $id)
++            ->all();
++    }
++
++    /**
++     * 按 created_at 聚合新增数量（兼容 MySQL 5.7 与 SQLite，不使用窗口函数/CTE）。
++     *
++     * @return array{granularity: string, buckets: array<int, array<string, mixed>>, total: int}
++     */
++    private static function createdTrend(string $table, Carbon $start, Carbon $end, string $granularity): array
++    {
++        $daily = DB::table($table)
++            ->whereBetween('created_at', [$start, $end])
++            ->selectRaw('DATE(created_at) as day, COUNT(*) as total')
++            ->groupByRaw('DATE(created_at)')
++            ->pluck('total', 'day')
++            ->all();
++
++        $buckets = self::fillBuckets(
++            self::emptyBuckets($start, $end, $granularity),
++            $daily,
++            $start,
++            $granularity,
++        );
++
++        return [
++            'granularity' => $granularity,
++            'buckets' => $buckets,
++            'total' => array_sum(array_column($buckets, 'value')),
++        ];
++    }
++
++    /**
++     * @return array<int, array{start: string, end: string, label: string, value: int}>
++     */
++    private static function emptyBuckets(Carbon $start, Carbon $end, string $granularity): array
++    {
++        $buckets = [];
++        $cursor = $start->copy()->startOfDay();
++        $rangeEnd = $end->copy()->endOfDay();
++
++        while ($cursor->lte($rangeEnd)) {
++            $bucketEnd = $granularity === 'week'
++                ? $cursor->copy()->addDays(6)->endOfDay()
++                : $cursor->copy()->endOfDay();
++
++            if ($bucketEnd->gt($rangeEnd)) {
++                $bucketEnd = $rangeEnd->copy();
++            }
++
++            $buckets[] = [
++                'start' => $cursor->format('Y-m-d'),
++                'end' => $bucketEnd->format('Y-m-d'),
++                'label' => $cursor->format('m-d'),
++                'value' => 0,
++            ];
++
++            $cursor = $granularity === 'week'
++                ? $cursor->copy()->addDays(7)->startOfDay()
++                : $cursor->copy()->addDay()->startOfDay();
++        }
++
++        return $buckets;
++    }
++
++    /**
++     * 将按天聚合结果填充到日/周桶中，缺失日期保持 0。
++     *
++     * @param  array<int, array{start: string, end: string, label: string, value: int}>  $buckets
++     * @param  array<string, int|string>  $daily
++     * @return array<int, array{start: string, end: string, label: string, value: int}>
++     */
++    private static function fillBuckets(array $buckets, array $daily, Carbon $start, string $granularity): array
++    {
++        $rangeStart = $start->copy()->startOfDay();
++        $size = $granularity === 'week' ? 7 : 1;
++
++        foreach ($daily as $day => $total) {
++            $offset = (int) $rangeStart->diffInDays(Carbon::parse((string) $day)->startOfDay(), false);
++
++            if ($offset < 0) {
++                continue;
++            }
++
++            $index = intdiv($offset, $size);
++
++            if (isset($buckets[$index])) {
++                $buckets[$index]['value'] += (int) $total;
++            }
++        }
++
++        return $buckets;
++    }
++}
+diff --git a/server/app/Providers/Filament/AdminPanelProvider.php b/server/app/Providers/Filament/AdminPanelProvider.php
+index 1b5aeab..010da74 100644
+--- a/server/app/Providers/Filament/AdminPanelProvider.php
++++ b/server/app/Providers/Filament/AdminPanelProvider.php
+@@ -3,7 +3,9 @@
+ namespace App\Providers\Filament;
+ 
+ use App\Filament\Pages\AdminBookkeeping;
++use App\Filament\Pages\Analytics;
+ use App\Filament\Pages\ReportExport;
++use App\Filament\Widgets\AnalyticsOverview;
+ use App\Filament\Widgets\RecentAuditLogs;
+ use App\Filament\Widgets\RecentFamilies;
+ use App\Filament\Widgets\StatsOverview;
+@@ -39,11 +41,13 @@ public function panel(Panel $panel): Panel
+             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
+             ->pages([
+                 Dashboard::class,
++                Analytics::class,
+                 AdminBookkeeping::class,
+                 ReportExport::class,
+             ])
+             ->widgets([
+                 StatsOverview::class,
++                AnalyticsOverview::class,
+                 RecentFamilies::class,
+                 RecentAuditLogs::class,
+             ])
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index 2f84f99..b0a3d31 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -29,6 +29,7 @@ class AdminPermissions
+     public const MANAGE_FEEDBACKS = 'feedbacks.manage';
+     public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
+     public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
++    public const VIEW_ANALYTICS = 'analytics.view';
+ 
+     /**
+      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+@@ -58,9 +59,11 @@ class AdminPermissions
+             self::MANAGE_FEEDBACKS,
+             self::MANAGE_CATEGORY_TEMPLATES,
+             self::MANAGE_HELP_ARTICLES,
++            self::VIEW_ANALYTICS,
+         ],
+         Admin::ROLE_FINANCE => [
+             self::DASHBOARD,
++            self::VIEW_ANALYTICS,
+             self::VIEW_FAMILIES,
+             self::VIEW_USERS,
+             self::VIEW_TRANSACTIONS,
+@@ -75,6 +78,7 @@ class AdminPermissions
+         ],
+         Admin::ROLE_READ_ONLY => [
+             self::DASHBOARD,
++            self::VIEW_ANALYTICS,
+             self::VIEW_FAMILIES,
+             self::VIEW_USERS,
+             self::VIEW_TRANSACTIONS,
+diff --git a/server/resources/views/filament/pages/analytics.blade.php b/server/resources/views/filament/pages/analytics.blade.php
+new file mode 100644
+index 0000000..d619687
+--- /dev/null
++++ b/server/resources/views/filament/pages/analytics.blade.php
+@@ -0,0 +1,211 @@
++<x-filament-panels::page>
++    @php
++        $report = $report ?? [];
++        $days = (int) ($report['days'] ?? 30);
++        $ranges = \App\Modules\Admin\Services\AnalyticsService::RANGES;
++        $cardStyle = 'border: 1px solid rgba(0,0,0,.08); border-radius: 12px; padding: 16px; background: #fff;';
++        $gridStyle = 'display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px;';
++        $barColor = '#14532d';
++    @endphp
++
++    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;">
++        <div>
++            <div style="font-size: 14px; color: #6b7280;">
++                统计周期：{{ $report['start'] ?? '—' }} 至 {{ $report['end'] ?? '—' }} · {{ $report['granularity_label'] ?? '' }}
++            </div>
++        </div>
++        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
++            @foreach ($ranges as $range)
++                @php $active = $days === $range; @endphp
++                <a href="{{ \App\Filament\Pages\Analytics::getUrl(['days' => $range]) }}"
++                   style="padding: 6px 14px; border-radius: 8px; font-size: 14px; text-decoration: none; border: 1px solid {{ $active ? '#14532d' : 'rgba(0,0,0,.15)' }}; background: {{ $active ? '#14532d' : '#fff' }}; color: {{ $active ? '#fff' : '#111827' }};">
++                    近 {{ $range }} 天
++                </a>
++            @endforeach
++        </div>
++    </div>
++
++    {{-- 关键指标 --}}
++    <div style="{{ $gridStyle }}">
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 13px; color: #6b7280;">新增用户</div>
++            <div style="font-size: 28px; font-weight: 700; margin-top: 4px;">{{ number_format($report['new_users']['total'] ?? 0) }}</div>
++            <div style="font-size: 12px; color: #6b7280;">近 {{ $days }} 天注册</div>
++        </div>
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 13px; color: #6b7280;">新增家庭</div>
++            <div style="font-size: 28px; font-weight: 700; margin-top: 4px;">{{ number_format($report['new_families']['total'] ?? 0) }}</div>
++            <div style="font-size: 12px; color: #6b7280;">近 {{ $days }} 天创建</div>
++        </div>
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 13px; color: #6b7280;">活跃家庭</div>
++            <div style="font-size: 28px; font-weight: 700; margin-top: 4px;">{{ number_format($report['active_families']['count'] ?? 0) }}</div>
++            <div style="font-size: 12px; color: #6b7280;">
++                活跃率 {{ $report['active_families']['rate_label'] ?? '0%' }}（总家庭 {{ number_format($report['active_families']['total_families'] ?? 0) }}）
++            </div>
++        </div>
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 13px; color: #6b7280;">流水数</div>
++            <div style="font-size: 28px; font-weight: 700; margin-top: 4px;">{{ number_format($report['feature_usage']['transactions'] ?? 0) }}</div>
++            <div style="font-size: 12px; color: #6b7280;">周期内有流水记录</div>
++        </div>
++    </div>
++
++    {{-- 趋势图 --}}
++    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
++        @foreach ([
++            ['title' => '新增用户趋势', 'data' => $report['new_users'] ?? ['total' => 0, 'trend' => []]],
++            ['title' => '新增家庭趋势', 'data' => $report['new_families'] ?? ['total' => 0, 'trend' => []]],
++        ] as $chart)
++            @php
++                $trend = $chart['data']['trend'] ?? [];
++                $maxValue = max(1, count($trend) > 0 ? max(array_column($trend, 'value')) : 1);
++            @endphp
++            <div style="{{ $cardStyle }}">
++                <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px;">
++                    <div style="font-size: 15px; font-weight: 600;">{{ $chart['title'] }}</div>
++                    <div style="font-size: 13px; color: #6b7280;">
++                        合计 {{ number_format($chart['data']['total'] ?? 0) }} · {{ $report['granularity_label'] ?? '' }}
++                    </div>
++                </div>
++                @if (empty($trend))
++                    <div style="font-size: 13px; color: #6b7280; padding: 40px 0; text-align: center;">暂无数据</div>
++                @else
++                    <div style="display: flex; align-items: flex-end; gap: {{ count($trend) > 31 ? '2px' : '4px' }}; height: 160px; border-bottom: 1px solid rgba(0,0,0,.1); padding-bottom: 2px;">
++                        @foreach ($trend as $bucket)
++                            @php $height = $bucket['value'] > 0 ? max(4, (int) round($bucket['value'] / $maxValue * 100)) : 0; @endphp
++                            <div style="flex: 1; min-width: 2px; height: 100%; display: flex; align-items: flex-end;"
++                                 title="{{ $bucket['start'] }} {{ $bucket['start'] !== $bucket['end'] ? '~ '.$bucket['end'] : '' }}：{{ $bucket['value'] }}">
++                                <div style="width: 100%; height: {{ $height }}%; background: {{ $barColor }}; border-radius: 3px 3px 0 0;"></div>
++                            </div>
++                        @endforeach
++                    </div>
++                    <div style="display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; margin-top: 4px;">
++                        <span>{{ $trend[0]['start'] }}</span>
++                        <span>峰值 {{ $maxValue }} / 桶</span>
++                        <span>{{ $trend[count($trend) - 1]['end'] }}</span>
++                    </div>
++                @endif
++            </div>
++        @endforeach
++    </div>
++
++    {{-- 功能使用与队列健康 --}}
++    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
++        <div style="{{ $cardStyle }}">
++            <div style="font-size: 15px; font-weight: 600; margin-bottom: 10px;">功能使用（近 {{ $days }} 天）</div>
++            <div style="{{ $gridStyle }}">
++                <div>
++                    <div style="font-size: 12px; color: #6b7280;">流水数</div>
++                    <div style="font-size: 22px; font-weight: 700;">{{ number_format($report['feature_usage']['transactions'] ?? 0) }}</div>
++                </div>
++                <div>
++                    <div style="font-size: 12px; color: #6b7280;">预算设置家庭数</div>
++                    <div style="font-size: 22px; font-weight: 700;">{{ number_format($report['feature_usage']['budget_families'] ?? 0) }}</div>
++                </div>
++                <div>
++                    <div style="font-size: 12px; color: #6b7280;">公告已读数</div>
++                    <div style="font-size: 22px; font-weight: 700;">{{ number_format($report['feature_usage']['announcement_reads'] ?? 0) }}</div>
++                </div>
++                <div>
++                    <div style="font-size: 12px; color: #6b7280;">消息已读数</div>
++                    <div style="font-size: 22px; font-weight: 700;">{{ number_format($report['feature_usage']['message_reads'] ?? 0) }}</div>
++                </div>
++            </div>
++        </div>
++
++        <div style="{{ $cardStyle }}">
++            <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px;">
++                <div style="font-size: 15px; font-weight: 600;">队列健康</div>
++                <div style="font-size: 12px; color: #6b7280;">
++                    最近 7 天失败：{{ ($report['queue']['available'] ?? false) ? number_format($report['queue']['recent_count'] ?? 0) : '—' }}
++                </div>
++            </div>
++
++            @if (! ($report['queue']['available'] ?? false))
++                <div style="font-size: 13px; color: #6b7280; margin-bottom: 8px;">
++                    未检测到 failed_jobs 队列表，已安全降级为 0，不影响其他指标。
++                </div>
++            @else
++                <div style="font-size: 13px; color: #6b7280; margin-bottom: 8px;">
++                    周期内失败总数：{{ number_format($report['queue']['total'] ?? 0) }}（{{ $report['granularity_label'] ?? '' }}）
++                </div>
++            @endif
++
++            @php
++                $queueTrend = $report['queue']['buckets'] ?? [];
++                $queueMax = max(1, count($queueTrend) > 0 ? max(array_column($queueTrend, 'value')) : 1);
++            @endphp
++            <div style="display: flex; align-items: flex-end; gap: {{ count($queueTrend) > 31 ? '2px' : '4px' }}; height: 80px; border-bottom: 1px solid rgba(0,0,0,.1);">
++                @forelse ($queueTrend as $bucket)
++                    @php $height = $bucket['value'] > 0 ? max(4, (int) round($bucket['value'] / $queueMax * 100)) : 0; @endphp
++                    <div style="flex: 1; min-width: 2px; height: 100%; display: flex; align-items: flex-end;"
++                         title="{{ $bucket['start'] }}：{{ $bucket['value'] }}">
++                        <div style="width: 100%; height: {{ $height }}%; background: #b91c1c; border-radius: 3px 3px 0 0;"></div>
++                    </div>
++                @empty
++                    <div style="font-size: 13px; color: #6b7280; width: 100%; text-align: center; padding: 24px 0;">暂无失败任务</div>
++                @endforelse
++            </div>
++
++            @if (! empty($report['queue']['latest']))
++                <div style="margin-top: 10px; overflow-x: auto;">
++                    <table style="width: 100%; font-size: 12px; border-collapse: collapse;">
++                        <thead>
++                        <tr style="text-align: left; color: #6b7280;">
++                            <th style="padding: 4px 6px;">失败时间</th>
++                            <th style="padding: 4px 6px;">队列</th>
++                            <th style="padding: 4px 6px;">异常摘要</th>
++                        </tr>
++                        </thead>
++                        <tbody>
++                        @foreach ($report['queue']['latest'] as $job)
++                            <tr style="border-top: 1px solid rgba(0,0,0,.06);">
++                                <td style="padding: 4px 6px; white-space: nowrap;">{{ $job['failed_at'] ?: '—' }}</td>
++                                <td style="padding: 4px 6px; white-space: nowrap;">{{ $job['queue'] ?: '—' }}</td>
++                                <td style="padding: 4px 6px;">{{ $job['exception_summary'] ?: '—' }}</td>
++                            </tr>
++                        @endforeach
++                        </tbody>
++                    </table>
++                </div>
++            @endif
++        </div>
++    </div>
++
++    {{-- 记账留存 --}}
++    <div style="{{ $cardStyle }}">
++        <div style="display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">
++            <div style="font-size: 15px; font-weight: 600;">记账留存（最近 6 个月）</div>
++            <div style="font-size: 12px; color: #6b7280;">留存率 = 本月活跃家庭与上月活跃家庭的交集 / 上月活跃家庭</div>
++        </div>
++        <div style="overflow-x: auto;">
++            <table style="width: 100%; font-size: 13px; border-collapse: collapse;">
++                <thead>
++                <tr style="text-align: left; color: #6b7280;">
++                    <th style="padding: 6px;">月份</th>
++                    <th style="padding: 6px;">活跃家庭</th>
++                    <th style="padding: 6px;">上月活跃家庭</th>
++                    <th style="padding: 6px;">留存家庭</th>
++                    <th style="padding: 6px;">留存率</th>
++                </tr>
++                </thead>
++                <tbody>
++                @forelse ($report['retention'] ?? [] as $row)
++                    <tr style="border-top: 1px solid rgba(0,0,0,.06);">
++                        <td style="padding: 6px;">{{ $row['month'] }}</td>
++                        <td style="padding: 6px;">{{ number_format($row['active_count']) }}</td>
++                        <td style="padding: 6px;">{{ number_format($row['previous_active_count']) }}</td>
++                        <td style="padding: 6px;">{{ number_format($row['retained_count']) }}</td>
++                        <td style="padding: 6px; font-weight: 600;">{{ $row['retention_label'] }}</td>
++                    </tr>
++                @empty
++                    <tr>
++                        <td colspan="5" style="padding: 16px; text-align: center; color: #6b7280;">暂无留存数据</td>
++                    </tr>
++                @endforelse
++                </tbody>
++            </table>
++        </div>
++    </div>
++</x-filament-panels::page>
+diff --git a/server/tests/Feature/AnalyticsTest.php b/server/tests/Feature/AnalyticsTest.php
+new file mode 100644
+index 0000000..98e3be3
+--- /dev/null
++++ b/server/tests/Feature/AnalyticsTest.php
+@@ -0,0 +1,513 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Pages\Analytics;
++use App\Filament\Widgets\AnalyticsOverview;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Admin\Services\AnalyticsService;
++use App\Modules\Budget\Models\Budget;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Notification\Models\Announcement;
++use App\Modules\Notification\Models\AnnouncementRead;
++use App\Modules\Notification\Models\UserMessage;
++use App\Support\AdminPermissions;
++use Carbon\Carbon;
++use Filament\Facades\Filament;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\DB;
++use Illuminate\Support\Facades\Schema;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class AnalyticsTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'analytics'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "analytics-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function makePortalUser(string $name, string $email, ?Carbon $createdAt = null): User
++    {
++        $user = User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => 'secret123',
++        ]);
++
++        if ($createdAt !== null) {
++            $user->forceFill(['created_at' => $createdAt])->save();
++        }
++
++        return $user;
++    }
++
++    private function createFamilyAt(User $owner, string $name, ?Carbon $createdAt = null): Family
++    {
++        $family = $this->createFamilyAs($owner, $name);
++
++        if ($createdAt !== null) {
++            $family->forceFill(['created_at' => $createdAt])->save();
++        }
++
++        return $family;
++    }
++
++    private function addTransaction(Family $family, Carbon $occurredAt, string $type = Transaction::TYPE_EXPENSE, int $amountCents = 1000): Transaction
++    {
++        $owner = User::query()->findOrFail($family->owner_id);
++        $account = $this->createAccount($family, '账户-'.uniqid(), 'cash');
++
++        return Transaction::create([
++            'family_id' => $family->id,
++            'account_id' => $account->id,
++            'member_id' => $owner->id,
++            'type' => $type,
++            'amount_cents' => $amountCents,
++            'occurred_at' => $occurredAt,
++            'created_by' => $owner->id,
++            'updated_by' => $owner->id,
++        ]);
++    }
++
++    public function test_analytics_page_permissions_and_read_only_access(): void
++    {
++        foreach ([
++            Admin::ROLE_SUPER_ADMIN,
++            Admin::ROLE_OPERATOR,
++            Admin::ROLE_FINANCE,
++            Admin::ROLE_READ_ONLY,
++        ] as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++            $admin = $this->makeAdmin($role, 'allow-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->assertTrue(AdminPermissions::allows($admin, AdminPermissions::VIEW_ANALYTICS));
++            $this->assertTrue(Analytics::canAccess());
++            $this->assertTrue(AnalyticsOverview::canView());
++
++            $this->get('/admin/analytics')
++                ->assertOk()
++                ->assertSee('运营看板')
++                ->assertSee('统计周期')
++                ->assertSee('新增用户趋势')
++                ->assertSee('新增家庭趋势')
++                ->assertSee('活跃家庭')
++                ->assertSee('记账留存')
++                ->assertSee('功能使用')
++                ->assertSee('队列健康')
++                ->assertSee('近 30 天注册');
++        }
++
++        // 游客被重定向到运营端登录页
++        $this->flushSession();
++        $this->app['auth']->forgetGuards();
++        $this->get('/admin/analytics')->assertRedirect(route('filament.admin.auth.login'));
++
++        // 门户用户无法访问运营看板
++        $portalUser = $this->makePortalUser('门户用户', 'analytics-portal@example.com');
++        $this->actingAs($portalUser, 'web');
++        $this->get('/admin/analytics')->assertRedirect(route('filament.admin.auth.login'));
++        $this->assertFalse(AdminPermissions::allows(null, AdminPermissions::VIEW_ANALYTICS));
++    }
++
++    public function test_analytics_date_range_switch_and_invalid_fallback(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_FINANCE, 'range');
++        $this->actingAs($admin, 'admin');
++
++        $this->get('/admin/analytics')
++            ->assertOk()
++            ->assertSee('近 30 天注册')
++            ->assertSee('按天聚合');
++
++        $this->get('/admin/analytics?days=7')
++            ->assertOk()
++            ->assertSee('近 7 天注册')
++            ->assertSee('近 7 天')
++            ->assertSee('按天聚合');
++
++        $this->get('/admin/analytics?days=90')
++            ->assertOk()
++            ->assertSee('近 90 天注册')
++            ->assertSee('按周聚合');
++
++        // 非法范围回退为 30 天
++        $this->get('/admin/analytics?days=999')
++            ->assertOk()
++            ->assertSee('近 30 天注册')
++            ->assertSee('按天聚合');
++
++        $this->assertSame(7, AnalyticsService::normalizeDays(7));
++        $this->assertSame(30, AnalyticsService::normalizeDays(30));
++        $this->assertSame(90, AnalyticsService::normalizeDays(90));
++        $this->assertSame(30, AnalyticsService::normalizeDays(15));
++
++        Livewire::test(Analytics::class)
++            ->assertSet('days', 30)
++            ->assertSee('运营看板');
++    }
++
++    public function test_new_users_and_families_trend_by_day_and_week(): void
++    {
++        $today = now()->startOfDay()->addHours(12);
++
++        $todayUser = $this->makePortalUser('今日用户', 'trend-u0@example.com', $today);
++        $d3User = $this->makePortalUser('三天前用户', 'trend-u3@example.com', $today->copy()->subDays(3));
++        $d10User = $this->makePortalUser('十天前用户', 'trend-u10@example.com', $today->copy()->subDays(10));
++        $d40User = $this->makePortalUser('四十天前用户', 'trend-u40@example.com', $today->copy()->subDays(40));
++
++        $this->createFamilyAt($todayUser, '今日家庭', $today);
++        $this->createFamilyAt($d3User, '三天前家庭', $today->copy()->subDays(3));
++        $this->createFamilyAt($d10User, '十天前家庭', $today->copy()->subDays(10));
++        $this->createFamilyAt($d40User, '四十天前家庭', $today->copy()->subDays(40));
++
++        // 7 天：按天聚合
++        $r7 = AnalyticsService::dashboard(7);
++        $this->assertSame('day', $r7['granularity']);
++        $this->assertSame(7, count($r7['new_users']['trend']));
++        $this->assertSame(2, $r7['new_users']['total']);
++        $this->assertSame(2, $r7['new_families']['total']);
++
++        $userByStart = collect($r7['new_users']['trend'])->keyBy('start');
++        $this->assertSame(1, $userByStart[$today->format('Y-m-d')]['value']);
++        $this->assertSame(1, $userByStart[$today->copy()->subDays(3)->format('Y-m-d')]['value']);
++        $this->assertSame(0, $userByStart[$today->copy()->subDays(1)->format('Y-m-d')]['value']);
++
++        $familyByStart = collect($r7['new_families']['trend'])->keyBy('start');
++        $this->assertSame(1, $familyByStart[$today->format('Y-m-d')]['value']);
++        $this->assertSame(1, $familyByStart[$today->copy()->subDays(3)->format('Y-m-d')]['value']);
++
++        // 30 天：按天聚合，包含 10 天前数据
++        $r30 = AnalyticsService::dashboard(30);
++        $this->assertSame('day', $r30['granularity']);
++        $this->assertSame(30, count($r30['new_users']['trend']));
++        $this->assertSame(3, $r30['new_users']['total']);
++        $this->assertSame(3, $r30['new_families']['total']);
++
++        // 90 天：按周聚合，包含 40 天前数据，总量与 buckets 之和一致
++        $r90 = AnalyticsService::dashboard(90);
++        $this->assertSame('week', $r90['granularity']);
++        $this->assertSame(4, $r90['new_users']['total']);
++        $this->assertSame(4, $r90['new_families']['total']);
++        $this->assertSame(13, count($r90['new_users']['trend']));
++        $this->assertSame(4, array_sum(array_column($r90['new_users']['trend'], 'value')));
++        $this->assertSame(4, array_sum(array_column($r90['new_families']['trend'], 'value')));
++    }
++
++    public function test_active_families_and_active_rate_ignore_soft_deleted_transactions(): void
++    {
++        $owner = $this->makePortalUser('活跃家庭主', 'active-owner@example.com');
++        $today = now()->startOfDay()->addHours(12);
++
++        $familyA = $this->createFamilyAs($owner, '活跃家庭A');
++        $familyB = $this->createFamilyAs($owner, '活跃家庭B');
++        $familyC = $this->createFamilyAs($owner, '沉默家庭C');
++
++        $this->addTransaction($familyA, $today);
++        $this->addTransaction($familyB, $today->copy()->subDays(40));
++        $deleted = $this->addTransaction($familyC, $today);
++        $deleted->delete();
++
++        $r7 = AnalyticsService::dashboard(7);
++        $this->assertSame(1, $r7['active_families']['count']);
++        $this->assertSame(3, $r7['active_families']['total_families']);
++        $this->assertSame(33.3, $r7['active_families']['rate']);
++        $this->assertSame('33.3%', $r7['active_families']['rate_label']);
++
++        $r90 = AnalyticsService::dashboard(90);
++        $this->assertSame(2, $r90['active_families']['count']);
++        $this->assertSame(3, $r90['active_families']['total_families']);
++        $this->assertSame(66.7, $r90['active_families']['rate']);
++        $this->assertSame('66.7%', $r90['active_families']['rate_label']);
++
++        // 无家庭时活跃率安全为 0%
++        Family::query()->delete();
++        Transaction::withTrashed()->forceDelete();
++        $empty = AnalyticsService::dashboard(7);
++        $this->assertSame(0, $empty['active_families']['count']);
++        $this->assertSame(0, $empty['active_families']['total_families']);
++        $this->assertSame(0.0, $empty['active_families']['rate']);
++        $this->assertSame('0%', $empty['active_families']['rate_label']);
++    }
++
++    public function test_monthly_bookkeeping_retention_intersection_rate(): void
++    {
++        $owner = $this->makePortalUser('留存用户', 'retention-owner@example.com');
++        $familyA = $this->createFamilyAs($owner, '留存家庭A');
++        $familyB = $this->createFamilyAs($owner, '留存家庭B');
++        $familyC = $this->createFamilyAs($owner, '留存家庭C');
++        $familyD = $this->createFamilyAs($owner, '留存家庭D');
++
++        $currentMonth = now()->startOfMonth();
++        $lastMonth = $currentMonth->copy()->subMonth();
++        $twoMonthsAgo = $currentMonth->copy()->subMonths(2);
++
++        // 上上月：D 活跃
++        $this->addTransaction($familyD, $twoMonthsAgo->copy()->addDays(2)->addHours(10));
++        // 上月：A、B 活跃，其中 A 本月继续活跃
++        $this->addTransaction($familyA, $lastMonth->copy()->addDays(2)->addHours(10));
++        $this->addTransaction($familyB, $lastMonth->copy()->addDays(3)->addHours(10));
++        // 本月：A、C 活跃
++        $this->addTransaction($familyA, now()->copy()->startOfDay()->addHours(10));
++        $this->addTransaction($familyC, now()->copy()->startOfDay()->addHours(11));
++
++        $rows = AnalyticsService::monthlyRetention(6);
++        $this->assertCount(6, $rows);
++
++        $byMonth = collect($rows)->keyBy('month');
++
++        $twoAgoRow = $byMonth[$twoMonthsAgo->format('Y-m')];
++        $this->assertSame(1, $twoAgoRow['active_count']);
++        $this->assertSame(0, $twoAgoRow['previous_active_count']);
++        $this->assertNull($twoAgoRow['retention_rate']);
++        $this->assertSame('—', $twoAgoRow['retention_label']);
++
++        // 上月：当前活跃 {A,B}，上月活跃 {D}，交集 0 => 0%
++        $lastRow = $byMonth[$lastMonth->format('Y-m')];
++        $this->assertSame(2, $lastRow['active_count']);
++        $this->assertSame(1, $lastRow['previous_active_count']);
++        $this->assertSame(0, $lastRow['retained_count']);
++        $this->assertSame(0.0, $lastRow['retention_rate']);
++        $this->assertSame('0%', $lastRow['retention_label']);
++
++        // 本月：当前活跃 {A,C}，上月活跃 {A,B}，交集 {A} => 1/2 = 50%
++        $currentRow = $byMonth[$currentMonth->format('Y-m')];
++        $this->assertSame(2, $currentRow['active_count']);
++        $this->assertSame(2, $currentRow['previous_active_count']);
++        $this->assertSame(1, $currentRow['retained_count']);
++        $this->assertSame(50.0, $currentRow['retention_rate']);
++        $this->assertSame('50%', $currentRow['retention_label']);
++    }
++
++    public function test_feature_usage_counts_within_selected_range(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'usage');
++        $today = now()->startOfDay()->addHours(12);
++
++        $u1 = $this->makePortalUser('功能用户甲', 'usage-u1@example.com');
++        $u2 = $this->makePortalUser('功能用户乙', 'usage-u2@example.com');
++        $u3 = $this->makePortalUser('功能用户丙', 'usage-u3@example.com');
++
++        $familyA = $this->createFamilyAs($u1, '功能家庭A');
++        $familyB = $this->createFamilyAs($u2, '功能家庭B');
++        $familyC = $this->createFamilyAs($u3, '功能家庭C');
++
++        // 流水：7 天内 2 条，30 天内 3 条
++        $this->addTransaction($familyA, $today);
++        $this->addTransaction($familyA, $today->copy()->subDays(5));
++        $this->addTransaction($familyB, $today->copy()->subDays(20));
++
++        // 预算：7 天内设置家庭 2 个（A、B），30 天内 3 个（含 C）
++        $budgetA = Budget::create([
++            'family_id' => $familyA->id,
++            'period' => now()->format('Y-m'),
++            'scope' => Budget::SCOPE_TOTAL,
++            'category_id' => null,
++            'amount_cents' => 100000,
++        ]);
++        $budgetA->forceFill(['created_at' => $today])->save();
++
++        $budgetB = Budget::create([
++            'family_id' => $familyB->id,
++            'period' => now()->format('Y-m'),
++            'scope' => Budget::SCOPE_TOTAL,
++            'category_id' => null,
++            'amount_cents' => 100000,
++        ]);
++        $budgetB->forceFill(['created_at' => $today->copy()->subDays(2)])->save();
++
++        $budgetC = Budget::create([
++            'family_id' => $familyC->id,
++            'period' => now()->subMonth()->format('Y-m'),
++            'scope' => Budget::SCOPE_TOTAL,
++            'category_id' => null,
++            'amount_cents' => 100000,
++        ]);
++        $budgetC->forceFill(['created_at' => $today->copy()->subDays(20)])->save();
++
++        // 公告已读：7 天内 2 条，30 天内 3 条
++        $announcement = Announcement::create([
++            'family_id' => null,
++            'title' => '功能统计公告',
++            'content' => '<p>正文</p>',
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now(),
++            'admin_id' => $admin->id,
++        ]);
++
++        foreach ([
++            [$u1, $today],
++            [$u2, $today->copy()->subDays(2)],
++            [$u3, $today->copy()->subDays(20)],
++        ] as [$user, $readAt]) {
++            AnnouncementRead::create([
++                'announcement_id' => $announcement->id,
++                'user_id' => $user->id,
++                'read_at' => $readAt,
++            ]);
++        }
++
++        // 消息已读：7 天内 1 条，30 天内 2 条（未读消息不计）
++        UserMessage::create([
++            'message_id' => null,
++            'user_id' => $u1->id,
++            'title' => '消息一',
++            'content' => '内容一',
++            'read_at' => $today,
++        ]);
++        UserMessage::create([
++            'message_id' => null,
++            'user_id' => $u2->id,
++            'title' => '消息二',
++            'content' => '内容二',
++            'read_at' => $today->copy()->subDays(20),
++        ]);
++        UserMessage::create([
++            'message_id' => null,
++            'user_id' => $u3->id,
++            'title' => '未读消息',
++            'content' => '内容三',
++            'read_at' => null,
++        ]);
++
++        $r7 = AnalyticsService::dashboard(7)['feature_usage'];
++        $this->assertSame(2, $r7['transactions']);
++        $this->assertSame(2, $r7['budget_families']);
++        $this->assertSame(2, $r7['announcement_reads']);
++        $this->assertSame(1, $r7['message_reads']);
++
++        $r30 = AnalyticsService::dashboard(30)['feature_usage'];
++        $this->assertSame(3, $r30['transactions']);
++        $this->assertSame(3, $r30['budget_families']);
++        $this->assertSame(3, $r30['announcement_reads']);
++        $this->assertSame(2, $r30['message_reads']);
++    }
++
++    public function test_queue_health_degrades_without_failed_jobs_table_and_counts_when_present(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'queue');
++        $this->actingAs($admin, 'admin');
++
++        $this->assertFalse(Schema::hasTable('failed_jobs'));
++
++        // 无 failed_jobs 表：安全降级为 0 和空列表
++        $empty = AnalyticsService::dashboard(7)['queue'];
++        $this->assertFalse($empty['available']);
++        $this->assertSame(0, $empty['total']);
++        $this->assertSame(0, $empty['recent_count']);
++        $this->assertSame([], $empty['latest']);
++        $this->assertCount(7, $empty['buckets']);
++        $this->assertSame(0, array_sum(array_column($empty['buckets'], 'value')));
++
++        $this->get('/admin/analytics?days=7')
++            ->assertOk()
++            ->assertSee('队列健康')
++            ->assertSee('未检测到 failed_jobs 队列表');
++
++        // 创建 failed_jobs 表并写入数据
++        Schema::create('failed_jobs', function (Blueprint $table) {
++            $table->id();
++            $table->string('uuid')->unique();
++            $table->text('connection');
++            $table->text('queue');
++            $table->longText('payload');
++            $table->longText('exception');
++            $table->timestamp('failed_at')->useCurrent();
++        });
++
++        $today = now()->startOfDay()->addHours(10);
++        $rows = [
++            ['uuid' => 'uuid-today-a', 'failed_at' => $today->copy()->format('Y-m-d H:i:s'), 'exception' => "RuntimeException: first failure\n#0 trace"],
++            ['uuid' => 'uuid-today-b', 'failed_at' => $today->copy()->addHour()->format('Y-m-d H:i:s'), 'exception' => "RuntimeException: second failure\n#0 trace"],
++            ['uuid' => 'uuid-d3', 'failed_at' => $today->copy()->subDays(3)->format('Y-m-d H:i:s'), 'exception' => "LogicException: three days ago\n#0 trace"],
++            ['uuid' => 'uuid-d20', 'failed_at' => $today->copy()->subDays(20)->format('Y-m-d H:i:s'), 'exception' => "LogicException: twenty days ago\n#0 trace"],
++        ];
++
++        foreach ($rows as $row) {
++            DB::table('failed_jobs')->insert([
++                'uuid' => $row['uuid'],
++                'connection' => 'database',
++                'queue' => 'default',
++                'payload' => '{}',
++                'exception' => $row['exception'],
++                'failed_at' => $row['failed_at'],
++            ]);
++        }
++
++        $q7 = AnalyticsService::dashboard(7)['queue'];
++        $this->assertTrue($q7['available']);
++        // 7 天内：今日 2 条 + 3 天前 1 条
++        $this->assertSame(3, $q7['total']);
++        $this->assertSame(3, $q7['recent_count']);
++        $byStart = collect($q7['buckets'])->keyBy('start');
++        $this->assertSame(2, $byStart[$today->format('Y-m-d')]['value']);
++        $this->assertSame(1, $byStart[$today->copy()->subDays(3)->format('Y-m-d')]['value']);
++        $this->assertSame(0, $byStart[$today->copy()->subDays(1)->format('Y-m-d')]['value']);
++        $this->assertCount(4, $q7['latest']);
++        $this->assertSame('uuid-today-b', $q7['latest'][0]['uuid']);
++        $this->assertSame('RuntimeException: second failure', $q7['latest'][0]['exception_summary']);
++        $this->assertSame('default', $q7['latest'][0]['queue']);
++
++        // 30 天：包含 20 天前 1 条
++        $q30 = AnalyticsService::dashboard(30)['queue'];
++        $this->assertSame(4, $q30['total']);
++        $this->assertCount(30, $q30['buckets']);
++
++        $this->get('/admin/analytics?days=7')
++            ->assertOk()
++            ->assertSee('队列健康')
++            ->assertSee('最近 7 天失败：3')
++            ->assertSee('周期内失败总数：3')
++            ->assertSee('RuntimeException: second failure');
++    }
++
++    public function test_dashboard_widget_cards_render_and_respect_permission(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_READ_ONLY, 'widget');
++        $this->actingAs($admin, 'admin');
++
++        $owner = $this->makePortalUser('卡片用户', 'widget-owner@example.com');
++        $family = $this->createFamilyAs($owner, '卡片家庭');
++        $this->addTransaction($family, now()->startOfDay()->addHours(12));
++
++        $this->assertTrue(AnalyticsOverview::canView());
++
++        $this->get('/admin')
++            ->assertOk()
++            ->assertSee('新增家庭（近 30 天）')
++            ->assertSee('活跃家庭（近 30 天）')
++            ->assertSee('失败任务（近 7 天）');
++
++        Livewire::test(AnalyticsOverview::class)
++            ->assertSee('新增家庭（近 30 天）')
++            ->assertSee('活跃家庭（近 30 天）')
++            ->assertSee('失败任务（近 7 天）')
++            ->assertSee('队列未启用或暂无数据');
++
++        // 原有 StatsOverview 不受影响
++        Livewire::test(\App\Filament\Widgets\StatsOverview::class)
++            ->assertSee('用户数')
++            ->assertSee('家庭数');
++    }
++}

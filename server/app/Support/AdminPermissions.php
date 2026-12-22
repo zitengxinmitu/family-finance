@@ -29,6 +29,7 @@ class AdminPermissions
     public const MANAGE_FEEDBACKS = 'feedbacks.manage';
     public const MANAGE_CATEGORY_TEMPLATES = 'category_templates.manage';
     public const MANAGE_HELP_ARTICLES = 'help_articles.manage';
+    public const VIEW_ANALYTICS = 'analytics.view';
 
     /**
      * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
@@ -58,9 +59,11 @@ class AdminPermissions
             self::MANAGE_FEEDBACKS,
             self::MANAGE_CATEGORY_TEMPLATES,
             self::MANAGE_HELP_ARTICLES,
+            self::VIEW_ANALYTICS,
         ],
         Admin::ROLE_FINANCE => [
             self::DASHBOARD,
+            self::VIEW_ANALYTICS,
             self::VIEW_FAMILIES,
             self::VIEW_USERS,
             self::VIEW_TRANSACTIONS,
@@ -75,6 +78,7 @@ class AdminPermissions
         ],
         Admin::ROLE_READ_ONLY => [
             self::DASHBOARD,
+            self::VIEW_ANALYTICS,
             self::VIEW_FAMILIES,
             self::VIEW_USERS,
             self::VIEW_TRANSACTIONS,
