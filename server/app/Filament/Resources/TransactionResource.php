@@ -12,6 +12,7 @@ use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\TransactionService;
 use App\Support\AdminPermissions;
 use App\Support\BusinessException;
+use App\Support\CsvExport;
 use App\Support\Labels;
 use App\Support\Money;
 use Closure;
@@ -439,22 +440,11 @@ class TransactionResource extends Resource
 
                         $filename = 'transactions-'.now()->format('Ymd-His').'.csv';
 
-                        return response()->streamDownload(function () use ($query): void {
-                            $handle = fopen('php://output', 'w');
-
-                            fwrite($handle, "\xEF\xBB\xBF");
-                            fputcsv($handle, self::csvHeaders(), ',', '"', '');
-
-                            $query->chunk(500, function ($transactions) use ($handle): void {
-                                foreach ($transactions as $transaction) {
-                                    fputcsv($handle, self::csvRow($transaction), ',', '"', '');
-                                }
-                            });
-
-                            fclose($handle);
-                        }, $filename, [
-                            'Content-Type' => 'text/csv; charset=UTF-8',
-                        ]);
+                        return CsvExport::download(
+                            $filename,
+                            self::csvHeaders(),
+                            $query->lazy(500)->map(fn (Transaction $transaction): array => self::csvRow($transaction)),
+                        );
                     }),
             ])
             ->actions([

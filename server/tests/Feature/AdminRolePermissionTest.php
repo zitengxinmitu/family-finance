@@ -466,7 +466,7 @@ class AdminRolePermissionTest extends TestCase
         Livewire::test(ListTransactions::class)
             ->assertTableActionHidden('edit', $platform['transaction'])
             ->assertTableActionHidden('delete', $platform['transaction'])
-            ->assertTableActionHidden('exportCsv');
+            ->assertTableActionVisible('exportCsv');
 
         Livewire::test(ListAnnouncements::class)
             ->assertActionHidden('create')
@@ -479,7 +479,7 @@ class AdminRolePermissionTest extends TestCase
         $this->assertFalse(TransactionResource::canDelete($platform['transaction']));
         $this->assertFalse(AdminPermissions::can(AdminPermissions::BOOKKEEPING));
         $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS));
-        $this->assertFalse(AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS));
+        $this->assertTrue(AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS));
         $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS));
         $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES));
         $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_USERS));

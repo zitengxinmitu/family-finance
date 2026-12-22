@@ -9,6 +9,7 @@ use App\Modules\Family\Models\FamilyMember;
 use App\Modules\Family\Services\FamilyService;
 use App\Support\AdminPermissions;
 use App\Support\BusinessException;
+use App\Support\CsvExport;
 use App\Support\Labels;
 use Filament\Forms;
 use Filament\Infolists;
@@ -97,6 +98,25 @@ class FamilyResource extends Resource
                 Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
             ])
             ->defaultSort('id', 'desc')
+            ->headerActions([
+                Tables\Actions\Action::make('exportCsv')
+                    ->label('导出 CSV')
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::VIEW_FAMILIES))
+                    ->action(function (Tables\Contracts\HasTable $livewire) {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::VIEW_FAMILIES);
+
+                        $query = $livewire->getTableQueryForExport()
+                            ->with('owner')
+                            ->orderBy('families.id');
+
+                        return CsvExport::download(
+                            'families-'.now()->format('Ymd-His').'.csv',
+                            self::csvHeaders(),
+                            $query->lazy(500)->map(fn (Family $family): array => self::csvRow($family)),
+                        );
+                    }),
+            ])
             ->actions([
                 Tables\Actions\ViewAction::make()->label('查看'),
                 Tables\Actions\Action::make('disable')
@@ -312,6 +332,32 @@ class FamilyResource extends Resource
         return [
             'index' => Pages\ListFamilies::route('/'),
             'view' => Pages\ViewFamily::route('/{record}'),
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function csvHeaders(): array
+    {
+        return ['ID', '家庭名称', '创建者', '创建者邮箱', '成员数', '账户数', '流水数', '状态', '创建时间'];
+    }
+
+    /**
+     * @return array<int, string|int>
+     */
+    private static function csvRow(Family $family): array
+    {
+        return [
+            (int) $family->id,
+            (string) $family->name,
+            $family->owner?->name ?? '',
+            $family->owner?->email ?? '',
+            (int) ($family->members_count ?? 0),
+            (int) ($family->accounts_count ?? 0),
+            (int) ($family->transactions_count ?? 0),
+            $family->disabled_at !== null ? '已停用' : '正常',
+            $family->created_at?->format('Y-m-d H:i:s') ?? '',
         ];
     }
 }

@@ -1,0 +1,1342 @@
+diff --git a/server/app/Filament/Pages/ReportExport.php b/server/app/Filament/Pages/ReportExport.php
+new file mode 100644
+index 0000000..176df55
+--- /dev/null
++++ b/server/app/Filament/Pages/ReportExport.php
+@@ -0,0 +1,213 @@
++<?php
++
++namespace App\Filament\Pages;
++
++use App\Modules\Family\Models\Family;
++use App\Modules\Report\Services\ReportService;
++use App\Support\AdminPermissions;
++use App\Support\CsvExport;
++use App\Support\Labels;
++use App\Support\Money;
++use Closure;
++use Filament\Forms;
++use Filament\Forms\Concerns\InteractsWithForms;
++use Filament\Forms\Contracts\HasForms;
++use Filament\Forms\Form;
++use Filament\Pages\Page;
++use Symfony\Component\HttpFoundation\StreamedResponse;
++
++class ReportExport extends Page implements HasForms
++{
++    use InteractsWithForms;
++
++    protected static ?string $navigationIcon = 'heroicon-o-document-arrow-down';
++
++    protected static ?string $navigationLabel = '报表导出';
++
++    protected static ?string $title = '报表导出';
++
++    protected static ?int $navigationSort = 10;
++
++    protected static string $view = 'filament.pages.report-export';
++
++    protected static ?string $slug = 'reports/export';
++
++    public ?array $data = [];
++
++    public static function canAccess(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_REPORTS);
++    }
++
++    public function mount(): void
++    {
++        $this->form->fill([
++            'family_id' => null,
++            'period' => now()->format('Y-m'),
++            'report_type' => 'monthly',
++        ]);
++    }
++
++    public function form(Form $form): Form
++    {
++        return $form
++            ->schema([
++                Forms\Components\Select::make('family_id')
++                    ->label('家庭')
++                    ->options(fn (): array => Family::query()->orderBy('id')->pluck('name', 'id')->all())
++                    ->searchable()
++                    ->required()
++                    ->validationMessages([
++                        'required' => '请选择家庭',
++                    ]),
++                Forms\Components\TextInput::make('period')
++                    ->label('周期')
++                    ->placeholder('YYYY-MM')
++                    ->required()
++                    ->rule(fn (): Closure => function (string $attribute, $value, Closure $fail): void {
++                        if (blank($value)) {
++                            return;
++                        }
++
++                        if (! preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', (string) $value)) {
++                            $fail('周期格式应为 YYYY-MM，例如 2026-12');
++                        }
++                    })
++                    ->validationMessages([
++                        'required' => '请输入周期',
++                    ]),
++                Forms\Components\Select::make('report_type')
++                    ->label('报表类型')
++                    ->options([
++                        'monthly' => '月度报表',
++                        'budget_vs_actual' => '预算 vs 实际',
++                    ])
++                    ->required()
++                    ->in(['monthly', 'budget_vs_actual'])
++                    ->validationMessages([
++                        'required' => '请选择报表类型',
++                        'in' => '报表类型无效',
++                    ]),
++            ])
++            ->columns(3)
++            ->statePath('data');
++    }
++
++    public function submit(): ?StreamedResponse
++    {
++        return $this->export();
++    }
++
++    public function export(): ?StreamedResponse
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::EXPORT_REPORTS);
++
++        $state = $this->form->getState();
++        $family = Family::query()->find((int) ($state['family_id'] ?? 0));
++
++        if ($family === null) {
++            $this->addError('data.family_id', '所选家庭不存在');
++
++            return null;
++        }
++
++        $period = (string) $state['period'];
++
++        if ((string) $state['report_type'] === 'budget_vs_actual') {
++            $report = ReportService::budgetVsActual($family, $period);
++
++            return CsvExport::download(
++                'budget-vs-actual-'.$family->id.'-'.$period.'.csv',
++                ['报表类型', '家庭', '周期', '预算范围', '分类', '预算金额（元）', '实际支出（元）', '执行率'],
++                $this->budgetRows($family, $period, $report),
++            );
++        }
++
++        $report = ReportService::monthly($family, $period);
++
++        return CsvExport::download(
++            'monthly-report-'.$family->id.'-'.$period.'.csv',
++            ['报表类型', '家庭', '周期', '区块', '分类/成员', '类型', '收入（元）', '支出（元）', '结余（元）'],
++            $this->monthlyRows($family, $period, $report),
++        );
++    }
++
++    /**
++     * @return array<int, array<int, string>>
++     */
++    private function monthlyRows(Family $family, string $period, array $report): array
++    {
++        $rows = [[
++            '月度报表',
++            (string) $family->name,
++            $period,
++            '汇总',
++            '合计',
++            '',
++            Money::toYuanInput((int) $report['income_cents']),
++            Money::toYuanInput((int) $report['expense_cents']),
++            Money::toYuanInput((int) $report['balance_cents']),
++        ]];
++
++        foreach ($report['by_category'] as $item) {
++            $isIncome = ($item['type'] ?? '') === 'income';
++            $amount = Money::toYuanInput((int) ($item['amount_cents'] ?? 0));
++
++            $rows[] = [
++                '月度报表',
++                (string) $family->name,
++                $period,
++                '按分类',
++                (string) ($item['name'] ?? '未分类'),
++                Labels::categoryType($item['type'] ?? ''),
++                $isIncome ? $amount : '',
++                $isIncome ? '' : $amount,
++                '',
++            ];
++        }
++
++        foreach ($report['by_member'] as $item) {
++            $income = (int) ($item['income_cents'] ?? 0);
++            $expense = (int) ($item['expense_cents'] ?? 0);
++
++            $rows[] = [
++                '月度报表',
++                (string) $family->name,
++                $period,
++                '按成员',
++                (string) ($item['name'] ?? '未知成员'),
++                '',
++                Money::toYuanInput($income),
++                Money::toYuanInput($expense),
++                Money::toYuanInput($income - $expense),
++            ];
++        }
++
++        return $rows;
++    }
++
++    /**
++     * @return array<int, array<int, string>>
++     */
++    private function budgetRows(Family $family, string $period, array $report): array
++    {
++        $rows = [];
++
++        foreach ($report['items'] as $item) {
++            $usage = $item['usage'] ?? null;
++
++            $rows[] = [
++                '预算 vs 实际',
++                (string) $family->name,
++                $period,
++                Labels::budgetScope($item['scope'] ?? ''),
++                (string) ($item['category_name'] ?? '—'),
++                Money::toYuanInput((int) ($item['amount_cents'] ?? 0)),
++                Money::toYuanInput((int) ($item['actual_cents'] ?? $item['used_cents'] ?? 0)),
++                $usage === null ? '—' : number_format(((float) $usage) * 100, 2).'%',
++            ];
++        }
++
++        return $rows;
++    }
++}
+diff --git a/server/app/Filament/Resources/FamilyResource.php b/server/app/Filament/Resources/FamilyResource.php
+index b760097..7d79815 100644
+--- a/server/app/Filament/Resources/FamilyResource.php
++++ b/server/app/Filament/Resources/FamilyResource.php
+@@ -9,6 +9,7 @@
+ use App\Modules\Family\Services\FamilyService;
+ use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
++use App\Support\CsvExport;
+ use App\Support\Labels;
+ use Filament\Forms;
+ use Filament\Infolists;
+@@ -97,6 +98,25 @@ public static function table(Table $table): Table
+                 Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
+             ])
+             ->defaultSort('id', 'desc')
++            ->headerActions([
++                Tables\Actions\Action::make('exportCsv')
++                    ->label('导出 CSV')
++                    ->icon('heroicon-o-arrow-down-tray')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::VIEW_FAMILIES))
++                    ->action(function (Tables\Contracts\HasTable $livewire) {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::VIEW_FAMILIES);
++
++                        $query = $livewire->getTableQueryForExport()
++                            ->with('owner')
++                            ->orderBy('families.id');
++
++                        return CsvExport::download(
++                            'families-'.now()->format('Ymd-His').'.csv',
++                            self::csvHeaders(),
++                            $query->lazy(500)->map(fn (Family $family): array => self::csvRow($family)),
++                        );
++                    }),
++            ])
+             ->actions([
+                 Tables\Actions\ViewAction::make()->label('查看'),
+                 Tables\Actions\Action::make('disable')
+@@ -314,4 +334,30 @@ public static function getPages(): array
+             'view' => Pages\ViewFamily::route('/{record}'),
+         ];
+     }
++
++    /**
++     * @return array<int, string>
++     */
++    public static function csvHeaders(): array
++    {
++        return ['ID', '家庭名称', '创建者', '创建者邮箱', '成员数', '账户数', '流水数', '状态', '创建时间'];
++    }
++
++    /**
++     * @return array<int, string|int>
++     */
++    private static function csvRow(Family $family): array
++    {
++        return [
++            (int) $family->id,
++            (string) $family->name,
++            $family->owner?->name ?? '',
++            $family->owner?->email ?? '',
++            (int) ($family->members_count ?? 0),
++            (int) ($family->accounts_count ?? 0),
++            (int) ($family->transactions_count ?? 0),
++            $family->disabled_at !== null ? '已停用' : '正常',
++            $family->created_at?->format('Y-m-d H:i:s') ?? '',
++        ];
++    }
+ }
+diff --git a/server/app/Filament/Resources/ReconciliationResource.php b/server/app/Filament/Resources/ReconciliationResource.php
+new file mode 100644
+index 0000000..964dfe2
+--- /dev/null
++++ b/server/app/Filament/Resources/ReconciliationResource.php
+@@ -0,0 +1,251 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\ReconciliationResource\Pages;
++use App\Modules\Ledger\Models\Transaction;
++use App\Support\AdminPermissions;
++use App\Support\CsvExport;
++use App\Support\Labels;
++use App\Support\Money;
++use Filament\Forms;
++use Filament\Infolists;
++use Filament\Infolists\Infolist;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++
++class ReconciliationResource extends Resource
++{
++    protected static ?string $model = Transaction::class;
++
++    protected static ?string $slug = 'reconciliations';
++
++    protected static ?string $navigationIcon = 'heroicon-o-scale';
++
++    protected static ?string $navigationLabel = '对账记录';
++
++    protected static ?string $modelLabel = '对账记录';
++
++    protected static ?string $pluralModelLabel = '对账记录';
++
++    protected static ?int $navigationSort = 11;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_RECONCILIATION);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_RECONCILIATION);
++    }
++
++    public static function canCreate(): bool
++    {
++        return false;
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery()
++            ->where('transactions.type', Transaction::TYPE_ADJUSTMENT)
++            ->with([
++                'family',
++                'member',
++                'account',
++                'category',
++                'creator',
++                'updater',
++                'attachments',
++            ]);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('family.name')->label('家庭')->placeholder('—'),
++                Tables\Columns\TextColumn::make('member.name')->label('成员')->placeholder('—'),
++                Tables\Columns\TextColumn::make('amount_cents')
++                    ->label('金额（元）')
++                    ->formatStateUsing(fn ($state): string => Money::format((int) $state))
++                    ->alignEnd()
++                    ->sortable(),
++                Tables\Columns\TextColumn::make('account.name')->label('账户')->placeholder('—'),
++                Tables\Columns\TextColumn::make('category.name')->label('分类')->placeholder('—'),
++                Tables\Columns\TextColumn::make('occurred_at')->label('发生时间')->dateTime('Y-m-d H:i:s')->sortable(),
++                Tables\Columns\TextColumn::make('note')->label('备注')->limit(40)->placeholder('—'),
++                Tables\Columns\TextColumn::make('creator.name')->label('创建人')->placeholder('—'),
++                Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
++            ])
++            ->defaultSort('id', 'desc')
++            ->filters([
++                Tables\Filters\SelectFilter::make('family_id')
++                    ->label('家庭')
++                    ->relationship('family', 'name')
++                    ->searchable()
++                    ->preload(),
++                Tables\Filters\Filter::make('occurred_range')
++                    ->label('发生时间区间')
++                    ->form([
++                        Forms\Components\DatePicker::make('from')->label('开始日期'),
++                        Forms\Components\DatePicker::make('until')->label('结束日期'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        return $query
++                            ->when(
++                                $data['from'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('transactions.occurred_at', '>=', $date),
++                            )
++                            ->when(
++                                $data['until'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('transactions.occurred_at', '<=', $date),
++                            );
++                    }),
++                Tables\Filters\Filter::make('amount_range')
++                    ->label('金额区间（元）')
++                    ->form([
++                        Forms\Components\TextInput::make('min')->label('最小金额（元）'),
++                        Forms\Components\TextInput::make('max')->label('最大金额（元）'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        $min = filled($data['min'] ?? null) ? Money::toCents((string) $data['min']) : null;
++                        $max = filled($data['max'] ?? null) ? Money::toCents((string) $data['max']) : null;
++
++                        return $query
++                            ->when($min !== null, fn (Builder $builder) => $builder->where('transactions.amount_cents', '>=', $min))
++                            ->when($max !== null, fn (Builder $builder) => $builder->where('transactions.amount_cents', '<=', $max));
++                    }),
++            ])
++            ->headerActions([
++                Tables\Actions\Action::make('exportCsv')
++                    ->label('导出 CSV')
++                    ->icon('heroicon-o-arrow-down-tray')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::EXPORT_RECONCILIATION))
++                    ->action(function (Tables\Contracts\HasTable $livewire) {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::EXPORT_RECONCILIATION);
++
++                        $query = $livewire->getTableQueryForExport()
++                            ->with(['family', 'member', 'account', 'category', 'creator'])
++                            ->orderBy('transactions.id');
++
++                        return CsvExport::download(
++                            'reconciliations-'.now()->format('Ymd-His').'.csv',
++                            self::csvHeaders(),
++                            $query->lazy(500)->map(fn (Transaction $transaction): array => self::csvRow($transaction)),
++                        );
++                    }),
++            ])
++            ->actions([
++                Tables\Actions\ViewAction::make()->label('查看'),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function infolist(Infolist $infolist): Infolist
++    {
++        return $infolist->schema([
++            Infolists\Components\Section::make('对账调整信息')
++                ->schema([
++                    Infolists\Components\TextEntry::make('id')->label('流水 ID'),
++                    Infolists\Components\TextEntry::make('family.name')->label('家庭')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('member.name')->label('成员')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('type')
++                        ->label('类型')
++                        ->formatStateUsing(fn (?string $state): string => Labels::transactionType($state)),
++                    Infolists\Components\TextEntry::make('amount_cents')
++                        ->label('金额（元）')
++                        ->formatStateUsing(fn ($state): string => Money::format((int) $state)),
++                    Infolists\Components\TextEntry::make('account.name')->label('账户')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('category.name')->label('分类')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('occurred_at')->label('发生时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('creator.name')->label('创建人')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('updater.name')->label('更新人')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('updated_at')->label('更新时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('note')
++                        ->label('备注')
++                        ->placeholder('—')
++                        ->columnSpanFull(),
++                ])
++                ->columns(2),
++            Infolists\Components\Section::make('关联附件（只读）')
++                ->schema([
++                    Infolists\Components\TextEntry::make('attachments_summary')
++                        ->label('附件')
++                        ->state(function (Transaction $record): string {
++                            $record->loadMissing('attachments');
++
++                            if ($record->attachments->isEmpty()) {
++                                return '暂无附件';
++                            }
++
++                            return $record->attachments
++                                ->map(fn ($file) => $file->original_name.'（'.$file->mime.'，'.number_format(((int) $file->size) / 1024, 1).' KB）')
++                                ->implode('；');
++                        })
++                        ->columnSpanFull(),
++                ]),
++        ]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListReconciliations::route('/'),
++            'view' => Pages\ViewReconciliation::route('/{record}'),
++        ];
++    }
++
++    /**
++     * @return array<int, string>
++     */
++    public static function csvHeaders(): array
++    {
++        return ['ID', '家庭', '成员', '类型', '金额（元）', '账户', '分类', '发生时间', '备注', '创建人', '创建时间'];
++    }
++
++    /**
++     * @return array<int, string|int>
++     */
++    private static function csvRow(Transaction $transaction): array
++    {
++        return [
++            (int) $transaction->id,
++            $transaction->family?->name ?? '',
++            $transaction->member?->name ?? '',
++            Labels::transactionType($transaction->type),
++            Money::toYuanInput((int) $transaction->amount_cents),
++            $transaction->account?->name ?? '',
++            $transaction->category?->name ?? '',
++            $transaction->occurred_at?->format('Y-m-d H:i:s') ?? '',
++            $transaction->note ?? '',
++            $transaction->creator?->name ?? '',
++            $transaction->created_at?->format('Y-m-d H:i:s') ?? '',
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/ReconciliationResource/Pages/ListReconciliations.php b/server/app/Filament/Resources/ReconciliationResource/Pages/ListReconciliations.php
+new file mode 100644
+index 0000000..25d2607
+--- /dev/null
++++ b/server/app/Filament/Resources/ReconciliationResource/Pages/ListReconciliations.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Filament\Resources\ReconciliationResource\Pages;
++
++use App\Filament\Resources\ReconciliationResource;
++use Filament\Resources\Pages\ListRecords;
++
++class ListReconciliations extends ListRecords
++{
++    protected static string $resource = ReconciliationResource::class;
++}
+diff --git a/server/app/Filament/Resources/ReconciliationResource/Pages/ViewReconciliation.php b/server/app/Filament/Resources/ReconciliationResource/Pages/ViewReconciliation.php
+new file mode 100644
+index 0000000..8948698
+--- /dev/null
++++ b/server/app/Filament/Resources/ReconciliationResource/Pages/ViewReconciliation.php
+@@ -0,0 +1,16 @@
++<?php
++
++namespace App\Filament\Resources\ReconciliationResource\Pages;
++
++use App\Filament\Resources\ReconciliationResource;
++use Filament\Resources\Pages\ViewRecord;
++
++class ViewReconciliation extends ViewRecord
++{
++    protected static string $resource = ReconciliationResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [];
++    }
++}
+diff --git a/server/app/Filament/Resources/TransactionResource.php b/server/app/Filament/Resources/TransactionResource.php
+index fe84ba9..d3466c6 100644
+--- a/server/app/Filament/Resources/TransactionResource.php
++++ b/server/app/Filament/Resources/TransactionResource.php
+@@ -12,6 +12,7 @@
+ use App\Modules\Ledger\Services\TransactionService;
+ use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
++use App\Support\CsvExport;
+ use App\Support\Labels;
+ use App\Support\Money;
+ use Closure;
+@@ -439,22 +440,11 @@ public static function table(Table $table): Table
+ 
+                         $filename = 'transactions-'.now()->format('Ymd-His').'.csv';
+ 
+-                        return response()->streamDownload(function () use ($query): void {
+-                            $handle = fopen('php://output', 'w');
+-
+-                            fwrite($handle, "\xEF\xBB\xBF");
+-                            fputcsv($handle, self::csvHeaders(), ',', '"', '');
+-
+-                            $query->chunk(500, function ($transactions) use ($handle): void {
+-                                foreach ($transactions as $transaction) {
+-                                    fputcsv($handle, self::csvRow($transaction), ',', '"', '');
+-                                }
+-                            });
+-
+-                            fclose($handle);
+-                        }, $filename, [
+-                            'Content-Type' => 'text/csv; charset=UTF-8',
+-                        ]);
++                        return CsvExport::download(
++                            $filename,
++                            self::csvHeaders(),
++                            $query->lazy(500)->map(fn (Transaction $transaction): array => self::csvRow($transaction)),
++                        );
+                     }),
+             ])
+             ->actions([
+diff --git a/server/app/Filament/Resources/UserResource.php b/server/app/Filament/Resources/UserResource.php
+index 6655c24..a3e35d2 100644
+--- a/server/app/Filament/Resources/UserResource.php
++++ b/server/app/Filament/Resources/UserResource.php
+@@ -8,6 +8,7 @@
+ use App\Modules\Auth\Services\UserAdminService;
+ use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
++use App\Support\CsvExport;
+ use Filament\Forms;
+ use Filament\Infolists;
+ use Filament\Infolists\Infolist;
+@@ -90,6 +91,24 @@ public static function table(Table $table): Table
+                 Tables\Columns\TextColumn::make('created_at')->label('注册时间')->dateTime('Y-m-d H:i')->sortable(),
+             ])
+             ->defaultSort('id', 'desc')
++            ->headerActions([
++                Tables\Actions\Action::make('exportCsv')
++                    ->label('导出 CSV')
++                    ->icon('heroicon-o-arrow-down-tray')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::VIEW_USERS))
++                    ->action(function (Tables\Contracts\HasTable $livewire) {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::VIEW_USERS);
++
++                        $query = $livewire->getTableQueryForExport()
++                            ->orderBy('users.id');
++
++                        return CsvExport::download(
++                            'users-'.now()->format('Ymd-His').'.csv',
++                            self::csvHeaders(),
++                            $query->lazy(500)->map(fn (User $user): array => self::csvRow($user)),
++                        );
++                    }),
++            ])
+             ->actions([
+                 Tables\Actions\ViewAction::make()->label('查看'),
+                 Tables\Actions\Action::make('disable')
+@@ -274,4 +293,28 @@ public static function getPages(): array
+             'view' => Pages\ViewUser::route('/{record}'),
+         ];
+     }
++
++    /**
++     * @return array<int, string>
++     */
++    public static function csvHeaders(): array
++    {
++        return ['ID', '姓名', '邮箱', '手机号', '所属家庭数', '状态', '注册时间'];
++    }
++
++    /**
++     * @return array<int, string|int>
++     */
++    private static function csvRow(User $user): array
++    {
++        return [
++            (int) $user->id,
++            (string) $user->name,
++            $user->email ?? '',
++            $user->phone ?? '',
++            (int) ($user->memberships_count ?? 0),
++            $user->disabled_at !== null ? '已停用' : '正常',
++            $user->created_at?->format('Y-m-d H:i:s') ?? '',
++        ];
++    }
+ }
+diff --git a/server/app/Providers/Filament/AdminPanelProvider.php b/server/app/Providers/Filament/AdminPanelProvider.php
+index 54526e8..1b5aeab 100644
+--- a/server/app/Providers/Filament/AdminPanelProvider.php
++++ b/server/app/Providers/Filament/AdminPanelProvider.php
+@@ -3,6 +3,7 @@
+ namespace App\Providers\Filament;
+ 
+ use App\Filament\Pages\AdminBookkeeping;
++use App\Filament\Pages\ReportExport;
+ use App\Filament\Widgets\RecentAuditLogs;
+ use App\Filament\Widgets\RecentFamilies;
+ use App\Filament\Widgets\StatsOverview;
+@@ -39,6 +40,7 @@ public function panel(Panel $panel): Panel
+             ->pages([
+                 Dashboard::class,
+                 AdminBookkeeping::class,
++                ReportExport::class,
+             ])
+             ->widgets([
+                 StatsOverview::class,
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+index 446fa94..3ab2eb0 100644
+--- a/server/app/Support/AdminPermissions.php
++++ b/server/app/Support/AdminPermissions.php
+@@ -18,6 +18,10 @@ class AdminPermissions
+     public const MANAGE_TRANSACTIONS = 'transactions.manage';
+     public const EXPORT_TRANSACTIONS = 'transactions.export';
+     public const BOOKKEEPING = 'bookkeeping';
++    public const VIEW_REPORTS = 'reports.view';
++    public const EXPORT_REPORTS = 'reports.export';
++    public const VIEW_RECONCILIATION = 'reconciliation.view';
++    public const EXPORT_RECONCILIATION = 'reconciliation.export';
+     public const VIEW_ANNOUNCEMENTS = 'announcements.view';
+     public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
+     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
+@@ -39,6 +43,10 @@ class AdminPermissions
+             self::MANAGE_TRANSACTIONS,
+             self::EXPORT_TRANSACTIONS,
+             self::BOOKKEEPING,
++            self::VIEW_REPORTS,
++            self::EXPORT_REPORTS,
++            self::VIEW_RECONCILIATION,
++            self::EXPORT_RECONCILIATION,
+             self::VIEW_ANNOUNCEMENTS,
+             self::MANAGE_ANNOUNCEMENTS,
+             self::VIEW_AUDIT_LOGS,
+@@ -51,6 +59,10 @@ class AdminPermissions
+             self::MANAGE_TRANSACTIONS,
+             self::EXPORT_TRANSACTIONS,
+             self::BOOKKEEPING,
++            self::VIEW_REPORTS,
++            self::EXPORT_REPORTS,
++            self::VIEW_RECONCILIATION,
++            self::EXPORT_RECONCILIATION,
+             self::VIEW_AUDIT_LOGS,
+         ],
+         Admin::ROLE_READ_ONLY => [
+@@ -58,6 +70,11 @@ class AdminPermissions
+             self::VIEW_FAMILIES,
+             self::VIEW_USERS,
+             self::VIEW_TRANSACTIONS,
++            self::EXPORT_TRANSACTIONS,
++            self::VIEW_REPORTS,
++            self::EXPORT_REPORTS,
++            self::VIEW_RECONCILIATION,
++            self::EXPORT_RECONCILIATION,
+             self::VIEW_ANNOUNCEMENTS,
+             self::VIEW_AUDIT_LOGS,
+         ],
+diff --git a/server/app/Support/CsvExport.php b/server/app/Support/CsvExport.php
+new file mode 100644
+index 0000000..fa187fc
+--- /dev/null
++++ b/server/app/Support/CsvExport.php
+@@ -0,0 +1,35 @@
++<?php
++
++namespace App\Support;
++
++use Closure;
++use Symfony\Component\HttpFoundation\StreamedResponse;
++
++class CsvExport
++{
++    /**
++     * 生成带 UTF-8 BOM 与中文表头的 CSV 下载响应。
++     *
++     * @param  array<int, string>  $headers
++     * @param  iterable<int, array<int, string|int|float|null>>|Closure(): iterable<int, array<int, string|int|float|null>>  $rows
++     */
++    public static function download(string $filename, array $headers, iterable|Closure $rows): StreamedResponse
++    {
++        return response()->streamDownload(function () use ($headers, $rows): void {
++            $handle = fopen('php://output', 'w');
++
++            fwrite($handle, "\xEF\xBB\xBF");
++            fputcsv($handle, $headers, ',', '"', '');
++
++            $source = $rows instanceof Closure ? $rows() : $rows;
++
++            foreach ($source as $row) {
++                fputcsv($handle, $row, ',', '"', '');
++            }
++
++            fclose($handle);
++        }, $filename, [
++            'Content-Type' => 'text/csv; charset=UTF-8',
++        ]);
++    }
++}
+diff --git a/server/resources/views/filament/pages/report-export.blade.php b/server/resources/views/filament/pages/report-export.blade.php
+new file mode 100644
+index 0000000..80e5e3a
+--- /dev/null
++++ b/server/resources/views/filament/pages/report-export.blade.php
+@@ -0,0 +1,11 @@
++<x-filament-panels::page>
++    <x-filament-panels::form wire:submit="export">
++        {{ $this->form }}
++
++        <div class="flex items-center gap-3">
++            <x-filament::button type="submit" icon="heroicon-o-arrow-down-tray">
++                导出 CSV
++            </x-filament::button>
++        </div>
++    </x-filament-panels::form>
++</x-filament-panels::page>
+diff --git a/server/tests/Feature/AdminReportReconciliationTest.php b/server/tests/Feature/AdminReportReconciliationTest.php
+new file mode 100644
+index 0000000..d971069
+--- /dev/null
++++ b/server/tests/Feature/AdminReportReconciliationTest.php
+@@ -0,0 +1,497 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Pages\ReportExport;
++use App\Filament\Resources\FamilyResource\Pages\ListFamilies;
++use App\Filament\Resources\ReconciliationResource;
++use App\Filament\Resources\ReconciliationResource\Pages\ListReconciliations;
++use App\Filament\Resources\ReconciliationResource\Pages\ViewReconciliation;
++use App\Filament\Resources\TransactionResource;
++use App\Filament\Resources\UserResource\Pages\ListUsers;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Budget\Models\Budget;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Account;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\Transaction;
++use App\Support\AdminPermissions;
++use Filament\Facades\Filament;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class AdminReportReconciliationTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $suffix = 'report'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => "report-admin-{$suffix}@example.com",
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    private function makeUser(string $name, string $email): User
++    {
++        return User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => 'secret123',
++        ]);
++    }
++
++    /**
++     * @return array{owner: User, member: User, family: Family, account: Account, expense: Category, income: Category}
++     */
++    private function seedFamily(string $name, string $prefix): array
++    {
++        $owner = $this->makeUser($name.'创建者', "{$prefix}-owner@example.com");
++        $member = $this->makeUser($name.'成员', "{$prefix}-member@example.com");
++        $family = $this->createFamilyAs($owner, $name);
++        $this->addMember($family, $member, 'member');
++
++        $account = $this->createAccount($family, '现金', 'cash', 100000);
++        $expense = $this->createCategory($family, '餐饮', Category::TYPE_EXPENSE);
++        $income = $this->createCategory($family, '工资', Category::TYPE_INCOME);
++
++        return compact('owner', 'member', 'family', 'account', 'expense', 'income');
++    }
++
++    private function makeTransaction(array $seed, array $overrides = []): Transaction
++    {
++        return Transaction::create(array_merge([
++            'family_id' => $seed['family']->id,
++            'account_id' => $seed['account']->id,
++            'to_account_id' => null,
++            'category_id' => $seed['expense']->id,
++            'member_id' => $seed['owner']->id,
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 5000,
++            'occurred_at' => '2026-12-10 12:00:00',
++            'note' => '示例流水',
++            'created_by' => $seed['owner']->id,
++            'updated_by' => $seed['owner']->id,
++        ], $overrides));
++    }
++
++    /**
++     * @return array{download: array, content: string, without_bom: string, headers: array, rows: array}
++     */
++    private function decodeDownload(object $component): array
++    {
++        $component->assertFileDownloaded();
++
++        $download = data_get($component->effects, 'download');
++        $this->assertIsArray($download);
++        $this->assertStringStartsWith('text/csv', (string) $download['contentType']);
++
++        $content = base64_decode((string) $download['content']);
++        $this->assertStringStartsWith("\xEF\xBB\xBF", $content);
++
++        $withoutBom = substr($content, 3);
++        $lines = array_values(array_filter(explode("\n", $withoutBom), fn (string $line): bool => $line !== ''));
++        $parsed = array_map(fn (string $line): array => str_getcsv($line, ',', '"', ''), $lines);
++
++        return [
++            'download' => $download,
++            'content' => $content,
++            'without_bom' => $withoutBom,
++            'headers' => $parsed[0] ?? [],
++            'rows' => array_slice($parsed, 1),
++        ];
++    }
++
++    public function test_report_export_page_exports_monthly_csv_with_summary_category_and_member_details(): void
++    {
++        $familyA = $this->seedFamily('甲家庭', 'monthly-a');
++        $familyB = $this->seedFamily('乙家庭', 'monthly-b');
++        $admin = $this->makeAdmin(Admin::ROLE_FINANCE, 'monthly');
++
++        $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_INCOME,
++            'category_id' => $familyA['income']->id,
++            'member_id' => $familyA['owner']->id,
++            'amount_cents' => 20000,
++            'occurred_at' => '2026-12-05 10:00:00',
++            'note' => '工资入账',
++        ]);
++        $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyA['expense']->id,
++            'member_id' => $familyA['member']->id,
++            'amount_cents' => 8000,
++            'occurred_at' => '2026-12-10 12:00:00',
++            'note' => '聚餐支出',
++        ]);
++        $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyA['expense']->id,
++            'member_id' => $familyA['owner']->id,
++            'amount_cents' => 2000,
++            'occurred_at' => '2026-12-11 09:00:00',
++            'note' => '早餐支出',
++        ]);
++        // 周期外与其他家庭的数据不应出现在导出中
++        $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_INCOME,
++            'category_id' => $familyA['income']->id,
++            'amount_cents' => 99900,
++            'occurred_at' => '2026-11-20 10:00:00',
++            'note' => '上月收入',
++        ]);
++        $this->makeTransaction($familyB, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyB['expense']->id,
++            'member_id' => $familyB['owner']->id,
++            'amount_cents' => 12345,
++            'occurred_at' => '2026-12-10 12:00:00',
++            'note' => '乙家庭支出',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->get('/admin/reports/export')
++            ->assertOk()
++            ->assertSee('报表导出')
++            ->assertSee('导出 CSV');
++
++        $component = Livewire::test(ReportExport::class)
++            ->fillForm([
++                'family_id' => $familyA['family']->id,
++                'period' => '2026-12',
++                'report_type' => 'monthly',
++            ])
++            ->call('export');
++
++        $csv = $this->decodeDownload($component);
++        $this->assertSame(
++            'monthly-report-'.$familyA['family']->id.'-2026-12.csv',
++            $csv['download']['name'],
++        );
++        $this->assertSame(
++            ['报表类型', '家庭', '周期', '区块', '分类/成员', '类型', '收入（元）', '支出（元）', '结余（元）'],
++            $csv['headers'],
++        );
++
++        $this->assertContains(
++            ['月度报表', '甲家庭', '2026-12', '汇总', '合计', '', '200.00', '100.00', '100.00'],
++            $csv['rows'],
++        );
++        $this->assertContains(
++            ['月度报表', '甲家庭', '2026-12', '按分类', '工资', '收入', '200.00', '', ''],
++            $csv['rows'],
++        );
++        $this->assertContains(
++            ['月度报表', '甲家庭', '2026-12', '按分类', '餐饮', '支出', '', '100.00', ''],
++            $csv['rows'],
++        );
++        $this->assertContains(
++            ['月度报表', '甲家庭', '2026-12', '按成员', '甲家庭创建者', '', '200.00', '20.00', '180.00'],
++            $csv['rows'],
++        );
++        $this->assertContains(
++            ['月度报表', '甲家庭', '2026-12', '按成员', '甲家庭成员', '', '0.00', '80.00', '-80.00'],
++            $csv['rows'],
++        );
++
++        $this->assertStringNotContainsString('乙家庭', $csv['without_bom']);
++        $this->assertStringNotContainsString('999.00', $csv['without_bom']);
++        $this->assertStringNotContainsString('上月收入', $csv['without_bom']);
++
++        // 非法周期返回中文校验错误
++        Livewire::test(ReportExport::class)
++            ->fillForm([
++                'family_id' => $familyA['family']->id,
++                'period' => '2026-13',
++                'report_type' => 'monthly',
++            ])
++            ->call('export')
++            ->assertHasFormErrors(['period' => '周期格式应为 YYYY-MM，例如 2026-12']);
++    }
++
++    public function test_report_export_page_exports_budget_vs_actual_csv(): void
++    {
++        $family = $this->seedFamily('预算家庭', 'budget');
++        $otherFamily = $this->seedFamily('其他预算家庭', 'budget-other');
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'budget');
++
++        Budget::create([
++            'family_id' => $family['family']->id,
++            'period' => '2026-12',
++            'scope' => Budget::SCOPE_TOTAL,
++            'category_id' => null,
++            'amount_cents' => 50000,
++        ]);
++        Budget::create([
++            'family_id' => $family['family']->id,
++            'period' => '2026-12',
++            'scope' => Budget::SCOPE_CATEGORY,
++            'category_id' => $family['expense']->id,
++            'amount_cents' => 30000,
++        ]);
++        Budget::create([
++            'family_id' => $otherFamily['family']->id,
++            'period' => '2026-12',
++            'scope' => Budget::SCOPE_TOTAL,
++            'category_id' => null,
++            'amount_cents' => 99900,
++        ]);
++        $this->makeTransaction($family, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $family['expense']->id,
++            'amount_cents' => 12000,
++            'occurred_at' => '2026-12-08 12:00:00',
++            'note' => '餐饮支出',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $component = Livewire::test(ReportExport::class)
++            ->fillForm([
++                'family_id' => $family['family']->id,
++                'period' => '2026-12',
++                'report_type' => 'budget_vs_actual',
++            ])
++            ->call('export');
++
++        $csv = $this->decodeDownload($component);
++        $this->assertSame(
++            'budget-vs-actual-'.$family['family']->id.'-2026-12.csv',
++            $csv['download']['name'],
++        );
++        $this->assertSame(
++            ['报表类型', '家庭', '周期', '预算范围', '分类', '预算金额（元）', '实际支出（元）', '执行率'],
++            $csv['headers'],
++        );
++        $this->assertSame([
++            ['预算 vs 实际', '预算家庭', '2026-12', '总预算', '总预算', '500.00', '120.00', '24.00%'],
++            ['预算 vs 实际', '预算家庭', '2026-12', '分类预算', '餐饮', '300.00', '120.00', '40.00%'],
++        ], $csv['rows']);
++        $this->assertStringNotContainsString('其他预算家庭', $csv['without_bom']);
++        $this->assertStringNotContainsString('999.00', $csv['without_bom']);
++    }
++
++    public function test_family_and_user_csv_exports_respect_search_and_exclude_sensitive_fields(): void
++    {
++        $ownerA = $this->makeUser('张三', 'zhangsan@example.com');
++        $ownerB = $this->makeUser('李四', 'lisi@example.com');
++        $familyA = $this->createFamilyAs($ownerA, '张家');
++        $familyB = $this->createFamilyAs($ownerB, '李家');
++        $this->addMember($familyA, $ownerB, 'member');
++        $this->createAccount($familyA, '现金', 'cash', 10000);
++        $this->createCategory($familyA, '餐饮', Category::TYPE_EXPENSE);
++
++        $token = $ownerA->createToken('mobile')->plainTextToken;
++        $tokenSecret = explode('|', $token, 2)[1] ?? $token;
++        $ownerA->forceFill(['remember_token' => 'remember-secret-value'])->save();
++        $passwordHash = $ownerA->fresh()->password;
++
++        $admin = $this->makeAdmin(Admin::ROLE_READ_ONLY, 'family-user');
++        $this->actingAs($admin, 'admin');
++
++        $familyComponent = Livewire::test(ListFamilies::class)
++            ->searchTable('张')
++            ->callTableAction('exportCsv');
++
++        $familyCsv = $this->decodeDownload($familyComponent);
++        $this->assertStringStartsWith('families-', $familyCsv['download']['name']);
++        $this->assertSame(
++            ['ID', '家庭名称', '创建者', '创建者邮箱', '成员数', '账户数', '流水数', '状态', '创建时间'],
++            $familyCsv['headers'],
++        );
++        $this->assertCount(1, $familyCsv['rows']);
++        $this->assertSame('张家', $familyCsv['rows'][0][1]);
++        $this->assertSame('张三', $familyCsv['rows'][0][2]);
++        $this->assertSame('zhangsan@example.com', $familyCsv['rows'][0][3]);
++        $this->assertSame('正常', $familyCsv['rows'][0][7]);
++        $this->assertStringNotContainsString('李家', $familyCsv['without_bom']);
++        $this->assertStringNotContainsString('李四', $familyCsv['without_bom']);
++
++        $userComponent = Livewire::test(ListUsers::class)
++            ->searchTable('张三')
++            ->callTableAction('exportCsv');
++
++        $userCsv = $this->decodeDownload($userComponent);
++        $this->assertStringStartsWith('users-', $userCsv['download']['name']);
++        $this->assertSame(
++            ['ID', '姓名', '邮箱', '手机号', '所属家庭数', '状态', '注册时间'],
++            $userCsv['headers'],
++        );
++        $this->assertCount(1, $userCsv['rows']);
++        $this->assertSame('张三', $userCsv['rows'][0][1]);
++        $this->assertSame('zhangsan@example.com', $userCsv['rows'][0][2]);
++        $this->assertStringNotContainsString('李四', $userCsv['without_bom']);
++
++        foreach ([$familyCsv['without_bom'], $userCsv['without_bom']] as $content) {
++            $this->assertStringNotContainsString('password', strtolower($content));
++            $this->assertStringNotContainsString('remember_token', strtolower($content));
++            $this->assertStringNotContainsString('secret123', $content);
++            $this->assertStringNotContainsString('remember-secret-value', $content);
++            $this->assertStringNotContainsString($passwordHash, $content);
++            $this->assertStringNotContainsString($tokenSecret, $content);
++        }
++    }
++
++    public function test_reconciliation_resource_lists_filters_and_shows_readonly_detail(): void
++    {
++        $familyA = $this->seedFamily('甲对账家庭', 'recon-a');
++        $familyB = $this->seedFamily('乙对账家庭', 'recon-b');
++        $admin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'recon');
++
++        $adjustmentA1 = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_ADJUSTMENT,
++            'category_id' => null,
++            'amount_cents' => 10000,
++            'occurred_at' => '2026-12-05 09:00:00',
++            'note' => '甲对账调整一',
++        ]);
++        $adjustmentA2 = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_ADJUSTMENT,
++            'category_id' => null,
++            'amount_cents' => 20000,
++            'occurred_at' => '2026-12-20 09:00:00',
++            'note' => '甲对账调整二',
++        ]);
++        $adjustmentB = $this->makeTransaction($familyB, [
++            'type' => Transaction::TYPE_ADJUSTMENT,
++            'category_id' => null,
++            'amount_cents' => 8000,
++            'occurred_at' => '2026-12-08 09:00:00',
++            'note' => '乙对账调整',
++        ]);
++        $expense = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 5000,
++            'occurred_at' => '2026-12-06 09:00:00',
++            'note' => '普通支出不属于对账',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->get('/admin/reconciliations')
++            ->assertOk()
++            ->assertSee('对账记录')
++            ->assertSee('甲对账调整一')
++            ->assertDontSee('普通支出不属于对账');
++
++        $component = Livewire::test(ListReconciliations::class)
++            ->assertCanSeeTableRecords([$adjustmentA1, $adjustmentA2, $adjustmentB])
++            ->assertCanNotSeeTableRecords([$expense])
++            ->filterTable('family_id', $familyA['family']->id)
++            ->assertCanSeeTableRecords([$adjustmentA1, $adjustmentA2])
++            ->assertCanNotSeeTableRecords([$adjustmentB])
++            ->resetTableFilters()
++            ->filterTable('occurred_range', ['from' => '2026-12-01', 'until' => '2026-12-15'])
++            ->assertCanSeeTableRecords([$adjustmentA1, $adjustmentB])
++            ->assertCanNotSeeTableRecords([$adjustmentA2])
++            ->resetTableFilters()
++            ->filterTable('amount_range', ['min' => '50', 'max' => '150'])
++            ->assertCanSeeTableRecords([$adjustmentA1, $adjustmentB])
++            ->assertCanNotSeeTableRecords([$adjustmentA2])
++            ->resetTableFilters()
++            ->filterTable('family_id', $familyA['family']->id)
++            ->callTableAction('exportCsv');
++
++        $csv = $this->decodeDownload($component);
++        $this->assertStringStartsWith('reconciliations-', $csv['download']['name']);
++        $this->assertSame(ReconciliationResource::csvHeaders(), $csv['headers']);
++        $this->assertCount(2, $csv['rows']);
++        $this->assertStringContainsString('甲对账调整一', $csv['without_bom']);
++        $this->assertStringContainsString('100.00', $csv['without_bom']);
++        $this->assertStringContainsString('对账调整', $csv['without_bom']);
++        $this->assertStringContainsString('甲对账调整二', $csv['without_bom']);
++        $this->assertStringNotContainsString('乙对账调整', $csv['without_bom']);
++        $this->assertStringNotContainsString('普通支出不属于对账', $csv['without_bom']);
++
++        $this->get("/admin/reconciliations/{$adjustmentA1->id}")
++            ->assertOk()
++            ->assertSee('对账调整信息')
++            ->assertSee('甲对账家庭')
++            ->assertSee('甲对账调整一')
++            ->assertSee('¥100.00')
++            ->assertSee('关联附件（只读）')
++            ->assertDontSee('编辑');
++
++        Livewire::test(ViewReconciliation::class, ['record' => $adjustmentA1->getRouteKey()])
++            ->assertOk()
++            ->assertSee('甲对账调整一');
++
++        $this->assertFalse(ReconciliationResource::canEdit($adjustmentA1));
++        $this->assertFalse(ReconciliationResource::canDelete($adjustmentA1));
++        $this->assertFalse(TransactionResource::canEdit($adjustmentA1));
++        $this->assertFalse(TransactionResource::canDelete($adjustmentA1));
++        $this->get("/admin/reconciliations/{$adjustmentA1->id}/edit")->assertNotFound();
++        $this->get("/admin/reconciliations/{$expense->id}")->assertNotFound();
++    }
++
++    public function test_report_and_reconciliation_permission_matrix_includes_read_only_export(): void
++    {
++        $family = $this->seedFamily('权限报表家庭', 'perm');
++        $adjustment = $this->makeTransaction($family, [
++            'type' => Transaction::TYPE_ADJUSTMENT,
++            'category_id' => null,
++            'amount_cents' => 10000,
++            'occurred_at' => '2026-12-05 09:00:00',
++            'note' => '权限对账记录',
++        ]);
++
++        $roles = [
++            Admin::ROLE_SUPER_ADMIN,
++            Admin::ROLE_OPERATOR,
++            Admin::ROLE_FINANCE,
++            Admin::ROLE_READ_ONLY,
++        ];
++
++        foreach ($roles as $index => $role) {
++            $this->flushSession();
++            $this->app['auth']->forgetGuards();
++
++            $admin = $this->makeAdmin($role, 'perm-'.$index);
++            $this->actingAs($admin, 'admin');
++
++            $this->get('/admin/reports/export')->assertOk()->assertSee('导出 CSV');
++            $this->get('/admin/reconciliations')->assertOk();
++            $this->get("/admin/reconciliations/{$adjustment->id}")->assertOk();
++
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::VIEW_REPORTS));
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::EXPORT_REPORTS));
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::VIEW_RECONCILIATION));
++            $this->assertTrue(AdminPermissions::can(AdminPermissions::EXPORT_RECONCILIATION));
++
++            Livewire::test(ListReconciliations::class)
++                ->assertTableActionVisible('exportCsv');
++            Livewire::test(ListFamilies::class)
++                ->assertTableActionVisible('exportCsv');
++            Livewire::test(ListUsers::class)
++                ->assertTableActionVisible('exportCsv');
++
++            $reportComponent = Livewire::test(ReportExport::class)
++                ->fillForm([
++                    'family_id' => $family['family']->id,
++                    'period' => '2026-12',
++                    'report_type' => 'monthly',
++                ])
++                ->call('export');
++            $reportComponent->assertFileDownloaded();
++
++            $this->assertFalse(ReconciliationResource::canCreate());
++            $this->assertFalse(ReconciliationResource::canEdit($adjustment));
++            $this->assertFalse(ReconciliationResource::canDelete($adjustment));
++            $this->get("/admin/reconciliations/{$adjustment->id}/edit")->assertNotFound();
++        }
++    }
++}
+diff --git a/server/tests/Feature/AdminRolePermissionTest.php b/server/tests/Feature/AdminRolePermissionTest.php
+index 4cdb05f..1f82b65 100644
+--- a/server/tests/Feature/AdminRolePermissionTest.php
++++ b/server/tests/Feature/AdminRolePermissionTest.php
+@@ -466,7 +466,7 @@ public function test_read_only_permission_matrix(): void
+         Livewire::test(ListTransactions::class)
+             ->assertTableActionHidden('edit', $platform['transaction'])
+             ->assertTableActionHidden('delete', $platform['transaction'])
+-            ->assertTableActionHidden('exportCsv');
++            ->assertTableActionVisible('exportCsv');
+ 
+         Livewire::test(ListAnnouncements::class)
+             ->assertActionHidden('create')
+@@ -479,7 +479,7 @@ public function test_read_only_permission_matrix(): void
+         $this->assertFalse(TransactionResource::canDelete($platform['transaction']));
+         $this->assertFalse(AdminPermissions::can(AdminPermissions::BOOKKEEPING));
+         $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS));
+-        $this->assertFalse(AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS));
++        $this->assertTrue(AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS));
+         $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS));
+         $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES));
+         $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_USERS));

@@ -3,6 +3,7 @@
 namespace App\Providers\Filament;
 
 use App\Filament\Pages\AdminBookkeeping;
+use App\Filament\Pages\ReportExport;
 use App\Filament\Widgets\RecentAuditLogs;
 use App\Filament\Widgets\RecentFamilies;
 use App\Filament\Widgets\StatsOverview;
@@ -39,6 +40,7 @@ class AdminPanelProvider extends PanelProvider
             ->pages([
                 Dashboard::class,
                 AdminBookkeeping::class,
+                ReportExport::class,
             ])
             ->widgets([
                 StatsOverview::class,

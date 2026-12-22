@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Modules\Auth\Services\UserAdminService;
 use App\Support\AdminPermissions;
 use App\Support\BusinessException;
+use App\Support\CsvExport;
 use Filament\Forms;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
@@ -90,6 +91,24 @@ class UserResource extends Resource
                 Tables\Columns\TextColumn::make('created_at')->label('注册时间')->dateTime('Y-m-d H:i')->sortable(),
             ])
             ->defaultSort('id', 'desc')
+            ->headerActions([
+                Tables\Actions\Action::make('exportCsv')
+                    ->label('导出 CSV')
+                    ->icon('heroicon-o-arrow-down-tray')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::VIEW_USERS))
+                    ->action(function (Tables\Contracts\HasTable $livewire) {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::VIEW_USERS);
+
+                        $query = $livewire->getTableQueryForExport()
+                            ->orderBy('users.id');
+
+                        return CsvExport::download(
+                            'users-'.now()->format('Ymd-His').'.csv',
+                            self::csvHeaders(),
+                            $query->lazy(500)->map(fn (User $user): array => self::csvRow($user)),
+                        );
+                    }),
+            ])
             ->actions([
                 Tables\Actions\ViewAction::make()->label('查看'),
                 Tables\Actions\Action::make('disable')
@@ -272,6 +291,30 @@ class UserResource extends Resource
         return [
             'index' => Pages\ListUsers::route('/'),
             'view' => Pages\ViewUser::route('/{record}'),
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public static function csvHeaders(): array
+    {
+        return ['ID', '姓名', '邮箱', '手机号', '所属家庭数', '状态', '注册时间'];
+    }
+
+    /**
+     * @return array<int, string|int>
+     */
+    private static function csvRow(User $user): array
+    {
+        return [
+            (int) $user->id,
+            (string) $user->name,
+            $user->email ?? '',
+            $user->phone ?? '',
+            (int) ($user->memberships_count ?? 0),
+            $user->disabled_at !== null ? '已停用' : '正常',
+            $user->created_at?->format('Y-m-d H:i:s') ?? '',
         ];
     }
 }

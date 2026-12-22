@@ -18,6 +18,10 @@ class AdminPermissions
     public const MANAGE_TRANSACTIONS = 'transactions.manage';
     public const EXPORT_TRANSACTIONS = 'transactions.export';
     public const BOOKKEEPING = 'bookkeeping';
+    public const VIEW_REPORTS = 'reports.view';
+    public const EXPORT_REPORTS = 'reports.export';
+    public const VIEW_RECONCILIATION = 'reconciliation.view';
+    public const EXPORT_RECONCILIATION = 'reconciliation.export';
     public const VIEW_ANNOUNCEMENTS = 'announcements.view';
     public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
     public const VIEW_AUDIT_LOGS = 'audit_logs.view';
@@ -39,6 +43,10 @@ class AdminPermissions
             self::MANAGE_TRANSACTIONS,
             self::EXPORT_TRANSACTIONS,
             self::BOOKKEEPING,
+            self::VIEW_REPORTS,
+            self::EXPORT_REPORTS,
+            self::VIEW_RECONCILIATION,
+            self::EXPORT_RECONCILIATION,
             self::VIEW_ANNOUNCEMENTS,
             self::MANAGE_ANNOUNCEMENTS,
             self::VIEW_AUDIT_LOGS,
@@ -51,6 +59,10 @@ class AdminPermissions
             self::MANAGE_TRANSACTIONS,
             self::EXPORT_TRANSACTIONS,
             self::BOOKKEEPING,
+            self::VIEW_REPORTS,
+            self::EXPORT_REPORTS,
+            self::VIEW_RECONCILIATION,
+            self::EXPORT_RECONCILIATION,
             self::VIEW_AUDIT_LOGS,
         ],
         Admin::ROLE_READ_ONLY => [
@@ -58,6 +70,11 @@ class AdminPermissions
             self::VIEW_FAMILIES,
             self::VIEW_USERS,
             self::VIEW_TRANSACTIONS,
+            self::EXPORT_TRANSACTIONS,
+            self::VIEW_REPORTS,
+            self::EXPORT_REPORTS,
+            self::VIEW_RECONCILIATION,
+            self::EXPORT_RECONCILIATION,
             self::VIEW_ANNOUNCEMENTS,
             self::VIEW_AUDIT_LOGS,
         ],
