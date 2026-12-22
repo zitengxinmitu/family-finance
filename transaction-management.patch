@@ -1,0 +1,1540 @@
+diff --git a/server/app/Filament/Resources/TransactionResource.php b/server/app/Filament/Resources/TransactionResource.php
+new file mode 100644
+index 0000000..1432453
+--- /dev/null
++++ b/server/app/Filament/Resources/TransactionResource.php
+@@ -0,0 +1,579 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\TransactionResource\Pages;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Account;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Ledger\Services\TransactionService;
++use App\Support\BusinessException;
++use App\Support\Labels;
++use App\Support\Money;
++use Closure;
++use Filament\Forms;
++use Filament\Forms\Form;
++use Filament\Forms\Get;
++use Filament\Infolists;
++use Filament\Infolists\Infolist;
++use Filament\Notifications\Notification;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Support\Facades\Auth;
++use Illuminate\Validation\Rules\Exists;
++
++class TransactionResource extends Resource
++{
++    protected static ?string $model = Transaction::class;
++
++    protected static ?string $navigationIcon = 'heroicon-o-banknotes';
++
++    protected static ?string $navigationLabel = '流水管理';
++
++    protected static ?string $modelLabel = '流水';
++
++    protected static ?string $pluralModelLabel = '流水管理';
++
++    protected static ?int $navigationSort = 7;
++
++    public static function canViewAny(): bool
++    {
++        return Auth::guard('admin')->user() instanceof Admin;
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return Auth::guard('admin')->user() instanceof Admin;
++    }
++
++    public static function canCreate(): bool
++    {
++        return false;
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return Auth::guard('admin')->user() instanceof Admin
++            && $record instanceof Transaction
++            && $record->type !== Transaction::TYPE_ADJUSTMENT;
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return Auth::guard('admin')->user() instanceof Admin
++            && $record instanceof Transaction
++            && $record->type !== Transaction::TYPE_ADJUSTMENT;
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery()->with([
++            'family',
++            'member',
++            'account',
++            'toAccount',
++            'category',
++            'creator',
++            'updater',
++            'attachments',
++        ]);
++    }
++
++    public static function form(Form $form): Form
++    {
++        return $form
++            ->schema([
++                Forms\Components\Section::make('更正流水')
++                    ->description('仅更正流水内容，不改变流水类型；保存后将写入管理员审计日志。')
++                    ->schema([
++                        Forms\Components\Placeholder::make('type_display')
++                            ->label('流水类型')
++                            ->content(fn (?Transaction $record): string => Labels::transactionType($record?->type)),
++                        Forms\Components\Placeholder::make('family_display')
++                            ->label('家庭')
++                            ->content(fn (?Transaction $record): string => $record?->family?->name ?? '—'),
++                        Forms\Components\TextInput::make('amount_yuan')
++                            ->label('金额（元）')
++                            ->prefix('¥')
++                            ->required()
++                            ->rule(fn (): Closure => function (string $attribute, $value, Closure $fail): void {
++                                if ($value === null || $value === '') {
++                                    return;
++                                }
++
++                                $cents = Money::toCents((string) $value);
++
++                                if ($cents === null) {
++                                    $fail('金额格式不正确，最多保留两位小数');
++                                } elseif ($cents <= 0) {
++                                    $fail('金额必须大于 0');
++                                }
++                            })
++                            ->validationMessages([
++                                'required' => '请输入金额',
++                            ])
++                            ->extraInputAttributes(['inputmode' => 'decimal', 'step' => '0.01']),
++                        Forms\Components\Select::make('account_id')
++                            ->label('账户')
++                            ->options(fn (?Transaction $record) => Account::query()
++                                ->where('family_id', (int) $record?->family_id)
++                                ->where(function (Builder $query) use ($record): void {
++                                    $query->where('archived', 0);
++
++                                    if ($record?->account_id !== null) {
++                                        $query->orWhere('id', (int) $record->account_id);
++                                    }
++                                })
++                                ->orderBy('sort')
++                                ->orderBy('id')
++                                ->pluck('name', 'id'))
++                            ->searchable()
++                            ->required()
++                            ->exists(
++                                'accounts',
++                                'id',
++                                modifyRuleUsing: fn (Exists $rule, ?Transaction $record) => $rule
++                                    ->where('family_id', (int) $record?->family_id),
++                            )
++                            ->validationMessages([
++                                'required' => '请选择账户',
++                                'exists' => '账户不存在或不属于所选家庭',
++                            ]),
++                        Forms\Components\Select::make('to_account_id')
++                            ->label('转入账户')
++                            ->options(fn (?Transaction $record) => Account::query()
++                                ->where('family_id', (int) $record?->family_id)
++                                ->where(function (Builder $query) use ($record): void {
++                                    $query->where('archived', 0);
++
++                                    if ($record?->to_account_id !== null) {
++                                        $query->orWhere('id', (int) $record->to_account_id);
++                                    }
++                                })
++                                ->orderBy('sort')
++                                ->orderBy('id')
++                                ->pluck('name', 'id'))
++                            ->searchable()
++                            ->required()
++                            ->visible(fn (?Transaction $record): bool => $record?->type === Transaction::TYPE_TRANSFER)
++                            ->dehydrated(fn (?Transaction $record): bool => $record?->type === Transaction::TYPE_TRANSFER)
++                            ->exists(
++                                'accounts',
++                                'id',
++                                modifyRuleUsing: fn (Exists $rule, ?Transaction $record) => $rule
++                                    ->where('family_id', (int) $record?->family_id)
++                                    ->where('id', '!=', (int) $record?->account_id),
++                            )
++                            ->validationMessages([
++                                'required' => '请选择转入账户',
++                                'exists' => '转入账户不存在、不属于所选家庭或与转出账户相同',
++                            ]),
++                        Forms\Components\Select::make('category_id')
++                            ->label('分类')
++                            ->placeholder('不选分类')
++                            ->options(fn (?Transaction $record) => Category::query()
++                                ->where('family_id', (int) $record?->family_id)
++                                ->where('type', in_array($record?->type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)
++                                    ? (string) $record->type
++                                    : '__none__')
++                                ->where(function (Builder $query) use ($record): void {
++                                    $query->where('archived', 0);
++
++                                    if ($record?->category_id !== null) {
++                                        $query->orWhere('id', (int) $record->category_id);
++                                    }
++                                })
++                                ->orderBy('sort')
++                                ->orderBy('id')
++                                ->pluck('name', 'id'))
++                            ->searchable()
++                            ->nullable()
++                            ->visible(fn (?Transaction $record): bool => in_array($record?->type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true))
++                            ->dehydrated(fn (?Transaction $record): bool => in_array($record?->type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true))
++                            ->exists(
++                                'categories',
++                                'id',
++                                modifyRuleUsing: fn (Exists $rule, ?Transaction $record) => $rule
++                                    ->where('family_id', (int) $record?->family_id)
++                                    ->where('type', in_array($record?->type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)
++                                        ? (string) $record->type
++                                        : '__none__'),
++                            )
++                            ->validationMessages([
++                                'exists' => '分类不存在、不属于所选家庭或与流水类型不匹配',
++                            ]),
++                        Forms\Components\Select::make('related_transaction_id')
++                            ->label('关联原支出流水')
++                            ->options(fn (?Transaction $record) => Transaction::query()
++                                ->where('family_id', (int) $record?->family_id)
++                                ->where('type', Transaction::TYPE_EXPENSE)
++                                ->orderByDesc('occurred_at')
++                                ->orderByDesc('id')
++                                ->limit(200)
++                                ->get()
++                                ->mapWithKeys(fn (Transaction $expense) => [
++                                    $expense->id => '#'.$expense->id.' · '.$expense->occurred_at?->format('Y-m-d')
++                                        .' · '.Money::format((int) $expense->amount_cents)
++                                        .($expense->note ? ' · '.$expense->note : ''),
++                                ])
++                                ->all())
++                            ->searchable()
++                            ->required()
++                            ->visible(fn (?Transaction $record): bool => $record?->type === Transaction::TYPE_REFUND)
++                            ->dehydrated(fn (?Transaction $record): bool => $record?->type === Transaction::TYPE_REFUND)
++                            ->exists(
++                                'transactions',
++                                'id',
++                                modifyRuleUsing: fn (Exists $rule, ?Transaction $record) => $rule
++                                    ->where('family_id', (int) $record?->family_id)
++                                    ->where('type', Transaction::TYPE_EXPENSE)
++                                    ->whereNull('deleted_at'),
++                            )
++                            ->validationMessages([
++                                'required' => '请选择关联原支出流水',
++                                'exists' => '关联支出流水不存在或不属于所选家庭',
++                            ]),
++                        Forms\Components\Select::make('member_id')
++                            ->label('成员')
++                            ->options(fn (?Transaction $record) => User::query()
++                                ->whereHas('memberships', fn (Builder $query) => $query->where('family_id', (int) $record?->family_id))
++                                ->orderBy('id')
++                                ->pluck('name', 'id'))
++                            ->searchable()
++                            ->required()
++                            ->exists(
++                                'family_members',
++                                'user_id',
++                                modifyRuleUsing: fn (Exists $rule, ?Transaction $record) => $rule
++                                    ->where('family_id', (int) $record?->family_id),
++                            )
++                            ->validationMessages([
++                                'required' => '请选择成员',
++                                'exists' => '成员不存在或不属于所选家庭',
++                            ]),
++                        Forms\Components\DateTimePicker::make('occurred_at')
++                            ->label('发生时间')
++                            ->required()
++                            ->validationMessages([
++                                'required' => '请选择发生时间',
++                                'date' => '发生时间格式不正确',
++                            ]),
++                        Forms\Components\Textarea::make('note')
++                            ->label('备注')
++                            ->rows(3)
++                            ->maxLength(500)
++                            ->placeholder('可选，最多 500 个字符')
++                            ->validationMessages([
++                                'max' => '备注不能超过 500 个字符',
++                            ])
++                            ->columnSpanFull(),
++                    ])
++                    ->columns(2),
++            ])
++            ->statePath('data');
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('family.name')->label('家庭')->placeholder('—'),
++                Tables\Columns\TextColumn::make('member.name')->label('成员')->placeholder('—'),
++                Tables\Columns\TextColumn::make('type')
++                    ->label('类型')
++                    ->badge()
++                    ->formatStateUsing(fn (?string $state): string => Labels::transactionType($state))
++                    ->color(fn (?string $state): string => match ($state) {
++                        Transaction::TYPE_INCOME => 'success',
++                        Transaction::TYPE_EXPENSE => 'danger',
++                        Transaction::TYPE_TRANSFER => 'info',
++                        Transaction::TYPE_REFUND => 'warning',
++                        default => 'gray',
++                    }),
++                Tables\Columns\TextColumn::make('amount_cents')
++                    ->label('金额（元）')
++                    ->formatStateUsing(fn ($state): string => Money::format((int) $state))
++                    ->alignEnd()
++                    ->sortable(),
++                Tables\Columns\TextColumn::make('category.name')->label('分类')->placeholder('—'),
++                Tables\Columns\TextColumn::make('account_display')
++                    ->label('账户')
++                    ->state(fn (Transaction $record): string => self::accountLabel($record)),
++                Tables\Columns\TextColumn::make('occurred_at')->label('发生时间')->dateTime('Y-m-d H:i')->sortable(),
++                Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
++            ])
++            ->defaultSort('id', 'desc')
++            ->filters([
++                Tables\Filters\SelectFilter::make('family_id')
++                    ->label('家庭')
++                    ->options(fn (): array => Family::query()->orderBy('id')->pluck('name', 'id')->all())
++                    ->searchable(),
++                Tables\Filters\SelectFilter::make('member_id')
++                    ->label('成员')
++                    ->options(fn (): array => User::query()->orderBy('id')->pluck('name', 'id')->all())
++                    ->searchable(),
++                Tables\Filters\SelectFilter::make('type')
++                    ->label('收支类型')
++                    ->options(Labels::TRANSACTION_TYPES),
++                Tables\Filters\SelectFilter::make('category_id')
++                    ->label('分类')
++                    ->options(fn (): array => Category::query()
++                        ->with('family')
++                        ->orderBy('family_id')
++                        ->orderBy('id')
++                        ->get()
++                        ->mapWithKeys(fn (Category $category) => [
++                            $category->id => ($category->family?->name ?? '家庭 #'.$category->family_id).' · '.$category->name,
++                        ])
++                        ->all())
++                    ->searchable(),
++                Tables\Filters\SelectFilter::make('account_id')
++                    ->label('账户')
++                    ->options(fn (): array => Account::query()
++                        ->with('family')
++                        ->orderBy('family_id')
++                        ->orderBy('id')
++                        ->get()
++                        ->mapWithKeys(fn (Account $account) => [
++                            $account->id => ($account->family?->name ?? '家庭 #'.$account->family_id).' · '.$account->name,
++                        ])
++                        ->all())
++                    ->searchable()
++                    ->query(function (Builder $query, array $data): Builder {
++                        $accountId = $data['value'] ?? null;
++
++                        if (blank($accountId)) {
++                            return $query;
++                        }
++
++                        return $query->where(fn (Builder $builder) => $builder
++                            ->where('transactions.account_id', (int) $accountId)
++                            ->orWhere('transactions.to_account_id', (int) $accountId));
++                    }),
++                Tables\Filters\Filter::make('occurred_range')
++                    ->label('发生时间区间')
++                    ->form([
++                        Forms\Components\DatePicker::make('from')->label('开始日期'),
++                        Forms\Components\DatePicker::make('until')->label('结束日期'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        return $query
++                            ->when(
++                                $data['from'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('transactions.occurred_at', '>=', $date),
++                            )
++                            ->when(
++                                $data['until'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('transactions.occurred_at', '<=', $date),
++                            );
++                    }),
++                Tables\Filters\Filter::make('amount_range')
++                    ->label('金额区间（元）')
++                    ->form([
++                        Forms\Components\TextInput::make('min')->label('最小金额（元）'),
++                        Forms\Components\TextInput::make('max')->label('最大金额（元）'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        $min = filled($data['min'] ?? null) ? Money::toCents((string) $data['min']) : null;
++                        $max = filled($data['max'] ?? null) ? Money::toCents((string) $data['max']) : null;
++
++                        return $query
++                            ->when($min !== null, fn (Builder $builder) => $builder->where('transactions.amount_cents', '>=', $min))
++                            ->when($max !== null, fn (Builder $builder) => $builder->where('transactions.amount_cents', '<=', $max));
++                    }),
++                Tables\Filters\Filter::make('keyword')
++                    ->label('关键词')
++                    ->form([
++                        Forms\Components\TextInput::make('q')
++                            ->label('关键词')
++                            ->placeholder('备注 / 家庭 / 成员 / 账户 / 分类'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        $keyword = trim((string) ($data['q'] ?? ''));
++
++                        if ($keyword === '') {
++                            return $query;
++                        }
++
++                        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $keyword).'%';
++
++                        return $query->where(function (Builder $builder) use ($like): void {
++                            $builder
++                                ->whereRaw("transactions.note LIKE ? ESCAPE '!'", [$like])
++                                ->orWhereHas('family', fn (Builder $family) => $family->whereRaw("families.name LIKE ? ESCAPE '!'", [$like]))
++                                ->orWhereHas('member', fn (Builder $member) => $member->whereRaw("users.name LIKE ? ESCAPE '!'", [$like]))
++                                ->orWhereHas('account', fn (Builder $account) => $account->whereRaw("accounts.name LIKE ? ESCAPE '!'", [$like]))
++                                ->orWhereHas('category', fn (Builder $category) => $category->whereRaw("categories.name LIKE ? ESCAPE '!'", [$like]));
++                        });
++                    }),
++            ])
++            ->headerActions([
++                Tables\Actions\Action::make('exportCsv')
++                    ->label('导出 CSV')
++                    ->icon('heroicon-o-arrow-down-tray')
++                    ->action(function (Tables\Contracts\HasTable $livewire) {
++                        $query = $livewire->getTableQueryForExport()
++                            ->with(['family', 'member', 'account', 'toAccount', 'category'])
++                            ->orderBy('transactions.id');
++
++                        $filename = 'transactions-'.now()->format('Ymd-His').'.csv';
++
++                        return response()->streamDownload(function () use ($query): void {
++                            $handle = fopen('php://output', 'w');
++
++                            fwrite($handle, "\xEF\xBB\xBF");
++                            fputcsv($handle, self::csvHeaders(), ',', '"', '');
++
++                            $query->chunk(500, function ($transactions) use ($handle): void {
++                                foreach ($transactions as $transaction) {
++                                    fputcsv($handle, self::csvRow($transaction), ',', '"', '');
++                                }
++                            });
++
++                            fclose($handle);
++                        }, $filename, [
++                            'Content-Type' => 'text/csv; charset=UTF-8',
++                        ]);
++                    }),
++            ])
++            ->actions([
++                Tables\Actions\ViewAction::make()->label('查看'),
++                Tables\Actions\EditAction::make()
++                    ->label('更正')
++                    ->visible(fn (Transaction $record): bool => self::canEdit($record)),
++                Tables\Actions\Action::make('delete')
++                    ->label('删除')
++                    ->icon('heroicon-o-trash')
++                    ->color('danger')
++                    ->requiresConfirmation()
++                    ->modalHeading('删除流水')
++                    ->modalDescription('流水将被软删除并写入审计日志，确认继续？')
++                    ->visible(fn (Transaction $record): bool => self::canDelete($record))
++                    ->action(function (Transaction $record): void {
++                        $admin = Auth::guard('admin')->user();
++                        abort_unless($admin instanceof Admin, 403);
++
++                        try {
++                            TransactionService::deleteByAdmin($record, $admin, request()->ip());
++                            Notification::make()->success()->title('流水已删除')->send();
++                        } catch (BusinessException $e) {
++                            Notification::make()->danger()->title('删除失败')->body($e->getMessage())->send();
++                        }
++                    }),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function infolist(Infolist $infolist): Infolist
++    {
++        return $infolist->schema([
++            Infolists\Components\Section::make('流水信息')
++                ->schema([
++                    Infolists\Components\TextEntry::make('id')->label('流水 ID'),
++                    Infolists\Components\TextEntry::make('family.name')->label('家庭')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('member.name')->label('成员')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('type')
++                        ->label('类型')
++                        ->formatStateUsing(fn (?string $state): string => Labels::transactionType($state)),
++                    Infolists\Components\TextEntry::make('amount_cents')
++                        ->label('金额（元）')
++                        ->formatStateUsing(fn ($state): string => Money::format((int) $state)),
++                    Infolists\Components\TextEntry::make('category.name')->label('分类')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('account.name')->label('账户')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('toAccount.name')->label('转入账户')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('occurred_at')->label('发生时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('related_transaction_id')->label('关联原支出流水 ID')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('creator.name')->label('创建人')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('updater.name')->label('更新人')->placeholder('—'),
++                    Infolists\Components\TextEntry::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('updated_at')->label('更新时间')->dateTime('Y-m-d H:i:s'),
++                    Infolists\Components\TextEntry::make('note')
++                        ->label('备注')
++                        ->placeholder('—')
++                        ->columnSpanFull(),
++                ])
++                ->columns(2),
++            Infolists\Components\Section::make('关联附件（只读）')
++                ->schema([
++                    Infolists\Components\TextEntry::make('attachments_summary')
++                        ->label('附件')
++                        ->state(function (Transaction $record): string {
++                            $record->loadMissing('attachments');
++
++                            if ($record->attachments->isEmpty()) {
++                                return '暂无附件';
++                            }
++
++                            return $record->attachments
++                                ->map(fn ($file) => $file->original_name.'（'.$file->mime.'，'.number_format(((int) $file->size) / 1024, 1).' KB）')
++                                ->implode('；');
++                        })
++                        ->columnSpanFull(),
++                ]),
++        ]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListTransactions::route('/'),
++            'view' => Pages\ViewTransaction::route('/{record}'),
++            'edit' => Pages\EditTransaction::route('/{record}/edit'),
++        ];
++    }
++
++    /**
++     * @return array<int, string>
++     */
++    public static function csvHeaders(): array
++    {
++        return ['ID', '家庭', '成员', '类型', '金额（元）', '分类', '账户', '备注', '发生时间', '创建时间'];
++    }
++
++    /**
++     * @return array<int, string|int>
++     */
++    private static function csvRow(Transaction $transaction): array
++    {
++        return [
++            (int) $transaction->id,
++            $transaction->family?->name ?? '',
++            $transaction->member?->name ?? '',
++            Labels::transactionType($transaction->type),
++            Money::toYuanInput((int) $transaction->amount_cents),
++            $transaction->category?->name ?? '',
++            self::accountLabel($transaction),
++            $transaction->note ?? '',
++            $transaction->occurred_at?->format('Y-m-d H:i:s') ?? '',
++            $transaction->created_at?->format('Y-m-d H:i:s') ?? '',
++        ];
++    }
++
++    private static function accountLabel(Transaction $transaction): string
++    {
++        $label = $transaction->account?->name ?? '—';
++
++        if ($transaction->to_account_id !== null && $transaction->toAccount !== null) {
++            $label .= ' → '.$transaction->toAccount->name;
++        }
++
++        return $label;
++    }
++}
+diff --git a/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php b/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php
+new file mode 100644
+index 0000000..bf05d17
+--- /dev/null
++++ b/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php
+@@ -0,0 +1,57 @@
++<?php
++
++namespace App\Filament\Resources\TransactionResource\Pages;
++
++use App\Filament\Resources\TransactionResource;
++use App\Models\Admin;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Ledger\Services\TransactionService;
++use App\Support\BusinessException;
++use App\Support\Money;
++use Filament\Notifications\Notification;
++use Filament\Resources\Pages\EditRecord;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Support\Facades\Auth;
++
++class EditTransaction extends EditRecord
++{
++    protected static string $resource = TransactionResource::class;
++
++    protected function mutateFormDataBeforeFill(array $data): array
++    {
++        /** @var Transaction $record */
++        $record = $this->getRecord();
++
++        $data['amount_yuan'] = Money::toYuanInput((int) $record->amount_cents);
++
++        return $data;
++    }
++
++    protected function mutateFormDataBeforeSave(array $data): array
++    {
++        $cents = Money::toCents((string) ($data['amount_yuan'] ?? ''));
++        unset($data['amount_yuan']);
++
++        if ($cents !== null) {
++            $data['amount_cents'] = $cents;
++        }
++
++        return $data;
++    }
++
++    protected function handleRecordUpdate(Model $record, array $data): Model
++    {
++        /** @var Transaction $record */
++        $admin = Auth::guard('admin')->user();
++        abort_unless($admin instanceof Admin, 403);
++
++        try {
++            TransactionService::updateByAdmin($record, $admin, $data, request()->ip());
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('更正失败')->body($e->getMessage())->send();
++            $this->halt();
++        }
++
++        return $record->refresh();
++    }
++}
+diff --git a/server/app/Filament/Resources/TransactionResource/Pages/ListTransactions.php b/server/app/Filament/Resources/TransactionResource/Pages/ListTransactions.php
+new file mode 100644
+index 0000000..ad4ea71
+--- /dev/null
++++ b/server/app/Filament/Resources/TransactionResource/Pages/ListTransactions.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Filament\Resources\TransactionResource\Pages;
++
++use App\Filament\Resources\TransactionResource;
++use Filament\Resources\Pages\ListRecords;
++
++class ListTransactions extends ListRecords
++{
++    protected static string $resource = TransactionResource::class;
++}
+diff --git a/server/app/Filament/Resources/TransactionResource/Pages/ViewTransaction.php b/server/app/Filament/Resources/TransactionResource/Pages/ViewTransaction.php
+new file mode 100644
+index 0000000..9a6fa80
+--- /dev/null
++++ b/server/app/Filament/Resources/TransactionResource/Pages/ViewTransaction.php
+@@ -0,0 +1,22 @@
++<?php
++
++namespace App\Filament\Resources\TransactionResource\Pages;
++
++use App\Filament\Resources\TransactionResource;
++use App\Modules\Ledger\Models\Transaction;
++use Filament\Actions;
++use Filament\Resources\Pages\ViewRecord;
++
++class ViewTransaction extends ViewRecord
++{
++    protected static string $resource = TransactionResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\EditAction::make()
++                ->label('更正')
++                ->visible(fn (Transaction $record): bool => TransactionResource::canEdit($record)),
++        ];
++    }
++}
+diff --git a/server/app/Modules/Ledger/Services/TransactionService.php b/server/app/Modules/Ledger/Services/TransactionService.php
+index c1b7033..1d477d9 100644
+--- a/server/app/Modules/Ledger/Services/TransactionService.php
++++ b/server/app/Modules/Ledger/Services/TransactionService.php
+@@ -2,6 +2,7 @@
+ 
+ namespace App\Modules\Ledger\Services;
+ 
++use App\Models\Admin;
+ use App\Models\User;
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Services\AuditLogService;
+@@ -272,9 +273,34 @@ public static function createByAdmin(Family $family, int $memberId, array $data,
+ 
+     public static function update(Transaction $transaction, User $actor, array $data, ?string $ip = null): array
+     {
++        return self::updateInternal($transaction, $actor, null, $data, $ip);
++    }
++
++    /**
++     * 运营后台更正流水：复用 Ledger 校验与更新逻辑，管理员操作写入 admin 审计日志。
++     *
++     * @param  array<string, mixed>  $data
++     * @return array<string, mixed>
++     */
++    public static function updateByAdmin(Transaction $transaction, Admin $admin, array $data, ?string $ip = null): array
++    {
++        unset($data['attachment_ids']);
++
++        self::validateAdminUpdate($transaction, $data);
++
++        return self::updateInternal($transaction, null, $admin, $data, $ip);
++    }
++
++    private static function updateInternal(
++        Transaction $transaction,
++        ?User $actor,
++        ?Admin $admin,
++        array $data,
++        ?string $ip = null,
++    ): array {
+         $filesToDelete = [];
+ 
+-        $result = DB::transaction(function () use ($transaction, $actor, $data, $ip, &$filesToDelete): array {
++        $result = DB::transaction(function () use ($transaction, $actor, $admin, $data, $ip, &$filesToDelete): array {
+             $accountIds = [
+                 $transaction->account_id,
+                 $transaction->to_account_id,
+@@ -361,7 +387,7 @@ public static function update(Transaction $transaction, User $actor, array $data
+                 return LedgerService::presentTransaction($locked);
+             }
+ 
+-            $locked->updated_by = $actor->id;
++            $locked->updated_by = $actor !== null ? (int) $actor->id : (int) $locked->member_id;
+             $locked->save();
+ 
+             if ($attachmentsChanged) {
+@@ -376,7 +402,22 @@ public static function update(Transaction $transaction, User $actor, array $data
+             $locked->unsetRelation('attachments');
+             $after = self::snapshot($locked);
+ 
+-            if ((int) $locked->created_by !== (int) $actor->id
++            if ($admin !== null) {
++                AuditLogService::recordAdmin(
++                    $admin,
++                    'transaction.update_by_admin',
++                    'transaction',
++                    (int) $locked->id,
++                    [
++                        'family_id' => (int) $locked->family_id,
++                        'before' => $before,
++                        'after' => $after,
++                    ],
++                    (int) $locked->family_id,
++                    $ip,
++                );
++            } elseif ($actor !== null
++                && (int) $locked->created_by !== (int) $actor->id
+                 && FamilyAccess::isAdmin($actor->id, $locked->family_id)) {
+                 AuditLogService::record(
+                     (int) $locked->family_id,
+@@ -399,9 +440,26 @@ public static function update(Transaction $transaction, User $actor, array $data
+ 
+     public static function delete(Transaction $transaction, User $actor, ?string $ip = null): void
+     {
++        self::deleteInternal($transaction, $actor, null, $ip);
++    }
++
++    /**
++     * 运营后台软删除流水：复用 Ledger 校验与删除逻辑，管理员操作写入 admin 审计日志。
++     */
++    public static function deleteByAdmin(Transaction $transaction, Admin $admin, ?string $ip = null): void
++    {
++        self::deleteInternal($transaction, null, $admin, $ip);
++    }
++
++    private static function deleteInternal(
++        Transaction $transaction,
++        ?User $actor,
++        ?Admin $admin,
++        ?string $ip = null,
++    ): void {
+         $filesToDelete = [];
+ 
+-        DB::transaction(function () use ($transaction, $actor, $ip, &$filesToDelete): void {
++        DB::transaction(function () use ($transaction, $actor, $admin, $ip, &$filesToDelete): void {
+             $locked = Transaction::query()
+                 ->where('family_id', $transaction->family_id)
+                 ->whereKey($transaction->id)
+@@ -429,7 +487,7 @@ public static function delete(Transaction $transaction, User $actor, ?string $ip
+             }
+ 
+             $before = self::snapshot($locked);
+-            $wasOthers = (int) $locked->created_by !== (int) $actor->id;
++            $wasOthers = $actor !== null && (int) $locked->created_by !== (int) $actor->id;
+             $familyId = (int) $locked->family_id;
+             $transactionId = (int) $locked->id;
+ 
+@@ -445,7 +503,20 @@ public static function delete(Transaction $transaction, User $actor, ?string $ip
+ 
+             $locked->delete();
+ 
+-            if ($wasOthers && FamilyAccess::isAdmin($actor->id, $familyId)) {
++            if ($admin !== null) {
++                AuditLogService::recordAdmin(
++                    $admin,
++                    'transaction.delete_by_admin',
++                    'transaction',
++                    $transactionId,
++                    [
++                        'family_id' => $familyId,
++                        'before' => $before,
++                    ],
++                    $familyId,
++                    $ip,
++                );
++            } elseif ($wasOthers && $actor !== null && FamilyAccess::isAdmin($actor->id, $familyId)) {
+                 AuditLogService::record(
+                     $familyId,
+                     (int) $actor->id,
+@@ -461,6 +532,146 @@ public static function delete(Transaction $transaction, User $actor, ?string $ip
+         self::deleteStoredFiles($filesToDelete);
+     }
+ 
++    /**
++     * 运营后台更正前校验：归属家庭、账户/分类/成员归属与类型匹配等，业务约束仍由 updateInternal 执行。
++     *
++     * @param  array<string, mixed>  $data
++     */
++    private static function validateAdminUpdate(Transaction $transaction, array $data): void
++    {
++        if (array_key_exists('type', $data) && $data['type'] !== $transaction->type) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '交易类型不可修改', 422);
++        }
++
++        $familyId = (int) $transaction->family_id;
++        $type = (string) $transaction->type;
++
++        if (array_key_exists('amount_cents', $data) && (int) $data['amount_cents'] <= 0) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '金额必须大于 0', 422);
++        }
++
++        if (array_key_exists('note', $data) && $data['note'] !== null && mb_strlen((string) $data['note']) > 500) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '备注不能超过 500 个字符', 422);
++        }
++
++        if (array_key_exists('occurred_at', $data) && $data['occurred_at'] !== null) {
++            try {
++                DateHelper::parse((string) $data['occurred_at']);
++            } catch (Throwable) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '发生时间格式不正确', 422);
++            }
++        }
++
++        $accountId = array_key_exists('account_id', $data)
++            ? (int) $data['account_id']
++            : (int) $transaction->account_id;
++
++        $account = Account::query()->where('family_id', $familyId)->find($accountId);
++
++        if ($account === null) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '账户不存在或不属于所选家庭', 422);
++        }
++
++        if ($account->archived && $accountId !== (int) $transaction->account_id) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '账户已归档，无法记账', 409);
++        }
++
++        $toAccountId = array_key_exists('to_account_id', $data)
++            ? ($data['to_account_id'] !== null ? (int) $data['to_account_id'] : null)
++            : ($transaction->to_account_id !== null ? (int) $transaction->to_account_id : null);
++
++        if ($type === Transaction::TYPE_TRANSFER) {
++            if ($toAccountId === null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账必须指定转入账户', 422);
++            }
++
++            if ($toAccountId === $accountId) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账转出与转入账户不能相同', 422);
++            }
++
++            $toAccount = Account::query()->where('family_id', $familyId)->find($toAccountId);
++
++            if ($toAccount === null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转入账户不存在或不属于所选家庭', 422);
++            }
++
++            if ($toAccount->archived && $toAccountId !== (int) $transaction->to_account_id) {
++                throw new BusinessException(ApiResponse::CODE_CONFLICT, '转入账户已归档，无法记账', 409);
++            }
++
++            if (array_key_exists('category_id', $data) && $data['category_id'] !== null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账不能指定分类', 422);
++            }
++        } elseif (array_key_exists('to_account_id', $data) && $data['to_account_id'] !== null) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '仅转账流水可指定转入账户', 422);
++        }
++
++        $categoryId = array_key_exists('category_id', $data)
++            ? ($data['category_id'] !== null ? (int) $data['category_id'] : null)
++            : ($transaction->category_id !== null ? (int) $transaction->category_id : null);
++
++        if ($type === Transaction::TYPE_REFUND) {
++            $relatedId = array_key_exists('related_transaction_id', $data)
++                ? ($data['related_transaction_id'] !== null ? (int) $data['related_transaction_id'] : null)
++                : ($transaction->related_transaction_id !== null ? (int) $transaction->related_transaction_id : null);
++
++            if ($relatedId !== null) {
++                $related = Transaction::query()
++                    ->where('family_id', $familyId)
++                    ->find($relatedId);
++
++                if ($related === null) {
++                    throw new BusinessException(ApiResponse::CODE_CONFLICT, '关联支出流水不存在或已删除', 409);
++                }
++
++                if ($related->type !== Transaction::TYPE_EXPENSE) {
++                    throw new BusinessException(ApiResponse::CODE_CONFLICT, '退款只能关联支出流水', 409);
++                }
++
++                if (array_key_exists('category_id', $data) && $categoryId !== null
++                    && $categoryId !== ($related->category_id !== null ? (int) $related->category_id : null)) {
++                    throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '退款分类必须与原支出分类一致', 422);
++                }
++            }
++        } elseif ($type !== Transaction::TYPE_TRANSFER && $categoryId !== null) {
++            $category = Category::query()->where('family_id', $familyId)->find($categoryId);
++
++            if ($category === null) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类不存在或不属于所选家庭', 422);
++            }
++
++            $expected = $type === Transaction::TYPE_INCOME
++                ? Category::TYPE_INCOME
++                : Category::TYPE_EXPENSE;
++
++            if ($category->type !== $expected) {
++                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类类型与流水类型不匹配', 422);
++            }
++
++            if ($category->archived && $categoryId !== ($transaction->category_id !== null ? (int) $transaction->category_id : null)) {
++                throw new BusinessException(ApiResponse::CODE_CONFLICT, '分类已归档，无法使用', 409);
++            }
++        }
++
++        if (array_key_exists('related_transaction_id', $data) && $data['related_transaction_id'] !== null
++            && $type !== Transaction::TYPE_REFUND) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '仅退款流水可关联原支出流水', 422);
++        }
++
++        $memberId = array_key_exists('member_id', $data) && $data['member_id'] !== null
++            ? (int) $data['member_id']
++            : (int) $transaction->member_id;
++
++        $isMember = User::query()
++            ->whereKey($memberId)
++            ->whereHas('memberships', fn (Builder $query) => $query->where('family_id', $familyId))
++            ->exists();
++
++        if (! $isMember) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '成员不存在或不属于所选家庭', 422);
++        }
++    }
++
+     public static function reconcile(Family $family, User $actor, array $data, ?string $ip = null): array
+     {
+         $occurredAt = DateHelper::parse((string) $data['occurred_at']);
+diff --git a/server/tests/Feature/AdminTransactionManagementTest.php b/server/tests/Feature/AdminTransactionManagementTest.php
+new file mode 100644
+index 0000000..ee61961
+--- /dev/null
++++ b/server/tests/Feature/AdminTransactionManagementTest.php
+@@ -0,0 +1,554 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Resources\TransactionResource;
++use App\Filament\Resources\TransactionResource\Pages\EditTransaction;
++use App\Filament\Resources\TransactionResource\Pages\ListTransactions;
++use App\Filament\Resources\TransactionResource\Pages\ViewTransaction;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Family\Models\AuditLog;
++use App\Modules\Family\Models\Family;
++use App\Modules\Ledger\Models\Account;
++use App\Modules\Ledger\Models\Category;
++use App\Modules\Ledger\Models\File;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Ledger\Services\TransactionService;
++use App\Support\BusinessException;
++use Filament\Facades\Filament;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class AdminTransactionManagementTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $email = 'tx-admin@example.com'): Admin
++    {
++        return Admin::create([
++            'name' => '运营管理员',
++            'email' => $email,
++            'password' => 'admin-secret-123',
++        ]);
++    }
++
++    private function makeUserWithEmail(string $name, string $email, string $password = 'secret123'): User
++    {
++        return User::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => $password,
++        ]);
++    }
++
++    /**
++     * @return array{owner: User, member: User, family: Family, account: Account, account2: Account, expense: Category, expense2: Category, income: Category}
++     */
++    private function seedFamily(string $name = '张家', string $prefix = 'a'): array
++    {
++        $owner = $this->makeUserWithEmail($name.'创建者', "tx-owner-{$prefix}@example.com");
++        $member = $this->makeUserWithEmail($name.'成员', "tx-member-{$prefix}@example.com");
++        $family = $this->createFamilyAs($owner, $name);
++        $this->addMember($family, $member, 'member');
++
++        $account = $this->createAccount($family, $name.'现金', 'cash', 100000);
++        $account2 = $this->createAccount($family, $name.'银行卡', 'bank', 50000);
++        $expense = $this->createCategory($family, $name.'餐饮', Category::TYPE_EXPENSE);
++        $expense2 = $this->createCategory($family, $name.'交通', Category::TYPE_EXPENSE);
++        $income = $this->createCategory($family, $name.'工资', Category::TYPE_INCOME);
++
++        return [
++            'owner' => $owner,
++            'member' => $member,
++            'family' => $family,
++            'account' => $account,
++            'account2' => $account2,
++            'expense' => $expense,
++            'expense2' => $expense2,
++            'income' => $income,
++        ];
++    }
++
++    private function makeTransaction(array $seed, array $overrides = []): Transaction
++    {
++        return Transaction::create(array_merge([
++            'family_id' => $seed['family']->id,
++            'account_id' => $seed['account']->id,
++            'to_account_id' => null,
++            'category_id' => $seed['expense']->id,
++            'member_id' => $seed['owner']->id,
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 5000,
++            'occurred_at' => now()->subDay(),
++            'note' => '示例流水',
++            'created_by' => $seed['owner']->id,
++            'updated_by' => $seed['owner']->id,
++        ], $overrides));
++    }
++
++    public function test_admin_can_list_and_filter_transactions_across_families(): void
++    {
++        $familyA = $this->seedFamily('甲家庭', 'list-a');
++        $familyB = $this->seedFamily('乙家庭', 'list-b');
++        $admin = $this->makeAdmin();
++
++        $income = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_INCOME,
++            'category_id' => $familyA['income']->id,
++            'member_id' => $familyA['owner']->id,
++            'amount_cents' => 15000,
++            'occurred_at' => '2026-12-01 10:00:00',
++            'note' => '甲工资入账',
++        ]);
++        $expense = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyA['expense']->id,
++            'member_id' => $familyA['member']->id,
++            'amount_cents' => 5000,
++            'occurred_at' => '2026-12-10 12:00:00',
++            'note' => '甲聚餐支出',
++        ]);
++        $transfer = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_TRANSFER,
++            'account_id' => $familyA['account']->id,
++            'to_account_id' => $familyA['account2']->id,
++            'category_id' => null,
++            'amount_cents' => 20000,
++            'occurred_at' => '2026-12-15 09:00:00',
++            'note' => '甲内部转账',
++        ]);
++        $otherFamily = $this->makeTransaction($familyB, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyB['expense']->id,
++            'member_id' => $familyB['owner']->id,
++            'amount_cents' => 8000,
++            'occurred_at' => '2026-12-05 08:00:00',
++            'note' => '乙家庭支出',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->get('/admin/transactions')
++            ->assertOk()
++            ->assertSee('流水管理')
++            ->assertSee('导出 CSV');
++
++        Livewire::test(ListTransactions::class)
++            ->assertCanSeeTableRecords([$income, $expense, $transfer, $otherFamily])
++            ->filterTable('family_id', $familyA['family']->id)
++            ->assertCanSeeTableRecords([$income, $expense, $transfer])
++            ->assertCanNotSeeTableRecords([$otherFamily])
++            ->resetTableFilters()
++            ->filterTable('member_id', $familyA['member']->id)
++            ->assertCanSeeTableRecords([$expense])
++            ->assertCanNotSeeTableRecords([$income, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('type', Transaction::TYPE_INCOME)
++            ->assertCanSeeTableRecords([$income])
++            ->assertCanNotSeeTableRecords([$expense, $transfer, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('category_id', $familyA['expense']->id)
++            ->assertCanSeeTableRecords([$expense])
++            ->assertCanNotSeeTableRecords([$income, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('account_id', $familyA['account2']->id)
++            ->assertCanSeeTableRecords([$transfer])
++            ->assertCanNotSeeTableRecords([$income, $expense, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('occurred_range', ['from' => '2026-12-09', 'until' => '2026-12-11'])
++            ->assertCanSeeTableRecords([$expense])
++            ->assertCanNotSeeTableRecords([$income, $transfer, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('amount_range', ['min' => '100', 'max' => '160'])
++            ->assertCanSeeTableRecords([$income])
++            ->assertCanNotSeeTableRecords([$expense, $transfer, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('keyword', ['q' => '聚餐'])
++            ->assertCanSeeTableRecords([$expense])
++            ->assertCanNotSeeTableRecords([$income, $transfer, $otherFamily])
++            ->resetTableFilters()
++            ->filterTable('keyword', ['q' => '乙家庭'])
++            ->assertCanSeeTableRecords([$otherFamily])
++            ->assertCanNotSeeTableRecords([$income, $expense, $transfer]);
++    }
++
++    public function test_admin_can_view_transaction_detail_with_readonly_attachments(): void
++    {
++        $seed = $this->seedFamily('张家', 'detail');
++        $admin = $this->makeAdmin();
++        $transaction = $this->makeTransaction($seed, [
++            'amount_cents' => 12345,
++            'occurred_at' => '2026-12-10 12:30:00',
++            'note' => '详情备注',
++        ]);
++
++        $file = File::create([
++            'family_id' => $seed['family']->id,
++            'user_id' => $seed['owner']->id,
++            'disk' => 'local',
++            'path' => 'attachments/detail.txt',
++            'mime' => 'text/plain',
++            'size' => 2048,
++            'original_name' => '消费凭证.txt',
++        ]);
++        $transaction->attachments()->attach($file->id);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->get("/admin/transactions/{$transaction->id}")
++            ->assertOk()
++            ->assertSee('流水信息')
++            ->assertSee('详情备注')
++            ->assertSee('张家')
++            ->assertSee('张家现金')
++            ->assertSee('张家餐饮')
++            ->assertSee('¥123.45')
++            ->assertSee('关联附件（只读）')
++            ->assertSee('消费凭证.txt');
++
++        Livewire::test(ViewTransaction::class, ['record' => $transaction->getRouteKey()])
++            ->assertOk()
++            ->assertSee('详情备注')
++            ->assertSee('消费凭证.txt')
++            ->assertDontSee('上传附件');
++    }
++
++    public function test_admin_can_correct_transaction_and_writes_audit_log(): void
++    {
++        $seed = $this->seedFamily('张家', 'correct');
++        $admin = $this->makeAdmin();
++        $transaction = $this->makeTransaction($seed, [
++            'amount_cents' => 5000,
++            'note' => '旧备注',
++            'occurred_at' => '2026-12-10 12:00:00',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        Livewire::test(EditTransaction::class, ['record' => $transaction->getRouteKey()])
++            ->assertFormSet(['amount_yuan' => '50.00', 'note' => '旧备注'])
++            ->fillForm([
++                'amount_yuan' => '66.60',
++                'account_id' => $seed['account2']->id,
++                'category_id' => $seed['expense2']->id,
++                'member_id' => $seed['member']->id,
++                'occurred_at' => '2026-12-12 08:30:00',
++                'note' => '更正后备注',
++            ])
++            ->call('save')
++            ->assertHasNoFormErrors();
++
++        $transaction->refresh();
++        $this->assertSame(6660, $transaction->amount_cents);
++        $this->assertSame($seed['account2']->id, $transaction->account_id);
++        $this->assertSame($seed['expense2']->id, $transaction->category_id);
++        $this->assertSame($seed['member']->id, $transaction->member_id);
++        $this->assertSame(Transaction::TYPE_EXPENSE, $transaction->type);
++        $this->assertSame('更正后备注', $transaction->note);
++        $this->assertSame('2026-12-12 08:30', $transaction->occurred_at->format('Y-m-d H:i'));
++        $this->assertSame($seed['member']->id, $transaction->updated_by);
++
++        $log = AuditLog::query()->where('action', 'transaction.update_by_admin')->firstOrFail();
++        $this->assertSame($admin->id, $log->admin_id);
++        $this->assertNull($log->user_id);
++        $this->assertSame($seed['family']->id, $log->family_id);
++        $this->assertSame('transaction', $log->target_type);
++        $this->assertSame($transaction->id, $log->target_id);
++        $this->assertSame($seed['family']->id, $log->changes['family_id']);
++        $this->assertSame(5000, $log->changes['before']['amount_cents']);
++        $this->assertSame(6660, $log->changes['after']['amount_cents']);
++        $this->assertSame('旧备注', $log->changes['before']['note']);
++        $this->assertSame('更正后备注', $log->changes['after']['note']);
++        $this->assertSame($seed['account']->id, $log->changes['before']['account_id']);
++        $this->assertSame($seed['account2']->id, $log->changes['after']['account_id']);
++        $this->assertSame($seed['owner']->id, $log->changes['before']['member_id']);
++        $this->assertSame($seed['member']->id, $log->changes['after']['member_id']);
++        $this->assertDatabaseMissing('audit_logs', ['action' => 'transaction.update']);
++    }
++
++    public function test_admin_correction_validation_failures_and_cross_family_ownership(): void
++    {
++        $familyA = $this->seedFamily('甲家庭', 'valid-a');
++        $familyB = $this->seedFamily('乙家庭', 'valid-b');
++        $admin = $this->makeAdmin();
++
++        $this->actingAs($admin, 'admin');
++
++        $expense = $this->makeTransaction($familyA, [
++            'amount_cents' => 10000,
++            'note' => '待更正支出',
++        ]);
++
++        $refund = $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_REFUND,
++            'related_transaction_id' => $expense->id,
++            'amount_cents' => 6000,
++            'note' => '退款',
++        ]);
++
++        // 退款金额超过原支出可退金额
++        Livewire::test(EditTransaction::class, ['record' => $refund->getRouteKey()])
++            ->fillForm([
++                'amount_yuan' => '120.00',
++                'account_id' => $familyA['account']->id,
++                'member_id' => $familyA['owner']->id,
++                'occurred_at' => '2026-12-10 12:00:00',
++                'note' => '超额退款',
++            ])
++            ->call('save')
++            ->assertNotified('更正失败');
++
++        $this->assertSame(6000, $refund->fresh()->amount_cents);
++        $this->assertSame('退款', $refund->fresh()->note);
++
++        // 原支出金额不能小于已退款金额
++        Livewire::test(EditTransaction::class, ['record' => $expense->getRouteKey()])
++            ->fillForm([
++                'amount_yuan' => '50.00',
++                'account_id' => $familyA['account']->id,
++                'category_id' => $familyA['expense']->id,
++                'member_id' => $familyA['owner']->id,
++                'occurred_at' => '2026-12-10 12:00:00',
++                'note' => '待更正支出',
++            ])
++            ->call('save')
++            ->assertNotified('更正失败');
++
++        $this->assertSame(10000, $expense->fresh()->amount_cents);
++
++        // 跨家庭账户/分类/成员校验（表单层）
++        Livewire::test(EditTransaction::class, ['record' => $expense->getRouteKey()])
++            ->fillForm(['account_id' => $familyB['account']->id])
++            ->call('save')
++            ->assertHasFormErrors(['account_id' => '账户不存在或不属于所选家庭']);
++
++        Livewire::test(EditTransaction::class, ['record' => $expense->getRouteKey()])
++            ->fillForm(['category_id' => $familyB['expense']->id])
++            ->call('save')
++            ->assertHasFormErrors(['category_id' => '分类不存在、不属于所选家庭或与流水类型不匹配']);
++
++        Livewire::test(EditTransaction::class, ['record' => $expense->getRouteKey()])
++            ->fillForm(['member_id' => $familyB['owner']->id])
++            ->call('save')
++            ->assertHasFormErrors(['member_id' => '成员不存在或不属于所选家庭']);
++
++        // 跨家庭归属校验（Service 层）
++        try {
++            TransactionService::updateByAdmin($expense, $admin, ['account_id' => $familyB['account']->id]);
++            $this->fail('Service 应拒绝跨家庭账户');
++        } catch (BusinessException $e) {
++            $this->assertSame('账户不存在或不属于所选家庭', $e->getMessage());
++        }
++
++        try {
++            TransactionService::updateByAdmin($expense, $admin, ['category_id' => $familyB['expense']->id]);
++            $this->fail('Service 应拒绝跨家庭分类');
++        } catch (BusinessException $e) {
++            $this->assertSame('分类不存在或不属于所选家庭', $e->getMessage());
++        }
++
++        try {
++            TransactionService::updateByAdmin($expense, $admin, ['member_id' => $familyB['owner']->id]);
++            $this->fail('Service 应拒绝跨家庭成员');
++        } catch (BusinessException $e) {
++            $this->assertSame('成员不存在或不属于所选家庭', $e->getMessage());
++        }
++
++        $this->assertSame(10000, $expense->fresh()->amount_cents);
++        $this->assertDatabaseCount('audit_logs', 0);
++    }
++
++    public function test_adjustment_transaction_cannot_be_edited_or_deleted(): void
++    {
++        $seed = $this->seedFamily('张家', 'adjust');
++        $admin = $this->makeAdmin();
++        $adjustment = $this->makeTransaction($seed, [
++            'type' => Transaction::TYPE_ADJUSTMENT,
++            'category_id' => null,
++            'amount_cents' => 2500,
++            'note' => '对账调整',
++        ]);
++        $normal = $this->makeTransaction($seed, [
++            'amount_cents' => 3000,
++            'note' => '普通支出',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->assertFalse(TransactionResource::canEdit($adjustment));
++        $this->assertFalse(TransactionResource::canDelete($adjustment));
++        $this->assertTrue(TransactionResource::canEdit($normal));
++        $this->assertTrue(TransactionResource::canDelete($normal));
++
++        $this->get("/admin/transactions/{$adjustment->id}/edit")->assertForbidden();
++
++        Livewire::test(ListTransactions::class)
++            ->assertTableActionHidden('edit', $adjustment)
++            ->assertTableActionHidden('delete', $adjustment)
++            ->assertTableActionVisible('edit', $normal)
++            ->assertTableActionVisible('delete', $normal);
++
++        try {
++            TransactionService::updateByAdmin($adjustment, $admin, ['note' => '尝试修改']);
++            $this->fail('对账调整流水不应允许修改');
++        } catch (BusinessException $e) {
++            $this->assertSame('对账调整流水不可通过此接口修改', $e->getMessage());
++        }
++
++        try {
++            TransactionService::deleteByAdmin($adjustment, $admin);
++            $this->fail('对账调整流水不应允许删除');
++        } catch (BusinessException $e) {
++            $this->assertSame('对账调整流水不可通过此接口删除', $e->getMessage());
++        }
++
++        $this->assertSame('对账调整', $adjustment->fresh()->note);
++        $this->assertDatabaseCount('audit_logs', 0);
++    }
++
++    public function test_admin_can_soft_delete_transaction_and_writes_audit_log(): void
++    {
++        $seed = $this->seedFamily('张家', 'delete');
++        $admin = $this->makeAdmin();
++        $transaction = $this->makeTransaction($seed, [
++            'amount_cents' => 4200,
++            'note' => '待删除流水',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        Livewire::test(ListTransactions::class)
++            ->callTableAction('delete', $transaction)
++            ->assertNotified('流水已删除')
++            ->assertCanNotSeeTableRecords([$transaction]);
++
++        $this->assertSoftDeleted('transactions', ['id' => $transaction->id]);
++
++        $log = AuditLog::query()->where('action', 'transaction.delete_by_admin')->firstOrFail();
++        $this->assertSame($admin->id, $log->admin_id);
++        $this->assertNull($log->user_id);
++        $this->assertSame($seed['family']->id, $log->family_id);
++        $this->assertSame('transaction', $log->target_type);
++        $this->assertSame($transaction->id, $log->target_id);
++        $this->assertSame(4200, $log->changes['before']['amount_cents']);
++        $this->assertSame('待删除流水', $log->changes['before']['note']);
++        $this->assertSame(Transaction::TYPE_EXPENSE, $log->changes['before']['type']);
++    }
++
++    public function test_admin_cannot_delete_expense_with_refunds(): void
++    {
++        $seed = $this->seedFamily('张家', 'delete-refund');
++        $admin = $this->makeAdmin();
++
++        $expense = $this->makeTransaction($seed, ['amount_cents' => 10000]);
++        $this->makeTransaction($seed, [
++            'type' => Transaction::TYPE_REFUND,
++            'related_transaction_id' => $expense->id,
++            'amount_cents' => 3000,
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        Livewire::test(ListTransactions::class)
++            ->callTableAction('delete', $expense)
++            ->assertNotified('删除失败');
++
++        $this->assertNotSoftDeleted('transactions', ['id' => $expense->id]);
++        $this->assertDatabaseMissing('audit_logs', ['action' => 'transaction.delete_by_admin']);
++    }
++
++    public function test_admin_can_export_filtered_transactions_as_csv(): void
++    {
++        $familyA = $this->seedFamily('甲家庭', 'csv-a');
++        $familyB = $this->seedFamily('乙家庭', 'csv-b');
++        $admin = $this->makeAdmin();
++
++        $this->makeTransaction($familyA, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyA['expense']->id,
++            'member_id' => $familyA['member']->id,
++            'amount_cents' => 5000,
++            'occurred_at' => '2026-12-10 12:00:00',
++            'note' => '甲聚餐支出',
++        ]);
++        $this->makeTransaction($familyB, [
++            'type' => Transaction::TYPE_EXPENSE,
++            'category_id' => $familyB['expense']->id,
++            'amount_cents' => 8000,
++            'occurred_at' => '2026-12-05 08:00:00',
++            'note' => '乙家庭支出',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $component = Livewire::test(ListTransactions::class)
++            ->filterTable('family_id', $familyA['family']->id)
++            ->callTableAction('exportCsv');
++
++        $component->assertFileDownloaded();
++
++        $download = data_get($component->effects, 'download');
++        $this->assertStringStartsWith('transactions-', $download['name']);
++        $this->assertStringEndsWith('.csv', $download['name']);
++        $this->assertStringStartsWith('text/csv', $download['contentType']);
++
++        $content = base64_decode($download['content']);
++        $this->assertStringStartsWith("\xEF\xBB\xBF", $content);
++
++        $withoutBom = substr($content, 3);
++        $lines = array_values(array_filter(explode("\n", $withoutBom), fn ($line) => $line !== ''));
++        $this->assertCount(2, $lines);
++
++        $headers = str_getcsv($lines[0], ',', '"', '');
++        $this->assertSame(
++            ['ID', '家庭', '成员', '类型', '金额（元）', '分类', '账户', '备注', '发生时间', '创建时间'],
++            $headers,
++        );
++
++        $row = str_getcsv($lines[1], ',', '"', '');
++        $this->assertSame('甲家庭', $row[1]);
++        $this->assertSame('甲家庭成员', $row[2]);
++        $this->assertSame('支出', $row[3]);
++        $this->assertSame('50.00', $row[4]);
++        $this->assertSame('甲家庭餐饮', $row[5]);
++        $this->assertSame('甲家庭现金', $row[6]);
++        $this->assertSame('甲聚餐支出', $row[7]);
++        $this->assertStringContainsString('2026-12-10 12:00:00', $row[8]);
++
++        $this->assertStringNotContainsString('乙家庭', $withoutBom);
++        $this->assertStringNotContainsString('乙家庭支出', $withoutBom);
++    }
++
++    public function test_guest_and_non_admin_cannot_access_transaction_management(): void
++    {
++        $seed = $this->seedFamily('张家', 'access');
++        $transaction = $this->makeTransaction($seed);
++        $loginUrl = route('filament.admin.auth.login');
++
++        $this->get('/admin/transactions')->assertRedirect($loginUrl);
++        $this->get("/admin/transactions/{$transaction->id}")->assertRedirect($loginUrl);
++        $this->get("/admin/transactions/{$transaction->id}/edit")->assertRedirect($loginUrl);
++
++        $portalUser = $this->makeUserWithEmail('普通用户', 'tx-portal-user@example.com');
++        $this->actingAs($portalUser, 'web')
++            ->get('/admin/transactions')
++            ->assertRedirect($loginUrl);
++
++        $this->app['auth']->forgetGuards();
++
++        $this->actingAs($portalUser, 'admin')
++            ->get('/admin/transactions')
++            ->assertForbidden();
++    }
++}

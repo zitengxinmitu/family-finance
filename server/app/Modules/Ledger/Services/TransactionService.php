@@ -2,6 +2,7 @@
 
 namespace App\Modules\Ledger\Services;
 
+use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Services\AuditLogService;
@@ -272,9 +273,34 @@ class TransactionService
 
     public static function update(Transaction $transaction, User $actor, array $data, ?string $ip = null): array
     {
+        return self::updateInternal($transaction, $actor, null, $data, $ip);
+    }
+
+    /**
+     * 运营后台更正流水：复用 Ledger 校验与更新逻辑，管理员操作写入 admin 审计日志。
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function updateByAdmin(Transaction $transaction, Admin $admin, array $data, ?string $ip = null): array
+    {
+        unset($data['attachment_ids']);
+
+        self::validateAdminUpdate($transaction, $data);
+
+        return self::updateInternal($transaction, null, $admin, $data, $ip);
+    }
+
+    private static function updateInternal(
+        Transaction $transaction,
+        ?User $actor,
+        ?Admin $admin,
+        array $data,
+        ?string $ip = null,
+    ): array {
         $filesToDelete = [];
 
-        $result = DB::transaction(function () use ($transaction, $actor, $data, $ip, &$filesToDelete): array {
+        $result = DB::transaction(function () use ($transaction, $actor, $admin, $data, $ip, &$filesToDelete): array {
             $accountIds = [
                 $transaction->account_id,
                 $transaction->to_account_id,
@@ -361,7 +387,7 @@ class TransactionService
                 return LedgerService::presentTransaction($locked);
             }
 
-            $locked->updated_by = $actor->id;
+            $locked->updated_by = $actor !== null ? (int) $actor->id : (int) $locked->member_id;
             $locked->save();
 
             if ($attachmentsChanged) {
@@ -376,7 +402,22 @@ class TransactionService
             $locked->unsetRelation('attachments');
             $after = self::snapshot($locked);
 
-            if ((int) $locked->created_by !== (int) $actor->id
+            if ($admin !== null) {
+                AuditLogService::recordAdmin(
+                    $admin,
+                    'transaction.update_by_admin',
+                    'transaction',
+                    (int) $locked->id,
+                    [
+                        'family_id' => (int) $locked->family_id,
+                        'before' => $before,
+                        'after' => $after,
+                    ],
+                    (int) $locked->family_id,
+                    $ip,
+                );
+            } elseif ($actor !== null
+                && (int) $locked->created_by !== (int) $actor->id
                 && FamilyAccess::isAdmin($actor->id, $locked->family_id)) {
                 AuditLogService::record(
                     (int) $locked->family_id,
@@ -399,9 +440,26 @@ class TransactionService
 
     public static function delete(Transaction $transaction, User $actor, ?string $ip = null): void
     {
+        self::deleteInternal($transaction, $actor, null, $ip);
+    }
+
+    /**
+     * 运营后台软删除流水：复用 Ledger 校验与删除逻辑，管理员操作写入 admin 审计日志。
+     */
+    public static function deleteByAdmin(Transaction $transaction, Admin $admin, ?string $ip = null): void
+    {
+        self::deleteInternal($transaction, null, $admin, $ip);
+    }
+
+    private static function deleteInternal(
+        Transaction $transaction,
+        ?User $actor,
+        ?Admin $admin,
+        ?string $ip = null,
+    ): void {
         $filesToDelete = [];
 
-        DB::transaction(function () use ($transaction, $actor, $ip, &$filesToDelete): void {
+        DB::transaction(function () use ($transaction, $actor, $admin, $ip, &$filesToDelete): void {
             $locked = Transaction::query()
                 ->where('family_id', $transaction->family_id)
                 ->whereKey($transaction->id)
@@ -429,7 +487,7 @@ class TransactionService
             }
 
             $before = self::snapshot($locked);
-            $wasOthers = (int) $locked->created_by !== (int) $actor->id;
+            $wasOthers = $actor !== null && (int) $locked->created_by !== (int) $actor->id;
             $familyId = (int) $locked->family_id;
             $transactionId = (int) $locked->id;
 
@@ -445,7 +503,20 @@ class TransactionService
 
             $locked->delete();
 
-            if ($wasOthers && FamilyAccess::isAdmin($actor->id, $familyId)) {
+            if ($admin !== null) {
+                AuditLogService::recordAdmin(
+                    $admin,
+                    'transaction.delete_by_admin',
+                    'transaction',
+                    $transactionId,
+                    [
+                        'family_id' => $familyId,
+                        'before' => $before,
+                    ],
+                    $familyId,
+                    $ip,
+                );
+            } elseif ($wasOthers && $actor !== null && FamilyAccess::isAdmin($actor->id, $familyId)) {
                 AuditLogService::record(
                     $familyId,
                     (int) $actor->id,
@@ -459,6 +530,146 @@ class TransactionService
         });
 
         self::deleteStoredFiles($filesToDelete);
+    }
+
+    /**
+     * 运营后台更正前校验：归属家庭、账户/分类/成员归属与类型匹配等，业务约束仍由 updateInternal 执行。
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private static function validateAdminUpdate(Transaction $transaction, array $data): void
+    {
+        if (array_key_exists('type', $data) && $data['type'] !== $transaction->type) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '交易类型不可修改', 422);
+        }
+
+        $familyId = (int) $transaction->family_id;
+        $type = (string) $transaction->type;
+
+        if (array_key_exists('amount_cents', $data) && (int) $data['amount_cents'] <= 0) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '金额必须大于 0', 422);
+        }
+
+        if (array_key_exists('note', $data) && $data['note'] !== null && mb_strlen((string) $data['note']) > 500) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '备注不能超过 500 个字符', 422);
+        }
+
+        if (array_key_exists('occurred_at', $data) && $data['occurred_at'] !== null) {
+            try {
+                DateHelper::parse((string) $data['occurred_at']);
+            } catch (Throwable) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '发生时间格式不正确', 422);
+            }
+        }
+
+        $accountId = array_key_exists('account_id', $data)
+            ? (int) $data['account_id']
+            : (int) $transaction->account_id;
+
+        $account = Account::query()->where('family_id', $familyId)->find($accountId);
+
+        if ($account === null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '账户不存在或不属于所选家庭', 422);
+        }
+
+        if ($account->archived && $accountId !== (int) $transaction->account_id) {
+            throw new BusinessException(ApiResponse::CODE_CONFLICT, '账户已归档，无法记账', 409);
+        }
+
+        $toAccountId = array_key_exists('to_account_id', $data)
+            ? ($data['to_account_id'] !== null ? (int) $data['to_account_id'] : null)
+            : ($transaction->to_account_id !== null ? (int) $transaction->to_account_id : null);
+
+        if ($type === Transaction::TYPE_TRANSFER) {
+            if ($toAccountId === null) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账必须指定转入账户', 422);
+            }
+
+            if ($toAccountId === $accountId) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账转出与转入账户不能相同', 422);
+            }
+
+            $toAccount = Account::query()->where('family_id', $familyId)->find($toAccountId);
+
+            if ($toAccount === null) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转入账户不存在或不属于所选家庭', 422);
+            }
+
+            if ($toAccount->archived && $toAccountId !== (int) $transaction->to_account_id) {
+                throw new BusinessException(ApiResponse::CODE_CONFLICT, '转入账户已归档，无法记账', 409);
+            }
+
+            if (array_key_exists('category_id', $data) && $data['category_id'] !== null) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '转账不能指定分类', 422);
+            }
+        } elseif (array_key_exists('to_account_id', $data) && $data['to_account_id'] !== null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '仅转账流水可指定转入账户', 422);
+        }
+
+        $categoryId = array_key_exists('category_id', $data)
+            ? ($data['category_id'] !== null ? (int) $data['category_id'] : null)
+            : ($transaction->category_id !== null ? (int) $transaction->category_id : null);
+
+        if ($type === Transaction::TYPE_REFUND) {
+            $relatedId = array_key_exists('related_transaction_id', $data)
+                ? ($data['related_transaction_id'] !== null ? (int) $data['related_transaction_id'] : null)
+                : ($transaction->related_transaction_id !== null ? (int) $transaction->related_transaction_id : null);
+
+            if ($relatedId !== null) {
+                $related = Transaction::query()
+                    ->where('family_id', $familyId)
+                    ->find($relatedId);
+
+                if ($related === null) {
+                    throw new BusinessException(ApiResponse::CODE_CONFLICT, '关联支出流水不存在或已删除', 409);
+                }
+
+                if ($related->type !== Transaction::TYPE_EXPENSE) {
+                    throw new BusinessException(ApiResponse::CODE_CONFLICT, '退款只能关联支出流水', 409);
+                }
+
+                if (array_key_exists('category_id', $data) && $categoryId !== null
+                    && $categoryId !== ($related->category_id !== null ? (int) $related->category_id : null)) {
+                    throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '退款分类必须与原支出分类一致', 422);
+                }
+            }
+        } elseif ($type !== Transaction::TYPE_TRANSFER && $categoryId !== null) {
+            $category = Category::query()->where('family_id', $familyId)->find($categoryId);
+
+            if ($category === null) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类不存在或不属于所选家庭', 422);
+            }
+
+            $expected = $type === Transaction::TYPE_INCOME
+                ? Category::TYPE_INCOME
+                : Category::TYPE_EXPENSE;
+
+            if ($category->type !== $expected) {
+                throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类类型与流水类型不匹配', 422);
+            }
+
+            if ($category->archived && $categoryId !== ($transaction->category_id !== null ? (int) $transaction->category_id : null)) {
+                throw new BusinessException(ApiResponse::CODE_CONFLICT, '分类已归档，无法使用', 409);
+            }
+        }
+
+        if (array_key_exists('related_transaction_id', $data) && $data['related_transaction_id'] !== null
+            && $type !== Transaction::TYPE_REFUND) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '仅退款流水可关联原支出流水', 422);
+        }
+
+        $memberId = array_key_exists('member_id', $data) && $data['member_id'] !== null
+            ? (int) $data['member_id']
+            : (int) $transaction->member_id;
+
+        $isMember = User::query()
+            ->whereKey($memberId)
+            ->whereHas('memberships', fn (Builder $query) => $query->where('family_id', $familyId))
+            ->exists();
+
+        if (! $isMember) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '成员不存在或不属于所选家庭', 422);
+        }
     }
 
     public static function reconcile(Family $family, User $actor, array $data, ?string $ip = null): array
