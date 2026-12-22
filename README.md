@@ -1,16 +1,18 @@
 # 家族记账系统（Family Finance）
 
-微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表）。后端采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构 `{code, message, data}`，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。小程序为原生微信小程序（WXML / WXSS / JS），未引入第三方 UI 库，支持 mock 数据与真实接口切换。
+微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表），并新增两个 Blade 服务端渲染的 Web 端：家庭成员端 `/portal` 与平台运营端 `/admin`（只读）。后端采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构 `{code, message, data}`，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。小程序为原生微信小程序（WXML / WXSS / JS），未引入第三方 UI 库，支持 mock 数据与真实接口切换；Web 端不引入 Node 构建，使用白底 + 墨绿主色的响应式样式。
 
 ## 目录结构
 
 ```
 family-finance-repo/
 ├── server/        # Laravel 11 后端项目根
-│   ├── app/       # 模块化业务代码（Modules/{Auth,Family,Ledger,Budget,Report,Notification}）
+│   ├── app/       # 模块化业务代码（Modules/{Auth,Family,Ledger,Budget,Report,Notification,Portal,Admin}）
 │   ├── config/    # 框架与业务配置（默认无真实凭据）
 │   ├── database/  # 迁移、工厂、种子
-│   ├── routes/    # Web 与 /api/v1 路由
+│   ├── resources/ # Blade 视图（portal / admin / layouts）
+│   ├── public/    # 入口与静态样式（css/app.css）
+│   ├── routes/    # Web（/portal、/admin）与 /api/v1 路由
 │   ├── tests/     # Feature / Unit 测试
 │   └── README.md  # 后端详细说明
 ├── miniprogram/   # 微信小程序前端
@@ -29,17 +31,27 @@ family-finance-repo/
 ```bash
 cd server
 composer install
-cp .env.example .env        # 填写数据库与微信凭据，微信可留空
+cp .env.example .env        # 填写数据库、微信凭据与初始管理员凭证，微信可留空
 php artisan key:generate
 php artisan migrate
+# 在 .env 中设置 ADMIN_EMAIL / ADMIN_PASSWORD（及可选 ADMIN_NAME），然后创建初始管理员
+php artisan admin:create
 php artisan serve           # 默认 http://127.0.0.1:8000
 ```
+
+访问入口：
+
+- 家庭成员端：`http://127.0.0.1:8000/portal`（邮箱 + 密码注册/登录，登录后可创建家庭或凭邀请码加入）
+- 平台运营端：`http://127.0.0.1:8000/admin`（独立 `admins` 表与 `admin` guard，只读查看统计、家庭、用户与审计日志）
+- 现有 API 与小程序接口保持不变：`/api/v1/*`
+
+初始管理员凭证只从 `.env`（`ADMIN_NAME`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`，密码至少 8 位）或 `admin:create` 的命令选项读取，代码与仓库中不写死密码；`.env.example` 中 `ADMIN_PASSWORD` 留空。
 
 健康检查：`curl http://127.0.0.1:8000/api/v1/health`，预期返回 `{"code":0,"message":"ok","data":{"status":"ok"}}`。
 
 运行测试：`php artisan test`。
 
-> 当前仓库未包含 `vendor/`，需在本地执行 `composer install`；`.env` 不入库，请勿提交真实密钥。更多接口与业务规则见 `server/README.md`。
+> 当前仓库未包含 `vendor/`，需在本地执行 `composer install`；`.env` 不入库，请勿提交真实密钥。完整路由表、Web 端说明与业务规则见 `server/README.md`。
 
 ## 小程序启动（miniprogram/）
 

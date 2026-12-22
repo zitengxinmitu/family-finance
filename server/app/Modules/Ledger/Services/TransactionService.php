@@ -13,11 +13,53 @@ use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 class TransactionService
 {
+    /**
+     * 按筛选条件构建家庭流水查询（API 与 Web 门户共用）。
+     *
+     * @param  array<string, mixed>  $filters
+     */
+    public static function queryForFamily(Family $family, array $filters = []): Builder
+    {
+        $query = Transaction::query()->where('family_id', $family->id);
+
+        if (! empty($filters['period'])) {
+            [$start, $end] = DateHelper::monthRange((string) $filters['period']);
+            $query->whereBetween('occurred_at', [$start, $end]);
+        }
+
+        if (! empty($filters['type'])) {
+            $query->where('type', $filters['type']);
+        }
+
+        if (! empty($filters['category_id'])) {
+            $query->where('category_id', (int) $filters['category_id']);
+        }
+
+        if (! empty($filters['account_id'])) {
+            $accountId = (int) $filters['account_id'];
+            $query->where(function ($q) use ($accountId) {
+                $q->where('account_id', $accountId)
+                    ->orWhere('to_account_id', $accountId);
+            });
+        }
+
+        if (! empty($filters['member_id'])) {
+            $query->where('member_id', (int) $filters['member_id']);
+        }
+
+        if (! empty($filters['keyword'])) {
+            $query->where('note', 'like', '%'.$filters['keyword'].'%');
+        }
+
+        return $query;
+    }
+
     /**
      * @return array{transaction: array, replayed: bool}
      */
