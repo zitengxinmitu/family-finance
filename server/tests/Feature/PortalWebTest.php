@@ -479,7 +479,7 @@ class PortalWebTest extends TestCase
             'family_id' => $family->id,
             'period' => '2026-12',
             'scope' => 'total',
-            'category_id' => 0,
+            'category_id' => null,
             'amount_cents' => 300000,
         ]);
         $this->assertDatabaseHas('budgets', [

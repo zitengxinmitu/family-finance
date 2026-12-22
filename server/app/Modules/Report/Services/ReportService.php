@@ -19,7 +19,7 @@ class ReportService
         [$start, $end] = DateHelper::monthRange($period);
 
         $transactions = Transaction::query()
-            ->with(['category', 'member'])
+            ->with(['category', 'member', 'related.category', 'related.member'])
             ->where('family_id', $family->id)
             ->whereBetween('occurred_at', [$start, $end])
             ->whereIn('type', [
@@ -39,6 +39,8 @@ class ReportService
         foreach ($transactions as $transaction) {
             $amount = (int) $transaction->amount_cents;
             $isIncome = $transaction->type === Transaction::TYPE_INCOME;
+            $isRefund = $transaction->type === Transaction::TYPE_REFUND;
+            $related = $isRefund ? $transaction->related : null;
 
             if ($isIncome) {
                 $income += $amount;
@@ -48,15 +50,22 @@ class ReportService
                 $expense -= $amount;
             }
 
-            $categoryId = $transaction->category_id !== null ? (int) $transaction->category_id : 0;
+            $effectiveCategoryId = $isRefund
+                ? ($related?->category_id ?? $transaction->category_id)
+                : $transaction->category_id;
+            $effectiveCategory = $isRefund
+                ? ($related?->category ?? $transaction->category)
+                : $transaction->category;
+
+            $categoryId = $effectiveCategoryId !== null ? (int) $effectiveCategoryId : 0;
             $categoryType = $isIncome ? 'income' : 'expense';
             $categoryKey = $categoryType.'_'.$categoryId;
 
             if (! isset($byCategory[$categoryKey])) {
                 $byCategory[$categoryKey] = [
                     'category_id' => $categoryId > 0 ? $categoryId : null,
-                    'name' => $transaction->category?->name ?? '未分类',
-                    'type' => $transaction->category?->type ?? $categoryType,
+                    'name' => $effectiveCategory?->name ?? '未分类',
+                    'type' => $effectiveCategory?->type ?? $categoryType,
                     'amount_cents' => 0,
                 ];
             }
@@ -69,12 +78,15 @@ class ReportService
                 $byCategory[$categoryKey]['amount_cents'] -= $amount;
             }
 
-            $memberId = (int) $transaction->member_id;
+            $effectiveMember = $isRefund ? ($related?->member ?? $transaction->member) : $transaction->member;
+            $memberId = $isRefund
+                ? (int) ($related?->member_id ?? $transaction->member_id)
+                : (int) $transaction->member_id;
 
             if (! isset($byMember[$memberId])) {
                 $byMember[$memberId] = [
                     'member_id' => $memberId,
-                    'name' => $transaction->member?->name,
+                    'name' => $effectiveMember?->name,
                     'income_cents' => 0,
                     'expense_cents' => 0,
                 ];

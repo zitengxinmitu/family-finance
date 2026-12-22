@@ -152,6 +152,8 @@ php artisan test
 | 40001 | 业务规则冲突（最后一名管理员、删除被引用、邀请码失效、未配置微信等） | 400 / 409 / 501 |
 | 50000 | 服务器内部错误 | 500 |
 
+> `405 Method Not Allowed` 返回 HTTP 405，业务码沿用 `40001`（与现有客户端兼容）。
+
 ### 金额与时间
 
 - 所有金额字段均为**整数分**（`*_cents`），不使用浮点数。
@@ -184,12 +186,16 @@ php artisan test
   - 退款：`+amount_cents`（负支出）
   - 对账调整（adjustment）：按带符号差额 `amount_cents` 增减
 - **记账校验**：`amount_cents > 0`；账户/分类必须属于当前家庭；分类类型匹配（支出/退款→expense，收入→income）；转账必须提供不同的转入账户且不能带分类；退款必须带 `related_transaction_id` 且原流水为同家庭支出流水（未传分类时自动继承原支出分类）；`adjustment` 只能由对账接口生成。
-- **幂等**：`POST /families/{family}/transactions` 支持 `Idempotency-Key` 请求头（≤128 字符）。相同用户 + 相同 key + 相同参数返回首次结果（HTTP 200）；参数不一致返回 409/40001。
-- **对账**：仅管理员；按 `occurred_at` 时点计算账户应有余额，差额 `actual - computed` 非 0 时生成 `type=adjustment` 流水（金额带符号）；差额为 0 返回 409/40001。
-- **预算口径**：总预算与分类预算独立计算；转账与对账调整不计；退款按负支出冲减原分类（`used_cents = 支出 - 退款`）。`usage = used_cents / amount_cents`（预算为 0 时为 null），`exceeded = used_cents > amount_cents`。
-- **报表口径**：月度收入 = income 合计；月度支出 = expense - refund；结余 = 收入 - 支出；转账与调整不计入收支；`by_category` 输出净额（退款冲减原分类），`by_member` 按 `member_id`（用户 ID）汇总。
-- **删除保护**：账户/分类被流水（含软删除流水）或预算/子分类引用时返回 409/40001 并提示改为归档。
-- **审计**：管理员修改/删除他人流水、转让家庭、对账时写入 `audit_logs`（含变更前后快照、IP）。
+- **分类规则**：父分类必须同家庭且未归档；同家庭同类型同层级（同一 `parent_id`）分类名称不可重复。
+- **幂等**：`POST /families/{family}/transactions` 支持 `Idempotency-Key` 请求头（≤128 字符）。相同用户 + 相同 key + 相同参数（`occurred_at` 规范化、省略 `member_id` 按当前用户补齐）返回当前流水（HTTP 200）；参数不一致返回 409/40001。过期记录可用 `php artisan idempotency:prune --days=7` 清理。
+- **对账**：仅管理员；`occurred_at` 不得晚于当前时间（未来时间返回 422/10001）；按 `occurred_at` 时点计算账户应有余额，差额 `actual - computed` 非 0 时生成 `type=adjustment` 流水（金额带符号）；差额为 0 返回 409/40001。
+- **预算口径**：总预算与分类预算独立计算；转账与对账调整不计；退款按负支出冲减原支出分类（通过 `related_transaction_id` 归属原支出分类），`used_cents = max(0, 支出 - 退款)`（跨月退款不产生负用量）。`usage = used_cents / amount_cents`（预算为 0 时为 null），`exceeded = used_cents > amount_cents`。
+- **预算设置/复制**：同一请求内重复的 `total` 或同一分类预算项返回 422/10001；归档分类、非支出分类不可设置预算。复制预算时源周期无预算返回 409/40001；目标周期已有预算时默认返回 409/40001，仅当传入 `overwrite=true` 时以源周期整体覆盖目标周期（含移除目标周期多余预算项）。
+- **报表口径**：月度收入 = income 合计；月度支出 = expense - refund；结余 = 收入 - 支出；转账与调整不计入收支；`by_category` 与 `by_member` 输出净额，退款按原支出的分类与成员归属统计（原支出缺失时才回退到退款自身字段）。
+- **删除保护**：账户/分类被流水（含软删除流水）或预算/子分类引用时返回 409/40001 并提示改为归档；`budgets.category_id` 为可空外键（总预算存 `NULL`，接口仍返回 `0` 兼容旧客户端），分类删除受数据库外键限制。
+- **流水更新/搜索**：`PATCH` 无实际字段或附件变化时不写入、不刷新 `updated_at`、不写审计；关键词搜索会转义 `%`、`_`、`!` 通配符。
+- **附件**：上传文件名会清理控制字符并截断到 255 字符；流水解绑附件或删除流水时，若文件已无任何流水引用，则同时删除 `files` 记录与磁盘物理文件（多流水共享文件在最后一个引用解除后清理）；家庭解散时清理全部文件。
+- **审计**：管理员修改/删除他人流水、转让家庭、对账、创建邀请、成员加入/角色变更/移除/退出、预算设置/复制、家庭解散时写入 `audit_logs`（含变更前后快照、IP）；可通过 `TRUSTED_PROXIES` 配置可信反向代理以记录真实客户端 IP。
 
 ## 接口清单（前缀 `/api/v1`）
 
@@ -229,7 +235,7 @@ php artisan test
 | GET | `/families/{family}/categories` | 成员 | 分类列表；可选 `type=expense/income`、`include_archived=1` |
 | POST | `/families/{family}/categories` | admin | 创建分类 `{type, name, parent_id?, icon?, sort?, archived?}` |
 | GET | `/families/{family}/categories/{category}` | 成员 | 分类详情 |
-| PATCH/PUT | `/families/{family}/categories/{category}` | admin | 修改分类 |
+| PATCH/PUT | `/families/{family}/categories/{category}` | admin | 修改分类（父分类归档、同层级重名返回 422） |
 | DELETE | `/families/{family}/categories/{category}` | admin | 删除分类；被流水/预算/子分类引用返回 409 并提示归档 |
 
 ### 流水与对账
@@ -241,7 +247,7 @@ php artisan test
 | GET | `/families/{family}/transactions/{transaction}` | 成员 | 流水详情（含附件） |
 | PATCH/PUT | `/families/{family}/transactions/{transaction}` | admin 或本人 bookkeeper | 修改流水；管理员改他人记录写 audit_log；交易类型不可修改 |
 | DELETE | `/families/{family}/transactions/{transaction}` | admin 或本人 bookkeeper | 软删除；管理员删他人记录写 audit_log |
-| POST | `/families/{family}/reconciliations` | admin | 对账 `{account_id, actual_balance_cents, occurred_at, note?}`，生成 adjustment 流水 |
+| POST | `/families/{family}/reconciliations` | admin | 对账 `{account_id, actual_balance_cents, occurred_at, note?}`，`occurred_at` 不得晚于当前时间，生成 adjustment 流水 |
 
 流水创建字段：`type`（expense/income/transfer/refund）、`amount_cents`、`account_id`、`to_account_id`（transfer 必填）、`category_id`、`member_id`（默认当前用户）、`occurred_at`、`note`、`related_transaction_id`（refund 必填）、`attachment_ids`。
 
@@ -251,7 +257,7 @@ php artisan test
 | --- | --- | --- | --- |
 | GET | `/budgets?family_id=&period=YYYY-MM` | 成员 | 预算列表，返回 `amount_cents / used_cents / remaining_cents / usage / exceeded` |
 | PUT | `/budgets` | admin | 设置预算 `{family_id, period, items:[{scope:'total'\|'category', category_id?, amount_cents}]}`（按 `family_id+period+scope+category_id` upsert） |
-| POST | `/budgets/copy` | admin | 复制预算 `{family_id, from_period, to_period}` |
+| POST | `/budgets/copy` | admin | 复制预算 `{family_id, from_period, to_period, overwrite?}`；源周期为空或目标已有预算且 `overwrite!=true` 返回 409 |
 | GET | `/reports/monthly?family_id=&period=YYYY-MM` | 成员 | 收入/支出/结余、`by_category`、`by_member` |
 | GET | `/reports/budget-vs-actual?family_id=&period=YYYY-MM` | 成员 | 逐条预算对比：`amount_cents / actual_cents / usage / exceeded` |
 | POST | `/uploads` | admin/bookkeeper | multipart 上传（`family_id` + `file`），图片（jpg/jpeg/png/gif/webp）或 PDF，单文件 ≤10MB，返回 `{file_id, url, mime, size, original_name}` |
@@ -294,6 +300,8 @@ php artisan test
 - `BudgetSummaryTest`：账户余额计算、预算汇总（总预算/分类预算、转账不计、退款冲减）、复制预算、月度报表、预算对比、对账调整
 - `PortalWebTest`：成员端注册/登录/退出/限流、邮箱唯一与密码哈希、创建家庭与邀请码加入、角色只读/记账员权限边界、`/portal` 与 `/admin` 守卫隔离、个人资料与改密、各页面渲染、预算保存与复制
 - `AdminWebTest`：运营端登录/错误密码与成员凭证拒绝/退出/限流、守卫隔离、看板与家庭/用户搜索详情、审计日志筛选、只读（写方法返回 405）、`admin:create` 从配置读取凭证与缺凭证失败
+- `ReviewFixesTest`：P0/P1 修复回归（分类类型引用、退款保护、对账调整保护、幂等隔离、上传鉴权、session_key 加密、解散保留审计与文件清理等）
+- `P2FixesTest`：P2 修复回归（退款原支出归属、预算复制覆盖语义、分类归档/重名、LIKE 转义、附件元数据与回收、无变更更新、幂等指纹、对账未来时间、预算外键、审计覆盖）
 
 测试使用 SQLite 内存库（见 `phpunit.xml`）与 `RefreshDatabase`。
 
@@ -302,7 +310,8 @@ php artisan test
 - 微信登录需要真实 `WECHAT_APPID/WECHAT_SECRET` 才能联调；当前环境未做真实微信接口测试。
 - 手机号绑定（`POST /auth/phone/bind`）固定返回 501，未接入短信服务与 `phone` 绑定逻辑。
 - `Notification` 模块仅保留目录与说明，订阅消息推送未实现。
-- 附件删除时未清理物理文件（`files` 记录与磁盘文件生命周期未做回收）；上传未接入内容安全检测。
+- 上传未接入内容安全检测与病毒扫描；从未绑定流水且长期未使用的孤儿上传文件暂无定时清理任务。
 - 邀请列表/撤销接口、报表导出、多币种、定期转账/自动记账等未在本次范围内。
 - Web 端未实现找回密码/邮箱验证、成员主动退出、家庭解散、附件上传与对账界面（仍使用现有 API 完成），以满足本次最小范围；运营端严格只读。
 - 本环境仅有 PHP 8.4.29，未验证 PHP 8.5 与 MySQL 5.7 实库；上线前请在目标环境执行 `composer install`、`php artisan migrate`、`php artisan admin:create` 与 `php artisan test`。
+- 数据库迁移直接修改初始迁移文件，适用于新建库；已有数据库需按变更补充增量迁移。

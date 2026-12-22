@@ -29,6 +29,14 @@ return Application::configure(basePath: dirname(__DIR__))
 
             return route('portal.login');
         });
+
+        $trustedProxies = config('app.trusted_proxies');
+        if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
+            $proxies = array_values(array_filter(array_map('trim', explode(',', $trustedProxies))));
+            if ($proxies !== []) {
+                $middleware->trustProxies(at: $proxies);
+            }
+        }
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->shouldRenderJsonWhen(

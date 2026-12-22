@@ -198,7 +198,7 @@ class BudgetSummaryTest extends TestCase
         $payload = [
             'account_id' => $cash->id,
             'actual_balance_cents' => 61000,
-            'occurred_at' => '2026-12-31T23:59:59+08:00',
+            'occurred_at' => now()->subMinute()->toIso8601String(),
             'note' => '年末盘点',
         ];
 

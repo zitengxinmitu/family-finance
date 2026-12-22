@@ -32,7 +32,7 @@ class MemberController extends Controller
         $data = $request->validated();
 
         return ApiResponse::success(
-            FamilyService::updateMemberRole($family, $userId, $data['role']),
+            FamilyService::updateMemberRole($family, $userId, $data['role'], $user, $request->ip()),
         );
     }
 
@@ -42,7 +42,7 @@ class MemberController extends Controller
         FamilyAccess::memberOrFail((int) $user->id, $family);
         Gate::authorize('removeMember', $family);
 
-        FamilyService::removeMember($family, $userId);
+        FamilyService::removeMember($family, $userId, $user, $request->ip());
 
         return ApiResponse::success(null);
     }
@@ -53,7 +53,7 @@ class MemberController extends Controller
         FamilyAccess::memberOrFail((int) $user->id, $family);
         Gate::authorize('leave', $family);
 
-        FamilyService::leaveFamily($family, $user);
+        FamilyService::leaveFamily($family, $user, $request->ip());
 
         return ApiResponse::success(null);
     }

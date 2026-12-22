@@ -18,6 +18,7 @@ class CopyBudgetRequest extends ApiRequest
             'family_id' => ['required', 'integer', 'exists:families,id'],
             'from_period' => ['required', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
             'to_period' => ['required', 'string', 'regex:/^\d{4}-(0[1-9]|1[0-2])$/'],
+            'overwrite' => ['nullable', 'boolean'],
         ];
     }
 
@@ -29,6 +30,7 @@ class CopyBudgetRequest extends ApiRequest
             'to_period.required' => '缺少目标周期 to_period',
             'from_period.regex' => 'from_period 格式必须为 YYYY-MM',
             'to_period.regex' => 'to_period 格式必须为 YYYY-MM',
+            'overwrite.boolean' => 'overwrite 必须为布尔值',
         ];
     }
 

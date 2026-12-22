@@ -11,17 +11,12 @@ use App\Modules\Ledger\Http\Controllers\ReconciliationController;
 use App\Modules\Ledger\Http\Controllers\TransactionController;
 use App\Modules\Ledger\Http\Controllers\UploadController;
 use App\Modules\Report\Http\Controllers\ReportController;
+use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
     Route::get('/health', function () {
-        return response()->json([
-            'code' => 0,
-            'message' => 'ok',
-            'data' => [
-                'status' => 'ok',
-            ],
-        ]);
+        return ApiResponse::success(['status' => 'ok']);
     });
 
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
