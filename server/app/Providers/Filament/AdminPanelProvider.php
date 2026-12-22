@@ -2,6 +2,7 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\AdminBookkeeping;
 use App\Filament\Widgets\RecentAuditLogs;
 use App\Filament\Widgets\RecentFamilies;
 use App\Filament\Widgets\StatsOverview;
@@ -37,6 +38,7 @@ class AdminPanelProvider extends PanelProvider
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\\Filament\\Resources')
             ->pages([
                 Dashboard::class,
+                AdminBookkeeping::class,
             ])
             ->widgets([
                 StatsOverview::class,

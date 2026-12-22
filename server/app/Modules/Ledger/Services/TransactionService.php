@@ -14,6 +14,7 @@ use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -176,6 +177,97 @@ class TransactionService
 
             return self::replayIdempotent($existing, $hash);
         }
+    }
+
+    /**
+     * 运营后台代记账：显式指定归属成员，仅支持新增收入/支出流水，不依赖当前登录用户。
+     *
+     * 后台登录的是 Admin（admins 表），不存在于 users 表；流水创建人/更新人字段
+     * 以归属成员落库，管理员身份通过 audit_logs.admin_id 留痕。
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{transaction: array, replayed: bool}
+     */
+    public static function createByAdmin(Family $family, int $memberId, array $data, ?string $ip = null): array
+    {
+        $type = (string) ($data['type'] ?? '');
+
+        if (! in_array($type, [Transaction::TYPE_INCOME, Transaction::TYPE_EXPENSE], true)) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '代记账仅支持收入或支出', 422);
+        }
+
+        $amountCents = (int) ($data['amount_cents'] ?? 0);
+
+        if ($amountCents <= 0) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '金额必须大于 0', 422);
+        }
+
+        $occurredAtRaw = $data['occurred_at'] ?? null;
+        $occurredAt = $occurredAtRaw instanceof \DateTimeInterface
+            ? Carbon::instance($occurredAtRaw)
+            : ($occurredAtRaw !== null && $occurredAtRaw !== '' ? DateHelper::parse((string) $occurredAtRaw) : now());
+
+        if ($occurredAt->gt(now())) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '发生时间不能晚于当前时间', 422);
+        }
+
+        $member = User::query()
+            ->whereKey($memberId)
+            ->whereHas('memberships', fn (Builder $query) => $query->where('family_id', $family->id))
+            ->first();
+
+        if ($member === null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '成员不存在或不属于所选家庭', 422);
+        }
+
+        $account = Account::query()
+            ->where('family_id', $family->id)
+            ->find((int) ($data['account_id'] ?? 0));
+
+        if ($account === null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '账户不存在或不属于所选家庭', 422);
+        }
+
+        if ($account->archived) {
+            throw new BusinessException(ApiResponse::CODE_CONFLICT, '账户已归档，无法记账', 409);
+        }
+
+        $categoryId = isset($data['category_id']) && $data['category_id'] !== null
+            ? (int) $data['category_id']
+            : null;
+
+        if ($categoryId === null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请选择分类', 422);
+        }
+
+        $category = Category::query()
+            ->where('family_id', $family->id)
+            ->find($categoryId);
+
+        if ($category === null) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类不存在或不属于所选家庭', 422);
+        }
+
+        if ($category->type !== $type) {
+            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '分类类型与收支类型不一致', 422);
+        }
+
+        if ($category->archived) {
+            throw new BusinessException(ApiResponse::CODE_CONFLICT, '分类已归档，无法使用', 409);
+        }
+
+        return self::create($family, $member, [
+            'type' => $type,
+            'amount_cents' => $amountCents,
+            'account_id' => (int) $account->id,
+            'to_account_id' => null,
+            'category_id' => $categoryId,
+            'member_id' => (int) $member->id,
+            'occurred_at' => $occurredAt->format('Y-m-d H:i:s'),
+            'note' => $data['note'] ?? null,
+            'related_transaction_id' => null,
+            'attachment_ids' => [],
+        ], null, $ip);
     }
 
     public static function update(Transaction $transaction, User $actor, array $data, ?string $ip = null): array
