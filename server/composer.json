@@ -1,7 +1,7 @@
 {
     "name": "family/family-finance",
     "type": "project",
-    "description": "家族财务系统 - 微信小程序 + Laravel 11 API 骨架",
+    "description": "家族记账系统 - 微信小程序 + Laravel 11 API 骨架",
     "keywords": ["laravel", "api", "family", "finance"],
     "license": "MIT",
     "require": {

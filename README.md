@@ -1,4 +1,4 @@
-# 家族财务系统（Family Finance）
+# 家族记账系统（Family Finance）
 
 微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表）。后端采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构 `{code, message, data}`，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。小程序为原生微信小程序（WXML / WXSS / JS），未引入第三方 UI 库，支持 mock 数据与真实接口切换。
 
@@ -24,7 +24,7 @@ family-finance-repo/
 
 ## 后端启动（server/）
 
-环境要求：PHP 8.5、Composer 2.x、MySQL 8.x / MariaDB 10.6+（测试可用 SQLite 内存库）。
+环境要求：PHP 8.5、Composer 2.x、MySQL 5.7.8+ 或 8.x（测试可用 SQLite 内存库）。MySQL 5.7 已 EOL，生产推荐 8.0 或 8.4 LTS；统一使用 `utf8mb4` + `utf8mb4_unicode_ci`。
 
 ```bash
 cd server
@@ -49,4 +49,3 @@ php artisan serve           # 默认 http://127.0.0.1:8000
 4. 默认 `config/config.js` 中 `useMock: true`，无需后端即可预览完整数据；联调时改为 `false` 并填写 HTTPS 格式的 `baseUrl`（如 `https://api.your-domain.com/api/v1`），同时在微信公众平台配置 request / uploadFile 合法域名。
 
 更多页面说明与接口约定见 `miniprogram/README.md`。
-"# family-finance" 

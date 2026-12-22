@@ -1,7 +1,7 @@
-# 家族财务系统（family-finance）部署与上线准备清单
+# 家族记账系统（family-finance）部署与上线准备清单
 
 > 文档性质：部署与上线准备方案（Dry-run 级别），**不包含任何生产执行动作**，**不包含任何真实凭据**。
-> 技术栈：Laravel 11 + PHP 8.5 + MySQL 8.0 + Nginx（宝塔面板），API 供微信小程序调用。
+> 技术栈：Laravel 11 + PHP 8.5 + MySQL 5.7.8+ / 8.x（生产推荐 8.0 或 8.4 LTS）+ Nginx（宝塔面板），API 供微信小程序调用。
 > 约定：文中 `api.example.com` 为占位域名，`<...>` 为占位参数，实际值由负责人在生产环境填写，不写入本文档、不进入 Git。
 
 ---
@@ -94,22 +94,25 @@ opcache.validate_timestamps = 0   ; 生产建议 0，发布后 reload php-fpm
 
 ### 1.4 MySQL
 
-1. 宝塔安装 MySQL 8.0（若已有 MySQL 5.7 且被 7.4 站点使用，**不要升级原实例**，新装 8.0 使用独立端口 3307 或独立实例，避免影响老站点）。
-2. 建库建账号（示例，密码用强随机并只存于密码管理器与 `.env`）：
+1. MySQL 版本：最低支持 **MySQL 5.7.8+**（`audit_logs.changes`、`idempotency_keys.response` 使用 `JSON`，需 5.7.8+；5.7 GA 版本为 5.7.9），同时兼容 **MySQL 8.x**。生产推荐 MySQL 8.0 或 8.4 LTS；**MySQL 5.7 已于 2023-10-21 EOL**，仅建议遗留环境过渡使用，应尽快升级到 8.x。
+2. 宝塔安装时：若已有 MySQL 5.7 且被 7.4 站点使用，**不要升级原实例**，新装实例使用独立端口（如 3307）或独立实例；若新装 8.x 也建议与老站点隔离，避免影响老业务。
+3. 建库建账号（示例，密码用强随机并只存于密码管理器与 `.env`）。统一使用 `utf8mb4` + `utf8mb4_unicode_ci`，**不要使用 MySQL 8.0 的 0900 系列默认排序规则**（5.7 不存在该排序规则）：
 
 ```sql
-CREATE DATABASE family_finance DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
+CREATE DATABASE family_finance DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 CREATE USER 'ff_app'@'127.0.0.1' IDENTIFIED BY '<STRONG_PASSWORD>';
 GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON family_finance.* TO 'ff_app'@'127.0.0.1';
 FLUSH PRIVILEGES;
 ```
 
-3. 关键参数（`my.cnf`）：
+4. 关键参数（`my.cnf`）：
 
 ```ini
 character-set-server = utf8mb4
-collation-server = utf8mb4_0900_ai_ci
+collation-server = utf8mb4_unicode_ci
 default-time-zone = '+08:00'
+# 5.7 默认 OFF，8.0+ 默认 ON；5.7 环境需显式设为 1 以统一 TIMESTAMP 默认值行为
+explicit_defaults_for_timestamp = 1
 sql_mode = STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION
 innodb_buffer_pool_size = 1G          # 按内存调整
 max_connections = 200
@@ -119,7 +122,13 @@ log_queries_not_using_indexes = 1
 slow_query_log_file = /www/server/data/mysql-slow.log
 ```
 
-4. 只允许 `127.0.0.1` 访问，**不开放 3306 到公网**（安全组/防火墙双重限制）。
+   **5.7 / 8.x 兼容说明：**
+   - 本项目迁移与查询未使用 5.7 不支持的语法（CHECK 约束、表达式默认值、函数索引、不可见列、`RENAME COLUMN`、窗口函数、CTE、`JSON_TABLE`、`FOR SHARE`、`SKIP LOCKED`、`NOWAIT` 等）；`GROUP BY` 查询均符合 `ONLY_FULL_GROUP_BY`。
+   - 5.7 需启用 InnoDB `DYNAMIC` 行格式与 `innodb_large_prefix`（5.7.7+ 默认开启），以支持 3072 字节 utf8mb4 索引前缀上限；本项目全部索引均在 3072 字节内。
+   - 5.7 与 8.x 的默认认证插件、默认字符集排序规则（8.0 默认为 0900 系列）和 `TIMESTAMP` 隐式默认行为不同，部署时以上述显式配置与 Laravel 连接配置（`utf8mb4` / `utf8mb4_unicode_ci`）为准。
+   - 5.7 不支持 MySQL 8.0 的 0900 系列排序规则，执行建库与账号权限时请使用上述 `utf8mb4_unicode_ci` 语句。
+
+5. 只允许 `127.0.0.1` 访问，**不开放 3306 到公网**（安全组/防火墙双重限制）。
 
 ### 1.5 Nginx
 
@@ -642,10 +651,10 @@ whois example.com | grep -i "expiry\|expiration"
 | ☐ | 与 PHP 7.4 站点隔离 | 两站点各自 socket、扩展、FPM 进程独立 | 串版本导致 500 | 现有站点清单 |
 | ☐ | Composer 用 8.5 解释器 | `composer --version` 正常运行 | 用 7.4 跑依赖解析失败 | 无 |
 | ☐ ⚠ | `composer check-platform-reqs` 通过 | 无缺失扩展、无版本冲突 | Laravel 11 对 8.5 兼容性 | 依赖锁文件 |
-| ☐ | MySQL 8.0 独立实例/端口 | 老站点实例不受影响 | 升级原实例影响老业务 | 现有 DB 拓扑 |
+| ☐ | MySQL 5.7.8+ / 8.x 兼容版本与独立实例/端口 | 生产推荐 8.0 或 8.4 LTS；5.7 已 EOL，老站点实例不受影响 | 升级原实例影响老业务 | 现有 DB 拓扑 |
 | ☐ | 数据库/账号已建，权限最小化 | 仅业务库 DML/DDL，无全局权限 | 权限过大 | DBA 执行 |
 | ☐ | MySQL 仅监听 127.0.0.1 | 公网无法连 3306 | 数据泄露 | 安全组 |
-| ☐ | 字符集与时区正确 | utf8mb4 / +08:00 | 中文乱码、时间偏移 | 无 |
+| ☐ | 字符集与时区正确 | utf8mb4 + utf8mb4_unicode_ci / +08:00，无 0900 系列排序规则 | 中文乱码、时间偏移 | 无 |
 | ☐ | Nginx 已装且支持 http2/ssl | `nginx -V` 含对应模块 | 无法启用 HTTPS | 无 |
 
 ### 8.2 站点与 HTTPS
