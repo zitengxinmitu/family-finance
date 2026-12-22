@@ -10,6 +10,7 @@ use App\Modules\Ledger\Models\Account;
 use App\Modules\Ledger\Models\Category;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\TransactionService;
+use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
 use App\Support\Labels;
@@ -48,7 +49,7 @@ class AdminBookkeeping extends Page implements HasForms
 
     public static function canAccess(): bool
     {
-        return Auth::guard('admin')->user() instanceof Admin;
+        return AdminPermissions::can(AdminPermissions::BOOKKEEPING);
     }
 
     public function mount(): void
@@ -247,6 +248,7 @@ class AdminBookkeeping extends Page implements HasForms
 
     public function submit(): void
     {
+        AdminPermissions::authorizeCurrent(AdminPermissions::BOOKKEEPING);
         $admin = Auth::guard('admin')->user();
         abort_unless($admin instanceof Admin, 403);
 

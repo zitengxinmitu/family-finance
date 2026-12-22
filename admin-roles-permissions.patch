@@ -1,0 +1,2457 @@
+diff --git a/server/app/Console/Commands/CreateAdminCommand.php b/server/app/Console/Commands/CreateAdminCommand.php
+index 0d13c01..0636feb 100644
+--- a/server/app/Console/Commands/CreateAdminCommand.php
++++ b/server/app/Console/Commands/CreateAdminCommand.php
+@@ -47,12 +47,18 @@ public function handle(): int
+ 
+         $email = strtolower($email);
+ 
+-        $admin = Admin::query()->updateOrCreate(
+-            ['email' => $email],
+-            ['name' => $name, 'password' => $password],
+-        );
++        $admin = Admin::query()->firstOrNew(['email' => $email]);
++        $admin->name = $name;
++        $admin->password = $password;
++
++        if (! $admin->exists) {
++            $admin->role = Admin::ROLE_SUPER_ADMIN;
++        }
++
++        $admin->save();
++        $wasRecentlyCreated = $admin->wasRecentlyCreated;
+ 
+-        $action = $admin->wasRecentlyCreated ? '已创建' : '已更新';
++        $action = $wasRecentlyCreated ? '已创建' : '已更新';
+ 
+         $this->info("{$action}运营端管理员：{$admin->email}（ID: {$admin->id}）");
+ 
+diff --git a/server/app/Filament/Pages/AdminBookkeeping.php b/server/app/Filament/Pages/AdminBookkeeping.php
+index c9cbbd6..e212a6e 100644
+--- a/server/app/Filament/Pages/AdminBookkeeping.php
++++ b/server/app/Filament/Pages/AdminBookkeeping.php
+@@ -10,6 +10,7 @@
+ use App\Modules\Ledger\Models\Category;
+ use App\Modules\Ledger\Models\Transaction;
+ use App\Modules\Ledger\Services\TransactionService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\DateHelper;
+ use App\Support\Labels;
+@@ -48,7 +49,7 @@ class AdminBookkeeping extends Page implements HasForms
+ 
+     public static function canAccess(): bool
+     {
+-        return Auth::guard('admin')->user() instanceof Admin;
++        return AdminPermissions::can(AdminPermissions::BOOKKEEPING);
+     }
+ 
+     public function mount(): void
+@@ -247,6 +248,7 @@ public function form(Form $form): Form
+ 
+     public function submit(): void
+     {
++        AdminPermissions::authorizeCurrent(AdminPermissions::BOOKKEEPING);
+         $admin = Auth::guard('admin')->user();
+         abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Filament/Resources/AdminLoginLogResource.php b/server/app/Filament/Resources/AdminLoginLogResource.php
+new file mode 100644
+index 0000000..5a2fd91
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminLoginLogResource.php
+@@ -0,0 +1,119 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\AdminLoginLogResource\Pages;
++use App\Modules\Admin\Models\AdminLoginLog;
++use App\Support\AdminPermissions;
++use Filament\Forms;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++
++class AdminLoginLogResource extends Resource
++{
++    protected static ?string $model = AdminLoginLog::class;
++
++    protected static ?string $navigationIcon = 'heroicon-o-arrow-right-end-on-rectangle';
++
++    protected static ?string $navigationLabel = '登录日志';
++
++    protected static ?string $modelLabel = '登录日志';
++
++    protected static ?string $pluralModelLabel = '管理员登录日志';
++
++    protected static ?int $navigationSort = 9;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_LOGIN_LOGS);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_LOGIN_LOGS);
++    }
++
++    public static function canCreate(): bool
++    {
++        return false;
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery()->with('admin');
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('admin.name')->label('管理员')->placeholder('—'),
++                Tables\Columns\TextColumn::make('admin.email')->label('管理员邮箱')->placeholder('—'),
++                Tables\Columns\TextColumn::make('ip')->label('登录 IP')->placeholder('—'),
++                Tables\Columns\TextColumn::make('user_agent')
++                    ->label('User-Agent')
++                    ->limit(60)
++                    ->tooltip(fn (?string $state): ?string => $state)
++                    ->placeholder('—'),
++                Tables\Columns\TextColumn::make('logged_in_at')->label('登录时间')->dateTime('Y-m-d H:i:s')->sortable(),
++            ])
++            ->defaultSort('logged_in_at', 'desc')
++            ->filters([
++                Tables\Filters\SelectFilter::make('admin_id')
++                    ->label('管理员')
++                    ->relationship('admin', 'name')
++                    ->searchable()
++                    ->preload(),
++                Tables\Filters\Filter::make('logged_in_range')
++                    ->label('登录日期')
++                    ->form([
++                        Forms\Components\DatePicker::make('from')->label('开始日期'),
++                        Forms\Components\DatePicker::make('until')->label('结束日期'),
++                    ])
++                    ->query(function (Builder $query, array $data): Builder {
++                        return $query
++                            ->when(
++                                $data['from'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('admin_login_logs.logged_in_at', '>=', $date),
++                            )
++                            ->when(
++                                $data['until'] ?? null,
++                                fn (Builder $builder, $date) => $builder->whereDate('admin_login_logs.logged_in_at', '<=', $date),
++                            );
++                    }),
++            ])
++            ->actions([])
++            ->bulkActions([]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListAdminLoginLogs::route('/'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/AdminLoginLogResource/Pages/ListAdminLoginLogs.php b/server/app/Filament/Resources/AdminLoginLogResource/Pages/ListAdminLoginLogs.php
+new file mode 100644
+index 0000000..42347d1
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminLoginLogResource/Pages/ListAdminLoginLogs.php
+@@ -0,0 +1,11 @@
++<?php
++
++namespace App\Filament\Resources\AdminLoginLogResource\Pages;
++
++use App\Filament\Resources\AdminLoginLogResource;
++use Filament\Resources\Pages\ListRecords;
++
++class ListAdminLoginLogs extends ListRecords
++{
++    protected static string $resource = AdminLoginLogResource::class;
++}
+diff --git a/server/app/Filament/Resources/AdminResource.php b/server/app/Filament/Resources/AdminResource.php
+new file mode 100644
+index 0000000..3434847
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminResource.php
+@@ -0,0 +1,311 @@
++<?php
++
++namespace App\Filament\Resources;
++
++use App\Filament\Resources\AdminResource\Pages;
++use App\Models\Admin;
++use App\Modules\Admin\Services\AdminManagementService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Closure;
++use Filament\Forms;
++use Filament\Forms\Form;
++use Filament\Forms\Get;
++use Filament\Notifications\Notification;
++use Filament\Resources\Resource;
++use Filament\Tables;
++use Filament\Tables\Table;
++use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
++
++class AdminResource extends Resource
++{
++    protected static ?string $model = Admin::class;
++
++    protected static ?string $navigationIcon = 'heroicon-o-users';
++
++    protected static ?string $navigationLabel = '管理员';
++
++    protected static ?string $modelLabel = '管理员';
++
++    protected static ?string $pluralModelLabel = '管理员管理';
++
++    protected static ?int $navigationSort = 8;
++
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ADMINS);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ADMINS);
++    }
++
++    public static function canCreate(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ADMINS);
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ADMINS);
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        $actor = AdminPermissions::current();
++
++        if (! AdminPermissions::allows($actor, AdminPermissions::MANAGE_ADMINS) || ! $record instanceof Admin) {
++            return false;
++        }
++
++        return (int) $actor->id !== (int) $record->id
++            && ! AdminManagementService::isLastActiveSuperAdmin($record);
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
++    public static function getEloquentQuery(): Builder
++    {
++        return parent::getEloquentQuery();
++    }
++
++    public static function form(Form $form): Form
++    {
++        return $form
++            ->schema([
++                Forms\Components\Section::make('管理员信息')
++                    ->schema([
++                        Forms\Components\TextInput::make('name')
++                            ->label('姓名')
++                            ->required()
++                            ->maxLength(50)
++                            ->validationMessages([
++                                'required' => '请输入管理员姓名',
++                                'max' => '姓名不能超过 50 个字符',
++                            ]),
++                        Forms\Components\TextInput::make('email')
++                            ->label('邮箱')
++                            ->email()
++                            ->required()
++                            ->maxLength(255)
++                            ->unique(ignoreRecord: true)
++                            ->validationMessages([
++                                'required' => '请输入管理员邮箱',
++                                'email' => '邮箱格式不正确',
++                                'unique' => '该邮箱已被其他管理员使用',
++                            ]),
++                        Forms\Components\Select::make('role')
++                            ->label('角色')
++                            ->options(Admin::ROLE_LABELS)
++                            ->default(Admin::ROLE_SUPER_ADMIN)
++                            ->required()
++                            ->in(array_keys(Admin::ROLE_LABELS))
++                            ->rule(fn (?Admin $record): Closure => function (string $attribute, $value, Closure $fail) use ($record): void {
++                                if ($record instanceof Admin && ! AdminManagementService::canDemote($record, (string) $value)) {
++                                    $fail('至少保留一名超级管理员，不能降级最后一个超级管理员');
++                                }
++                            })
++                            ->validationMessages([
++                                'required' => '请选择管理员角色',
++                                'in' => '管理员角色无效',
++                            ]),
++                        Forms\Components\TextInput::make('password')
++                            ->label('初始密码')
++                            ->password()
++                            ->visible(fn (string $operation): bool => $operation === 'create')
++                            ->required(fn (string $operation): bool => $operation === 'create')
++                            ->dehydrated(fn (string $operation): bool => $operation === 'create')
++                            ->minLength(8)
++                            ->rule(fn (Get $get): Closure => function (string $attribute, $value, Closure $fail) use ($get): void {
++                                if ((string) $value !== (string) ($get('password_confirmation') ?? '')) {
++                                    $fail('两次输入的密码不一致');
++                                }
++                            })
++                            ->validationMessages([
++                                'required' => '请输入初始密码',
++                                'min' => '密码至少需要 8 位',
++                            ]),
++                        Forms\Components\TextInput::make('password_confirmation')
++                            ->label('确认密码')
++                            ->password()
++                            ->visible(fn (string $operation): bool => $operation === 'create')
++                            ->required(fn (string $operation): bool => $operation === 'create')
++                            ->dehydrated(false)
++                            ->validationMessages([
++                                'required' => '请再次输入密码',
++                            ]),
++                    ])
++                    ->columns(2),
++            ]);
++    }
++
++    public static function table(Table $table): Table
++    {
++        return $table
++            ->columns([
++                Tables\Columns\TextColumn::make('id')->label('ID')->sortable(),
++                Tables\Columns\TextColumn::make('name')->label('姓名')->searchable(),
++                Tables\Columns\TextColumn::make('email')->label('邮箱')->searchable(),
++                Tables\Columns\TextColumn::make('role')
++                    ->label('角色')
++                    ->badge()
++                    ->formatStateUsing(fn (?string $state): string => Admin::roleLabel($state))
++                    ->color(fn (?string $state): string => match ($state) {
++                        Admin::ROLE_SUPER_ADMIN => 'danger',
++                        Admin::ROLE_OPERATOR => 'info',
++                        Admin::ROLE_FINANCE => 'warning',
++                        default => 'gray',
++                    }),
++                Tables\Columns\TextColumn::make('disabled_at')
++                    ->label('状态')
++                    ->badge()
++                    ->formatStateUsing(fn ($state): string => $state !== null ? '已停用' : '正常')
++                    ->color(fn ($state): string => $state !== null ? 'danger' : 'success'),
++                Tables\Columns\TextColumn::make('last_login_at')
++                    ->label('最近登录时间')
++                    ->dateTime('Y-m-d H:i:s')
++                    ->placeholder('—')
++                    ->sortable(),
++                Tables\Columns\TextColumn::make('last_login_ip')->label('最近登录 IP')->placeholder('—'),
++                Tables\Columns\TextColumn::make('created_at')->label('创建时间')->dateTime('Y-m-d H:i')->sortable(),
++            ])
++            ->defaultSort('id', 'desc')
++            ->actions([
++                Tables\Actions\EditAction::make()
++                    ->label('编辑')
++                    ->visible(fn (Admin $record): bool => self::canEdit($record)),
++                Tables\Actions\Action::make('resetPassword')
++                    ->label('重置密码')
++                    ->icon('heroicon-o-key')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_ADMINS))
++                    ->form([
++                        Forms\Components\TextInput::make('password')
++                            ->label('新密码')
++                            ->password()
++                            ->required()
++                            ->minLength(8)
++                            ->confirmed()
++                            ->validationMessages([
++                                'required' => '请输入新密码',
++                                'min' => '新密码至少需要 8 位',
++                                'confirmed' => '两次输入的密码不一致',
++                            ]),
++                        Forms\Components\TextInput::make('password_confirmation')
++                            ->label('确认新密码')
++                            ->password()
++                            ->required()
++                            ->validationMessages([
++                                'required' => '请再次输入新密码',
++                            ]),
++                    ])
++                    ->modalHeading('重置管理员密码')
++                    ->action(function (Admin $record, array $data): void {
++                        $actor = AdminPermissions::current();
++                        abort_unless($actor instanceof Admin, 403);
++
++                        try {
++                            AdminManagementService::resetPassword($record, $actor, (string) $data['password']);
++                        } catch (BusinessException $e) {
++                            Notification::make()->danger()->title('重置密码失败')->body($e->getMessage())->send();
++
++                            return;
++                        }
++
++                        Notification::make()->success()->title('密码已重置')->send();
++                    }),
++                Tables\Actions\Action::make('disable')
++                    ->label('停用')
++                    ->icon('heroicon-o-no-symbol')
++                    ->color('danger')
++                    ->requiresConfirmation()
++                    ->modalHeading('停用管理员')
++                    ->modalDescription('停用后该管理员将无法登录运营后台。确认停用？')
++                    ->visible(function (Admin $record): bool {
++                        $actor = AdminPermissions::current();
++
++                        return AdminPermissions::allows($actor, AdminPermissions::MANAGE_ADMINS)
++                            && $record->disabled_at === null
++                            && (! $actor || (int) $actor->id !== (int) $record->id)
++                            && ! AdminManagementService::isLastActiveSuperAdmin($record);
++                    })
++                    ->action(function (Admin $record): void {
++                        $actor = AdminPermissions::current();
++                        abort_unless($actor instanceof Admin, 403);
++
++                        try {
++                            AdminManagementService::disable($record, $actor);
++                        } catch (BusinessException $e) {
++                            Notification::make()->danger()->title('停用失败')->body($e->getMessage())->send();
++
++                            return;
++                        }
++
++                        Notification::make()->success()->title('管理员已停用')->send();
++                    }),
++                Tables\Actions\Action::make('enable')
++                    ->label('恢复')
++                    ->icon('heroicon-o-check-circle')
++                    ->color('success')
++                    ->requiresConfirmation()
++                    ->modalHeading('恢复管理员')
++                    ->modalDescription('恢复后该管理员可重新登录运营后台。确认恢复？')
++                    ->visible(fn (Admin $record): bool => AdminPermissions::can(AdminPermissions::MANAGE_ADMINS) && $record->disabled_at !== null)
++                    ->action(function (Admin $record): void {
++                        $actor = AdminPermissions::current();
++                        abort_unless($actor instanceof Admin, 403);
++
++                        try {
++                            AdminManagementService::enable($record, $actor);
++                        } catch (BusinessException $e) {
++                            Notification::make()->danger()->title('恢复失败')->body($e->getMessage())->send();
++
++                            return;
++                        }
++
++                        Notification::make()->success()->title('管理员已恢复')->send();
++                    }),
++                Tables\Actions\Action::make('delete')
++                    ->label('删除')
++                    ->icon('heroicon-o-trash')
++                    ->color('danger')
++                    ->requiresConfirmation()
++                    ->modalHeading('删除管理员')
++                    ->modalDescription('删除后该管理员将无法登录，且操作不可恢复。确认删除？')
++                    ->visible(fn (Admin $record): bool => self::canDelete($record))
++                    ->action(function (Admin $record): void {
++                        $actor = AdminPermissions::current();
++                        abort_unless($actor instanceof Admin, 403);
++
++                        try {
++                            AdminManagementService::delete($record, $actor);
++                        } catch (BusinessException $e) {
++                            Notification::make()->danger()->title('删除失败')->body($e->getMessage())->send();
++
++                            return;
++                        }
++
++                        Notification::make()->success()->title('管理员已删除')->send();
++                    }),
++            ])
++            ->bulkActions([]);
++    }
++
++    public static function getPages(): array
++    {
++        return [
++            'index' => Pages\ListAdmins::route('/'),
++            'create' => Pages\CreateAdmin::route('/create'),
++            'edit' => Pages\EditAdmin::route('/{record}/edit'),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/AdminResource/Pages/CreateAdmin.php b/server/app/Filament/Resources/AdminResource/Pages/CreateAdmin.php
+new file mode 100644
+index 0000000..165a02b
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminResource/Pages/CreateAdmin.php
+@@ -0,0 +1,48 @@
++<?php
++
++namespace App\Filament\Resources\AdminResource\Pages;
++
++use App\Filament\Resources\AdminResource;
++use App\Models\Admin;
++use App\Modules\Admin\Services\AdminManagementService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Notifications\Notification;
++use Filament\Resources\Pages\CreateRecord;
++use Illuminate\Database\Eloquent\Model;
++
++class CreateAdmin extends CreateRecord
++{
++    protected static string $resource = AdminResource::class;
++
++    protected function mutateFormDataBeforeCreate(array $data): array
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ADMINS);
++        unset($data['password_confirmation']);
++
++        return $data;
++    }
++
++    protected function handleRecordCreation(array $data): Model
++    {
++        $actor = AdminPermissions::current();
++        abort_unless($actor instanceof Admin, 403);
++
++        try {
++            return AdminManagementService::create($actor, $data);
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('创建失败')->body($e->getMessage())->send();
++            $this->halt();
++        }
++    }
++
++    protected function getCreatedNotificationTitle(): ?string
++    {
++        return '管理员已创建';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/AdminResource/Pages/EditAdmin.php b/server/app/Filament/Resources/AdminResource/Pages/EditAdmin.php
+new file mode 100644
+index 0000000..6a05ea1
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminResource/Pages/EditAdmin.php
+@@ -0,0 +1,162 @@
++<?php
++
++namespace App\Filament\Resources\AdminResource\Pages;
++
++use App\Filament\Resources\AdminResource;
++use App\Models\Admin;
++use App\Modules\Admin\Services\AdminManagementService;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Actions;
++use Filament\Forms;
++use Filament\Notifications\Notification;
++use Filament\Resources\Pages\EditRecord;
++use Illuminate\Database\Eloquent\Model;
++
++class EditAdmin extends EditRecord
++{
++    protected static string $resource = AdminResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\Action::make('resetPassword')
++                ->label('重置密码')
++                ->icon('heroicon-o-key')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::MANAGE_ADMINS))
++                ->form([
++                    Forms\Components\TextInput::make('password')
++                        ->label('新密码')
++                        ->password()
++                        ->required()
++                        ->minLength(8)
++                        ->confirmed()
++                        ->validationMessages([
++                            'required' => '请输入新密码',
++                            'min' => '新密码至少需要 8 位',
++                            'confirmed' => '两次输入的密码不一致',
++                        ]),
++                    Forms\Components\TextInput::make('password_confirmation')
++                        ->label('确认新密码')
++                        ->password()
++                        ->required()
++                        ->validationMessages([
++                            'required' => '请再次输入新密码',
++                        ]),
++                ])
++                ->modalHeading('重置管理员密码')
++                ->action(function (Admin $record, array $data): void {
++                    $actor = AdminPermissions::current();
++                    abort_unless($actor instanceof Admin, 403);
++
++                    try {
++                        AdminManagementService::resetPassword($record, $actor, (string) $data['password']);
++                    } catch (BusinessException $e) {
++                        Notification::make()->danger()->title('重置密码失败')->body($e->getMessage())->send();
++
++                        return;
++                    }
++
++                    Notification::make()->success()->title('密码已重置')->send();
++                }),
++            Actions\Action::make('disable')
++                ->label('停用')
++                ->icon('heroicon-o-no-symbol')
++                ->color('danger')
++                ->requiresConfirmation()
++                ->modalHeading('停用管理员')
++                ->modalDescription('停用后该管理员将无法登录运营后台。确认停用？')
++                ->visible(function (Admin $record): bool {
++                    $actor = AdminPermissions::current();
++
++                    return AdminPermissions::allows($actor, AdminPermissions::MANAGE_ADMINS)
++                        && $record->disabled_at === null
++                        && (! $actor || (int) $actor->id !== (int) $record->id)
++                        && ! AdminManagementService::isLastActiveSuperAdmin($record);
++                })
++                ->action(function (Admin $record): void {
++                    $actor = AdminPermissions::current();
++                    abort_unless($actor instanceof Admin, 403);
++
++                    try {
++                        AdminManagementService::disable($record, $actor);
++                    } catch (BusinessException $e) {
++                        Notification::make()->danger()->title('停用失败')->body($e->getMessage())->send();
++
++                        return;
++                    }
++
++                    Notification::make()->success()->title('管理员已停用')->send();
++                }),
++            Actions\Action::make('enable')
++                ->label('恢复')
++                ->icon('heroicon-o-check-circle')
++                ->color('success')
++                ->requiresConfirmation()
++                ->modalHeading('恢复管理员')
++                ->modalDescription('恢复后该管理员可重新登录运营后台。确认恢复？')
++                ->visible(fn (Admin $record): bool => AdminPermissions::can(AdminPermissions::MANAGE_ADMINS) && $record->disabled_at !== null)
++                ->action(function (Admin $record): void {
++                    $actor = AdminPermissions::current();
++                    abort_unless($actor instanceof Admin, 403);
++
++                    try {
++                        AdminManagementService::enable($record, $actor);
++                    } catch (BusinessException $e) {
++                        Notification::make()->danger()->title('恢复失败')->body($e->getMessage())->send();
++
++                        return;
++                    }
++
++                    Notification::make()->success()->title('管理员已恢复')->send();
++                }),
++            Actions\Action::make('delete')
++                ->label('删除')
++                ->icon('heroicon-o-trash')
++                ->color('danger')
++                ->requiresConfirmation()
++                ->modalHeading('删除管理员')
++                ->modalDescription('删除后该管理员将无法登录，且操作不可恢复。确认删除？')
++                ->visible(fn (Admin $record): bool => AdminResource::canDelete($record))
++                ->successRedirectUrl(fn (): string => AdminResource::getUrl('index'))
++                ->action(function (Admin $record): void {
++                    $actor = AdminPermissions::current();
++                    abort_unless($actor instanceof Admin, 403);
++
++                    try {
++                        AdminManagementService::delete($record, $actor);
++                    } catch (BusinessException $e) {
++                        Notification::make()->danger()->title('删除失败')->body($e->getMessage())->send();
++
++                        return;
++                    }
++
++                    Notification::make()->success()->title('管理员已删除')->send();
++                }),
++        ];
++    }
++
++    protected function handleRecordUpdate(Model $record, array $data): Model
++    {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ADMINS);
++        $actor = AdminPermissions::current();
++        abort_unless($actor instanceof Admin, 403);
++
++        try {
++            return AdminManagementService::update($record, $actor, $data);
++        } catch (BusinessException $e) {
++            Notification::make()->danger()->title('保存失败')->body($e->getMessage())->send();
++            $this->halt();
++        }
++    }
++
++    protected function getSavedNotificationTitle(): ?string
++    {
++        return '管理员已更新';
++    }
++
++    protected function getRedirectUrl(): string
++    {
++        return $this->getResource()::getUrl('index');
++    }
++}
+diff --git a/server/app/Filament/Resources/AdminResource/Pages/ListAdmins.php b/server/app/Filament/Resources/AdminResource/Pages/ListAdmins.php
+new file mode 100644
+index 0000000..bf35d4f
+--- /dev/null
++++ b/server/app/Filament/Resources/AdminResource/Pages/ListAdmins.php
+@@ -0,0 +1,21 @@
++<?php
++
++namespace App\Filament\Resources\AdminResource\Pages;
++
++use App\Filament\Resources\AdminResource;
++use Filament\Actions;
++use Filament\Resources\Pages\ListRecords;
++
++class ListAdmins extends ListRecords
++{
++    protected static string $resource = AdminResource::class;
++
++    protected function getHeaderActions(): array
++    {
++        return [
++            Actions\CreateAction::make()
++                ->label('新增管理员')
++                ->visible(fn (): bool => AdminResource::canCreate()),
++        ];
++    }
++}
+diff --git a/server/app/Filament/Resources/AnnouncementResource.php b/server/app/Filament/Resources/AnnouncementResource.php
+index 6ba3a2d..513e4ec 100644
+--- a/server/app/Filament/Resources/AnnouncementResource.php
++++ b/server/app/Filament/Resources/AnnouncementResource.php
+@@ -6,6 +6,7 @@
+ use App\Models\Admin;
+ use App\Modules\Family\Services\AuditLogService;
+ use App\Modules\Notification\Models\Announcement;
++use App\Support\AdminPermissions;
+ use App\Support\DateHelper;
+ use App\Support\Labels;
+ use Filament\Forms;
+@@ -15,6 +16,7 @@
+ use Filament\Tables;
+ use Filament\Tables\Table;
+ use Illuminate\Database\Eloquent\Builder;
++use Illuminate\Database\Eloquent\Model;
+ use Illuminate\Support\Facades\Auth;
+ 
+ class AnnouncementResource extends Resource
+@@ -31,6 +33,41 @@ class AnnouncementResource extends Resource
+ 
+     protected static ?int $navigationSort = 4;
+ 
++    public static function canViewAny(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_ANNOUNCEMENTS);
++    }
++
++    public static function canView(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::VIEW_ANNOUNCEMENTS);
++    }
++
++    public static function canCreate(): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
++    }
++
++    public static function canEdit(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
++    }
++
++    public static function canDelete(Model $record): bool
++    {
++        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
++    }
++
++    public static function canDeleteAny(): bool
++    {
++        return false;
++    }
++
++    public static function canReplicate(Model $record): bool
++    {
++        return false;
++    }
++
+     public static function form(Form $form): Form
+     {
+         return $form->schema([
+@@ -124,16 +161,19 @@ public static function table(Table $table): Table
+                     }),
+             ])
+             ->actions([
+-                Tables\Actions\EditAction::make()->label('编辑'),
++                Tables\Actions\EditAction::make()
++                    ->label('编辑')
++                    ->visible(fn (Announcement $record): bool => self::canEdit($record)),
+                 Tables\Actions\Action::make('publish')
+                     ->label('发布')
+                     ->icon('heroicon-o-check-circle')
+                     ->color('success')
+-                    ->visible(fn (Announcement $record): bool => $record->status !== Announcement::STATUS_PUBLISHED)
++                    ->visible(fn (Announcement $record): bool => self::canEdit($record) && $record->status !== Announcement::STATUS_PUBLISHED)
+                     ->requiresConfirmation()
+                     ->modalHeading('发布公告')
+                     ->modalDescription('发布后门户与小程序将可见，确定发布吗？')
+                     ->action(function (Announcement $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+                         $record->status = Announcement::STATUS_PUBLISHED;
+                         $record->published_at = now();
+                         $record->save();
+@@ -151,11 +191,12 @@ public static function table(Table $table): Table
+                     ->label('下架')
+                     ->icon('heroicon-o-arrow-uturn-down')
+                     ->color('warning')
+-                    ->visible(fn (Announcement $record): bool => $record->status === Announcement::STATUS_PUBLISHED)
++                    ->visible(fn (Announcement $record): bool => self::canEdit($record) && $record->status === Announcement::STATUS_PUBLISHED)
+                     ->requiresConfirmation()
+                     ->modalHeading('下架公告')
+                     ->modalDescription('下架后门户与小程序将不再展示，确定下架吗？')
+                     ->action(function (Announcement $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+                         $record->status = Announcement::STATUS_DRAFT;
+                         $record->published_at = null;
+                         $record->save();
+@@ -170,7 +211,9 @@ public static function table(Table $table): Table
+                     }),
+                 Tables\Actions\DeleteAction::make()
+                     ->label('删除')
++                    ->visible(fn (Announcement $record): bool => self::canDelete($record))
+                     ->using(function (Announcement $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+                         $announcementId = (int) $record->id;
+                         $familyId = $record->family_id;
+                         $snapshot = [
+diff --git a/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php b/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
+index ce2a16f..65e9a78 100644
+--- a/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
++++ b/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
+@@ -4,6 +4,7 @@
+ 
+ use App\Filament\Resources\AnnouncementResource;
+ use App\Modules\Notification\Models\Announcement;
++use App\Support\AdminPermissions;
+ use App\Support\DateHelper;
+ use Filament\Resources\Pages\CreateRecord;
+ use Illuminate\Support\Facades\Auth;
+@@ -14,6 +15,7 @@ class CreateAnnouncement extends CreateRecord
+ 
+     protected function mutateFormDataBeforeCreate(array $data): array
+     {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+         $data['admin_id'] = (int) Auth::guard('admin')->id();
+         $data['status'] = Announcement::STATUS_PUBLISHED;
+         $data['published_at'] = now();
+diff --git a/server/app/Filament/Resources/AnnouncementResource/Pages/EditAnnouncement.php b/server/app/Filament/Resources/AnnouncementResource/Pages/EditAnnouncement.php
+index 2c68eb5..1850581 100644
+--- a/server/app/Filament/Resources/AnnouncementResource/Pages/EditAnnouncement.php
++++ b/server/app/Filament/Resources/AnnouncementResource/Pages/EditAnnouncement.php
+@@ -4,6 +4,7 @@
+ 
+ use App\Filament\Resources\AnnouncementResource;
+ use App\Modules\Notification\Models\Announcement;
++use App\Support\AdminPermissions;
+ use Filament\Actions;
+ use Filament\Resources\Pages\EditRecord;
+ 
+@@ -18,7 +19,9 @@ protected function getHeaderActions(): array
+         return [
+             Actions\DeleteAction::make()
+                 ->label('删除')
++                ->visible(fn (Announcement $record): bool => AnnouncementResource::canDelete($record))
+                 ->using(function (Announcement $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+                     $announcementId = (int) $record->id;
+                     $familyId = $record->family_id;
+                     $snapshot = [
+@@ -36,6 +39,7 @@ protected function getHeaderActions(): array
+ 
+     protected function mutateFormDataBeforeSave(array $data): array
+     {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+         /** @var Announcement $record */
+         $record = $this->getRecord();
+ 
+diff --git a/server/app/Filament/Resources/AnnouncementResource/Pages/ListAnnouncements.php b/server/app/Filament/Resources/AnnouncementResource/Pages/ListAnnouncements.php
+index 29c9c6b..d8289de 100644
+--- a/server/app/Filament/Resources/AnnouncementResource/Pages/ListAnnouncements.php
++++ b/server/app/Filament/Resources/AnnouncementResource/Pages/ListAnnouncements.php
+@@ -13,7 +13,9 @@ class ListAnnouncements extends ListRecords
+     protected function getHeaderActions(): array
+     {
+         return [
+-            Actions\CreateAction::make()->label('新建公告'),
++            Actions\CreateAction::make()
++                ->label('新建公告')
++                ->visible(fn (): bool => AnnouncementResource::canCreate()),
+         ];
+     }
+ }
+diff --git a/server/app/Filament/Resources/AuditLogResource.php b/server/app/Filament/Resources/AuditLogResource.php
+index b16f124..2990f12 100644
+--- a/server/app/Filament/Resources/AuditLogResource.php
++++ b/server/app/Filament/Resources/AuditLogResource.php
+@@ -4,6 +4,7 @@
+ 
+ use App\Filament\Resources\AuditLogResource\Pages;
+ use App\Modules\Family\Models\AuditLog;
++use App\Support\AdminPermissions;
+ use Filament\Forms\Components\DatePicker;
+ use Filament\Infolists;
+ use Filament\Infolists\Infolist;
+@@ -29,12 +30,12 @@ class AuditLogResource extends Resource
+ 
+     public static function canViewAny(): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_AUDIT_LOGS);
+     }
+ 
+     public static function canView(Model $record): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_AUDIT_LOGS);
+     }
+ 
+     public static function canCreate(): bool
+diff --git a/server/app/Filament/Resources/FamilyResource.php b/server/app/Filament/Resources/FamilyResource.php
+index c7d933f..b760097 100644
+--- a/server/app/Filament/Resources/FamilyResource.php
++++ b/server/app/Filament/Resources/FamilyResource.php
+@@ -7,6 +7,7 @@
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Models\FamilyMember;
+ use App\Modules\Family\Services\FamilyService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\Labels;
+ use Filament\Forms;
+@@ -37,12 +38,12 @@ class FamilyResource extends Resource
+ 
+     public static function canViewAny(): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_FAMILIES);
+     }
+ 
+     public static function canView(Model $record): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_FAMILIES);
+     }
+ 
+     public static function canCreate(): bool
+@@ -105,8 +106,9 @@ public static function table(Table $table): Table
+                     ->requiresConfirmation()
+                     ->modalHeading('停用家庭')
+                     ->modalDescription('停用后该家庭在门户与接口的访问将被拒绝。确认停用？')
+-                    ->visible(fn (Family $record): bool => $record->disabled_at === null)
++                    ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at === null)
+                     ->action(function (Family $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -120,8 +122,9 @@ public static function table(Table $table): Table
+                     ->requiresConfirmation()
+                     ->modalHeading('恢复家庭')
+                     ->modalDescription('恢复后该家庭可重新在门户与接口访问。确认恢复？')
+-                    ->visible(fn (Family $record): bool => $record->disabled_at !== null)
++                    ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at !== null)
+                     ->action(function (Family $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -131,6 +134,7 @@ public static function table(Table $table): Table
+                 Tables\Actions\Action::make('transfer')
+                     ->label('转让创建者')
+                     ->icon('heroicon-o-arrows-right-left')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                     ->form([
+                         Forms\Components\Select::make('user_id')
+                             ->label('新创建者')
+@@ -159,6 +163,7 @@ public static function table(Table $table): Table
+                     ])
+                     ->modalHeading('转让家庭创建者')
+                     ->action(function (Family $record, array $data): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -184,7 +189,9 @@ public static function table(Table $table): Table
+                     ->requiresConfirmation()
+                     ->modalHeading('解散家庭')
+                     ->modalDescription('解散后该家庭及其账户、分类、流水、预算、成员与附件将被永久删除（审计日志保留），确认解散？')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                     ->action(function (Family $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php b/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
+index 03c1bab..9d97b2f 100644
+--- a/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
++++ b/server/app/Filament/Resources/FamilyResource/Pages/ViewFamily.php
+@@ -8,6 +8,7 @@
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Models\FamilyMember;
+ use App\Modules\Family\Services\FamilyService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\Labels;
+ use Filament\Actions;
+@@ -27,6 +28,7 @@ protected function getHeaderActions(): array
+             Actions\Action::make('bookkeeping')
+                 ->label('代记账')
+                 ->icon('heroicon-o-pencil-square')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::BOOKKEEPING))
+                 ->url(fn (Family $record): string => AdminBookkeeping::getUrl(['family_id' => $record->getKey()])),
+             Actions\Action::make('disable')
+                 ->label('停用家庭')
+@@ -35,8 +37,9 @@ protected function getHeaderActions(): array
+                 ->requiresConfirmation()
+                 ->modalHeading('停用家庭')
+                 ->modalDescription('停用后该家庭在门户与接口的访问将被拒绝。确认停用？')
+-                ->visible(fn (Family $record): bool => $record->disabled_at === null)
++                ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at === null)
+                 ->action(function (Family $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -50,8 +53,9 @@ protected function getHeaderActions(): array
+                 ->requiresConfirmation()
+                 ->modalHeading('恢复家庭')
+                 ->modalDescription('恢复后该家庭可重新在门户与接口访问。确认恢复？')
+-                ->visible(fn (Family $record): bool => $record->disabled_at !== null)
++                ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at !== null)
+                 ->action(function (Family $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -61,6 +65,7 @@ protected function getHeaderActions(): array
+             Actions\Action::make('transfer')
+                 ->label('转让创建者')
+                 ->icon('heroicon-o-arrows-right-left')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                 ->form([
+                     Forms\Components\Select::make('user_id')
+                         ->label('新创建者')
+@@ -89,6 +94,7 @@ protected function getHeaderActions(): array
+                 ])
+                 ->modalHeading('转让家庭创建者')
+                 ->action(function (Family $record, array $data): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -114,8 +120,10 @@ protected function getHeaderActions(): array
+                 ->requiresConfirmation()
+                 ->modalHeading('解散家庭')
+                 ->modalDescription('解散后该家庭及其账户、分类、流水、预算、成员与附件将被永久删除（审计日志保留），确认解散？')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
+                 ->successRedirectUrl(fn (): string => FamilyResource::getUrl('index'))
+                 ->action(function (Family $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Filament/Resources/TransactionResource.php b/server/app/Filament/Resources/TransactionResource.php
+index 1432453..fe84ba9 100644
+--- a/server/app/Filament/Resources/TransactionResource.php
++++ b/server/app/Filament/Resources/TransactionResource.php
+@@ -10,6 +10,7 @@
+ use App\Modules\Ledger\Models\Category;
+ use App\Modules\Ledger\Models\Transaction;
+ use App\Modules\Ledger\Services\TransactionService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\Labels;
+ use App\Support\Money;
+@@ -44,12 +45,12 @@ class TransactionResource extends Resource
+ 
+     public static function canViewAny(): bool
+     {
+-        return Auth::guard('admin')->user() instanceof Admin;
++        return AdminPermissions::can(AdminPermissions::VIEW_TRANSACTIONS);
+     }
+ 
+     public static function canView(Model $record): bool
+     {
+-        return Auth::guard('admin')->user() instanceof Admin;
++        return AdminPermissions::can(AdminPermissions::VIEW_TRANSACTIONS);
+     }
+ 
+     public static function canCreate(): bool
+@@ -59,14 +60,14 @@ public static function canCreate(): bool
+ 
+     public static function canEdit(Model $record): bool
+     {
+-        return Auth::guard('admin')->user() instanceof Admin
++        return AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS)
+             && $record instanceof Transaction
+             && $record->type !== Transaction::TYPE_ADJUSTMENT;
+     }
+ 
+     public static function canDelete(Model $record): bool
+     {
+-        return Auth::guard('admin')->user() instanceof Admin
++        return AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS)
+             && $record instanceof Transaction
+             && $record->type !== Transaction::TYPE_ADJUSTMENT;
+     }
+@@ -428,7 +429,10 @@ public static function table(Table $table): Table
+                 Tables\Actions\Action::make('exportCsv')
+                     ->label('导出 CSV')
+                     ->icon('heroicon-o-arrow-down-tray')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS))
+                     ->action(function (Tables\Contracts\HasTable $livewire) {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::EXPORT_TRANSACTIONS);
++
+                         $query = $livewire->getTableQueryForExport()
+                             ->with(['family', 'member', 'account', 'toAccount', 'category'])
+                             ->orderBy('transactions.id');
+@@ -467,6 +471,7 @@ public static function table(Table $table): Table
+                     ->modalDescription('流水将被软删除并写入审计日志，确认继续？')
+                     ->visible(fn (Transaction $record): bool => self::canDelete($record))
+                     ->action(function (Transaction $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_TRANSACTIONS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php b/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php
+index bf05d17..5853521 100644
+--- a/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php
++++ b/server/app/Filament/Resources/TransactionResource/Pages/EditTransaction.php
+@@ -6,6 +6,7 @@
+ use App\Models\Admin;
+ use App\Modules\Ledger\Models\Transaction;
+ use App\Modules\Ledger\Services\TransactionService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use App\Support\Money;
+ use Filament\Notifications\Notification;
+@@ -41,6 +42,7 @@ protected function mutateFormDataBeforeSave(array $data): array
+ 
+     protected function handleRecordUpdate(Model $record, array $data): Model
+     {
++        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_TRANSACTIONS);
+         /** @var Transaction $record */
+         $admin = Auth::guard('admin')->user();
+         abort_unless($admin instanceof Admin, 403);
+diff --git a/server/app/Filament/Resources/UserResource.php b/server/app/Filament/Resources/UserResource.php
+index 01eb777..6655c24 100644
+--- a/server/app/Filament/Resources/UserResource.php
++++ b/server/app/Filament/Resources/UserResource.php
+@@ -6,6 +6,7 @@
+ use App\Models\Admin;
+ use App\Models\User;
+ use App\Modules\Auth\Services\UserAdminService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use Filament\Forms;
+ use Filament\Infolists;
+@@ -34,12 +35,12 @@ class UserResource extends Resource
+ 
+     public static function canViewAny(): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_USERS);
+     }
+ 
+     public static function canView(Model $record): bool
+     {
+-        return true;
++        return AdminPermissions::can(AdminPermissions::VIEW_USERS);
+     }
+ 
+     public static function canCreate(): bool
+@@ -98,8 +99,9 @@ public static function table(Table $table): Table
+                     ->requiresConfirmation()
+                     ->modalHeading('停用用户账号')
+                     ->modalDescription('停用后该用户将无法登录门户和接口，已登录会话与全部令牌将失效。确认停用？')
+-                    ->visible(fn (User $record): bool => $record->disabled_at === null)
++                    ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at === null)
+                     ->action(function (User $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -113,8 +115,9 @@ public static function table(Table $table): Table
+                     ->requiresConfirmation()
+                     ->modalHeading('恢复用户账号')
+                     ->modalDescription('恢复后该用户可重新登录门户和接口。确认恢复？')
+-                    ->visible(fn (User $record): bool => $record->disabled_at !== null)
++                    ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at !== null)
+                     ->action(function (User $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -124,6 +127,7 @@ public static function table(Table $table): Table
+                 Tables\Actions\Action::make('resetPassword')
+                     ->label('重置密码')
+                     ->icon('heroicon-o-key')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                     ->form([
+                         Forms\Components\TextInput::make('password')
+                             ->label('新密码')
+@@ -147,6 +151,7 @@ public static function table(Table $table): Table
+                     ->modalHeading('重置用户密码')
+                     ->modalDescription('重置后将撤销该用户的全部登录令牌，请将新密码安全告知用户。')
+                     ->action(function (User $record, array $data): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -168,10 +173,12 @@ public static function table(Table $table): Table
+                     ->label('解绑微信')
+                     ->icon('heroicon-o-chat-bubble-left-ellipsis')
+                     ->color('warning')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                     ->requiresConfirmation()
+                     ->modalHeading('解绑微信')
+                     ->modalDescription('解绑后该用户可能无法登录，确认继续？')
+                     ->action(function (User $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+@@ -186,10 +193,12 @@ public static function table(Table $table): Table
+                     ->label('强制下线')
+                     ->icon('heroicon-o-power')
+                     ->color('danger')
++                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                     ->requiresConfirmation()
+                     ->modalHeading('强制下线')
+                     ->modalDescription('将删除该用户所有 API 令牌，确认继续？')
+                     ->action(function (User $record): void {
++                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                         $admin = Auth::guard('admin')->user();
+                         abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Filament/Resources/UserResource/Pages/ViewUser.php b/server/app/Filament/Resources/UserResource/Pages/ViewUser.php
+index e5784df..c1373f9 100644
+--- a/server/app/Filament/Resources/UserResource/Pages/ViewUser.php
++++ b/server/app/Filament/Resources/UserResource/Pages/ViewUser.php
+@@ -6,6 +6,7 @@
+ use App\Models\Admin;
+ use App\Models\User;
+ use App\Modules\Auth\Services\UserAdminService;
++use App\Support\AdminPermissions;
+ use App\Support\BusinessException;
+ use Filament\Actions;
+ use Filament\Forms;
+@@ -27,8 +28,9 @@ protected function getHeaderActions(): array
+                 ->requiresConfirmation()
+                 ->modalHeading('停用用户账号')
+                 ->modalDescription('停用后该用户将无法登录门户和接口，已登录会话与全部令牌将失效。确认停用？')
+-                ->visible(fn (User $record): bool => $record->disabled_at === null)
++                ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at === null)
+                 ->action(function (User $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -42,8 +44,9 @@ protected function getHeaderActions(): array
+                 ->requiresConfirmation()
+                 ->modalHeading('恢复用户账号')
+                 ->modalDescription('恢复后该用户可重新登录门户和接口。确认恢复？')
+-                ->visible(fn (User $record): bool => $record->disabled_at !== null)
++                ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at !== null)
+                 ->action(function (User $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -53,6 +56,7 @@ protected function getHeaderActions(): array
+             Actions\Action::make('resetPassword')
+                 ->label('重置密码')
+                 ->icon('heroicon-o-key')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                 ->form([
+                     Forms\Components\TextInput::make('password')
+                         ->label('新密码')
+@@ -76,6 +80,7 @@ protected function getHeaderActions(): array
+                 ->modalHeading('重置用户密码')
+                 ->modalDescription('重置后将撤销该用户的全部登录令牌，请将新密码安全告知用户。')
+                 ->action(function (User $record, array $data): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -97,10 +102,12 @@ protected function getHeaderActions(): array
+                 ->label('解绑微信')
+                 ->icon('heroicon-o-chat-bubble-left-ellipsis')
+                 ->color('warning')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                 ->requiresConfirmation()
+                 ->modalHeading('解绑微信')
+                 ->modalDescription('解绑后该用户可能无法登录，确认继续？')
+                 ->action(function (User $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+@@ -115,10 +122,12 @@ protected function getHeaderActions(): array
+                 ->label('强制下线')
+                 ->icon('heroicon-o-power')
+                 ->color('danger')
++                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
+                 ->requiresConfirmation()
+                 ->modalHeading('强制下线')
+                 ->modalDescription('将删除该用户所有 API 令牌，确认继续？')
+                 ->action(function (User $record): void {
++                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
+                     $admin = Auth::guard('admin')->user();
+                     abort_unless($admin instanceof Admin, 403);
+ 
+diff --git a/server/app/Models/Admin.php b/server/app/Models/Admin.php
+index b21865a..a0c4e66 100644
+--- a/server/app/Models/Admin.php
++++ b/server/app/Models/Admin.php
+@@ -2,8 +2,11 @@
+ 
+ namespace App\Models;
+ 
++use App\Modules\Admin\Models\AdminLoginLog;
++use App\Support\AdminPermissions;
+ use Filament\Models\Contracts\FilamentUser;
+ use Filament\Panel;
++use Illuminate\Database\Eloquent\Relations\HasMany;
+ use Illuminate\Foundation\Auth\User as Authenticatable;
+ use Illuminate\Notifications\Notifiable;
+ 
+@@ -11,12 +14,39 @@ class Admin extends Authenticatable implements FilamentUser
+ {
+     use Notifiable;
+ 
++    public const ROLE_SUPER_ADMIN = 'super_admin';
++    public const ROLE_OPERATOR = 'operator';
++    public const ROLE_FINANCE = 'finance';
++    public const ROLE_READ_ONLY = 'read_only';
++
++    public const ROLES = [
++        self::ROLE_SUPER_ADMIN,
++        self::ROLE_OPERATOR,
++        self::ROLE_FINANCE,
++        self::ROLE_READ_ONLY,
++    ];
++
++    public const ROLE_LABELS = [
++        self::ROLE_SUPER_ADMIN => '超级管理员',
++        self::ROLE_OPERATOR => '运营管理员',
++        self::ROLE_FINANCE => '财务管理员',
++        self::ROLE_READ_ONLY => '只读管理员',
++    ];
++
+     protected $table = 'admins';
+ 
+     protected $fillable = [
+         'name',
+         'email',
+         'password',
++        'role',
++        'disabled_at',
++        'last_login_at',
++        'last_login_ip',
++    ];
++
++    protected $attributes = [
++        'role' => self::ROLE_SUPER_ADMIN,
+     ];
+ 
+     protected $hidden = [
+@@ -28,11 +58,60 @@ protected function casts(): array
+     {
+         return [
+             'password' => 'hashed',
++            'disabled_at' => 'datetime',
++            'last_login_at' => 'datetime',
+         ];
+     }
+ 
++    public static function roleLabel(?string $role): string
++    {
++        return self::ROLE_LABELS[$role ?? self::ROLE_SUPER_ADMIN] ?? (string) $role;
++    }
++
++    public function isSuperAdmin(): bool
++    {
++        return $this->role === self::ROLE_SUPER_ADMIN;
++    }
++
++    public function isOperator(): bool
++    {
++        return $this->role === self::ROLE_OPERATOR;
++    }
++
++    public function isFinance(): bool
++    {
++        return $this->role === self::ROLE_FINANCE;
++    }
++
++    public function isReadOnly(): bool
++    {
++        return $this->role === self::ROLE_READ_ONLY;
++    }
++
++    public function hasRole(string ...$roles): bool
++    {
++        return in_array($this->role, $roles, true);
++    }
++
++    public function isDisabled(): bool
++    {
++        return $this->disabled_at !== null;
++    }
++
++    public function hasPermission(string $ability): bool
++    {
++        return AdminPermissions::allows($this, $ability);
++    }
++
++    public function loginLogs(): HasMany
++    {
++        return $this->hasMany(AdminLoginLog::class);
++    }
++
+     public function canAccessPanel(Panel $panel): bool
+     {
+-        return $panel->getId() === 'admin';
++        return $panel->getId() === 'admin'
++            && ! $this->isDisabled()
++            && in_array($this->role ?? self::ROLE_SUPER_ADMIN, self::ROLES, true);
+     }
+ }
+diff --git a/server/app/Modules/Admin/Models/AdminLoginLog.php b/server/app/Modules/Admin/Models/AdminLoginLog.php
+new file mode 100644
+index 0000000..df50b62
+--- /dev/null
++++ b/server/app/Modules/Admin/Models/AdminLoginLog.php
+@@ -0,0 +1,32 @@
++<?php
++
++namespace App\Modules\Admin\Models;
++
++use App\Models\Admin;
++use App\Support\BaseModel;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++
++class AdminLoginLog extends BaseModel
++{
++    protected $table = 'admin_login_logs';
++
++    protected $fillable = [
++        'admin_id',
++        'ip',
++        'user_agent',
++        'logged_in_at',
++    ];
++
++    protected function casts(): array
++    {
++        return [
++            'admin_id' => 'integer',
++            'logged_in_at' => 'datetime',
++        ];
++    }
++
++    public function admin(): BelongsTo
++    {
++        return $this->belongsTo(Admin::class);
++    }
++}
+diff --git a/server/app/Modules/Admin/Services/AdminLoginLogService.php b/server/app/Modules/Admin/Services/AdminLoginLogService.php
+new file mode 100644
+index 0000000..a01856c
+--- /dev/null
++++ b/server/app/Modules/Admin/Services/AdminLoginLogService.php
+@@ -0,0 +1,31 @@
++<?php
++
++namespace App\Modules\Admin\Services;
++
++use App\Models\Admin;
++use App\Modules\Admin\Models\AdminLoginLog;
++use Illuminate\Http\Request;
++
++class AdminLoginLogService
++{
++    public static function recordLogin(Admin $admin, Request $request): AdminLoginLog
++    {
++        $loggedInAt = now();
++        $ip = $request->ip();
++        $userAgent = (string) $request->userAgent();
++
++        $log = AdminLoginLog::create([
++            'admin_id' => (int) $admin->id,
++            'ip' => $ip,
++            'user_agent' => mb_substr($userAgent, 0, 500),
++            'logged_in_at' => $loggedInAt,
++        ]);
++
++        $admin->forceFill([
++            'last_login_at' => $loggedInAt,
++            'last_login_ip' => $ip,
++        ])->saveQuietly();
++
++        return $log;
++    }
++}
+diff --git a/server/app/Modules/Admin/Services/AdminManagementService.php b/server/app/Modules/Admin/Services/AdminManagementService.php
+new file mode 100644
+index 0000000..e5b1d4a
+--- /dev/null
++++ b/server/app/Modules/Admin/Services/AdminManagementService.php
+@@ -0,0 +1,177 @@
++<?php
++
++namespace App\Modules\Admin\Services;
++
++use App\Models\Admin;
++use App\Modules\Notification\Models\Announcement;
++use App\Support\AdminPermissions;
++use App\Support\ApiResponse;
++use App\Support\BusinessException;
++
++class AdminManagementService
++{
++    public static function create(Admin $actor, array $data): Admin
++    {
++        self::ensureSuperAdmin($actor);
++
++        $name = trim((string) ($data['name'] ?? ''));
++        $email = strtolower(trim((string) ($data['email'] ?? '')));
++        $password = (string) ($data['password'] ?? '');
++        $role = (string) ($data['role'] ?? Admin::ROLE_SUPER_ADMIN);
++
++        if ($name === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入管理员姓名', 422);
++        }
++
++        if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '管理员邮箱格式不正确', 422);
++        }
++
++        if (Admin::query()->where('email', $email)->exists()) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '该邮箱已被其他管理员使用', 409);
++        }
++
++        if (! in_array($role, Admin::ROLES, true)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '管理员角色无效', 422);
++        }
++
++        if (mb_strlen($password) < 8) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '管理员密码至少需要 8 位', 422);
++        }
++
++        return Admin::create([
++            'name' => $name,
++            'email' => $email,
++            'password' => $password,
++            'role' => $role,
++        ]);
++    }
++
++    public static function update(Admin $target, Admin $actor, array $data): Admin
++    {
++        self::ensureSuperAdmin($actor);
++
++        $name = trim((string) ($data['name'] ?? $target->name));
++        $email = strtolower(trim((string) ($data['email'] ?? $target->email)));
++        $role = (string) ($data['role'] ?? $target->role);
++
++        if ($name === '') {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '请输入管理员姓名', 422);
++        }
++
++        if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '管理员邮箱格式不正确', 422);
++        }
++
++        if (Admin::query()->where('email', $email)->whereKeyNot($target->id)->exists()) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '该邮箱已被其他管理员使用', 409);
++        }
++
++        if (! in_array($role, Admin::ROLES, true)) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '管理员角色无效', 422);
++        }
++
++        if (! self::canDemote($target, $role)) {
++            throw new BusinessException(
++                ApiResponse::CODE_CONFLICT,
++                '至少保留一名超级管理员，不能降级最后一个超级管理员',
++                409,
++            );
++        }
++
++        $target->fill([
++            'name' => $name,
++            'email' => $email,
++            'role' => $role,
++        ]);
++        $target->save();
++
++        return $target->refresh();
++    }
++
++    public static function resetPassword(Admin $target, Admin $actor, string $password): void
++    {
++        self::ensureSuperAdmin($actor);
++
++        if (mb_strlen($password) < 8) {
++            throw new BusinessException(ApiResponse::CODE_INVALID_PARAM, '新密码至少需要 8 位', 422);
++        }
++
++        $target->password = $password;
++        $target->save();
++    }
++
++    public static function disable(Admin $target, Admin $actor): void
++    {
++        self::ensureSuperAdmin($actor);
++
++        if ((int) $target->id === (int) $actor->id) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '不能停用自己', 409);
++        }
++
++        if (self::isLastActiveSuperAdmin($target)) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '不能停用最后一个超级管理员', 409);
++        }
++
++        $target->disabled_at = now();
++        $target->remember_token = null;
++        $target->save();
++    }
++
++    public static function enable(Admin $target, Admin $actor): void
++    {
++        self::ensureSuperAdmin($actor);
++
++        $target->disabled_at = null;
++        $target->save();
++    }
++
++    public static function delete(Admin $target, Admin $actor): void
++    {
++        self::ensureSuperAdmin($actor);
++
++        if ((int) $target->id === (int) $actor->id) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '不能删除自己', 409);
++        }
++
++        if (self::isLastActiveSuperAdmin($target)) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '不能删除最后一个超级管理员', 409);
++        }
++
++        if (Announcement::query()->where('admin_id', $target->id)->exists()) {
++            throw new BusinessException(ApiResponse::CODE_CONFLICT, '该管理员已创建公告，无法删除，请改为停用', 409);
++        }
++
++        $target->delete();
++    }
++
++    public static function canDemote(Admin $target, string $newRole): bool
++    {
++        return ! ($target->isSuperAdmin()
++            && $newRole !== Admin::ROLE_SUPER_ADMIN
++            && self::isLastActiveSuperAdmin($target));
++    }
++
++    public static function isLastActiveSuperAdmin(Admin $target): bool
++    {
++        return $target->isSuperAdmin()
++            && ! $target->isDisabled()
++            && self::activeSuperAdminCount((int) $target->id) < 1;
++    }
++
++    private static function activeSuperAdminCount(?int $excludeId = null): int
++    {
++        return Admin::query()
++            ->where('role', Admin::ROLE_SUPER_ADMIN)
++            ->whereNull('disabled_at')
++            ->when($excludeId !== null, fn ($query) => $query->where('id', '!=', $excludeId))
++            ->count();
++    }
++
++    private static function ensureSuperAdmin(Admin $actor): void
++    {
++        if (! AdminPermissions::allows($actor, AdminPermissions::MANAGE_ADMINS)) {
++            throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '无权限执行此操作', 403);
++        }
++    }
++}
+diff --git a/server/app/Providers/AppServiceProvider.php b/server/app/Providers/AppServiceProvider.php
+index 6cbc68c..234af68 100644
+--- a/server/app/Providers/AppServiceProvider.php
++++ b/server/app/Providers/AppServiceProvider.php
+@@ -3,16 +3,21 @@
+ namespace App\Providers;
+ 
+ use App\Console\Commands\CreateAdminCommand;
++use App\Models\Admin;
++use App\Modules\Admin\Services\AdminLoginLogService;
+ use App\Modules\Family\Models\Family;
+ use App\Modules\Family\Policies\FamilyPolicy;
+ use App\Modules\Family\Services\FamilyService;
+ use App\Modules\Ledger\Models\Transaction;
+ use App\Modules\Ledger\Policies\TransactionPolicy;
+ use App\Support\FamilyAccess;
++use Filament\Facades\Filament;
++use Illuminate\Auth\Events\Login;
+ use Illuminate\Cache\RateLimiting\Limit;
+ use Illuminate\Console\Application as ConsoleApplication;
+ use Illuminate\Http\Request;
+ use Illuminate\Support\Facades\Auth;
++use Illuminate\Support\Facades\Event;
+ use Illuminate\Support\Facades\Gate;
+ use Illuminate\Support\Facades\RateLimiter;
+ use Illuminate\Support\Facades\View;
+@@ -37,6 +42,21 @@ public function boot(): void
+         Gate::policy(Family::class, FamilyPolicy::class);
+         Gate::policy(Transaction::class, TransactionPolicy::class);
+ 
++        Event::listen(Login::class, function (Login $event): void {
++            if ($event->guard !== 'admin' || ! ($event->user instanceof Admin)) {
++                return;
++            }
++
++            $admin = $event->user;
++            $panel = Filament::getPanel('admin');
++
++            if (! $admin->canAccessPanel($panel)) {
++                return;
++            }
++
++            AdminLoginLogService::recordLogin($admin, request());
++        });
++
+         RateLimiter::for('portal-login', function (Request $request) {
+             return Limit::perMinute(5)->by(Str::lower((string) $request->input('email')).'|'.$request->ip());
+         });
+diff --git a/server/app/Support/AdminPermissions.php b/server/app/Support/AdminPermissions.php
+new file mode 100644
+index 0000000..446fa94
+--- /dev/null
++++ b/server/app/Support/AdminPermissions.php
+@@ -0,0 +1,99 @@
++<?php
++
++namespace App\Support;
++
++use App\Models\Admin;
++use Illuminate\Support\Facades\Auth;
++
++class AdminPermissions
++{
++    public const DASHBOARD = 'dashboard';
++    public const MANAGE_ADMINS = 'admins.manage';
++    public const VIEW_LOGIN_LOGS = 'login_logs.view';
++    public const VIEW_FAMILIES = 'families.view';
++    public const DISPOSE_FAMILIES = 'families.dispose';
++    public const VIEW_USERS = 'users.view';
++    public const DISPOSE_USERS = 'users.dispose';
++    public const VIEW_TRANSACTIONS = 'transactions.view';
++    public const MANAGE_TRANSACTIONS = 'transactions.manage';
++    public const EXPORT_TRANSACTIONS = 'transactions.export';
++    public const BOOKKEEPING = 'bookkeeping';
++    public const VIEW_ANNOUNCEMENTS = 'announcements.view';
++    public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
++    public const VIEW_AUDIT_LOGS = 'audit_logs.view';
++
++    /**
++     * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
++     *
++     * @var array<string, array<int, string>>
++     */
++    private const ROLE_ABILITIES = [
++        Admin::ROLE_SUPER_ADMIN => ['*'],
++        Admin::ROLE_OPERATOR => [
++            self::DASHBOARD,
++            self::VIEW_FAMILIES,
++            self::DISPOSE_FAMILIES,
++            self::VIEW_USERS,
++            self::DISPOSE_USERS,
++            self::VIEW_TRANSACTIONS,
++            self::MANAGE_TRANSACTIONS,
++            self::EXPORT_TRANSACTIONS,
++            self::BOOKKEEPING,
++            self::VIEW_ANNOUNCEMENTS,
++            self::MANAGE_ANNOUNCEMENTS,
++            self::VIEW_AUDIT_LOGS,
++        ],
++        Admin::ROLE_FINANCE => [
++            self::DASHBOARD,
++            self::VIEW_FAMILIES,
++            self::VIEW_USERS,
++            self::VIEW_TRANSACTIONS,
++            self::MANAGE_TRANSACTIONS,
++            self::EXPORT_TRANSACTIONS,
++            self::BOOKKEEPING,
++            self::VIEW_AUDIT_LOGS,
++        ],
++        Admin::ROLE_READ_ONLY => [
++            self::DASHBOARD,
++            self::VIEW_FAMILIES,
++            self::VIEW_USERS,
++            self::VIEW_TRANSACTIONS,
++            self::VIEW_ANNOUNCEMENTS,
++            self::VIEW_AUDIT_LOGS,
++        ],
++    ];
++
++    public static function allows(?Admin $admin, string $ability): bool
++    {
++        if ($admin === null || $admin->disabled_at !== null) {
++            return false;
++        }
++
++        $role = (string) ($admin->role ?? Admin::ROLE_SUPER_ADMIN);
++
++        if (! isset(self::ROLE_ABILITIES[$role])) {
++            return false;
++        }
++
++        $abilities = self::ROLE_ABILITIES[$role];
++
++        return in_array('*', $abilities, true) || in_array($ability, $abilities, true);
++    }
++
++    public static function current(): ?Admin
++    {
++        $user = Auth::guard('admin')->user();
++
++        return $user instanceof Admin ? $user : null;
++    }
++
++    public static function can(string $ability): bool
++    {
++        return self::allows(self::current(), $ability);
++    }
++
++    public static function authorizeCurrent(string $ability): void
++    {
++        abort_unless(self::can($ability), 403, '无权限执行此操作');
++    }
++}
+diff --git a/server/database/migrations/2026_12_22_000002_add_role_and_login_fields_to_admins_and_create_admin_login_logs_table.php b/server/database/migrations/2026_12_22_000002_add_role_and_login_fields_to_admins_and_create_admin_login_logs_table.php
+new file mode 100644
+index 0000000..14aaf5b
+--- /dev/null
++++ b/server/database/migrations/2026_12_22_000002_add_role_and_login_fields_to_admins_and_create_admin_login_logs_table.php
+@@ -0,0 +1,41 @@
++<?php
++
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::table('admins', function (Blueprint $table) {
++            $table->string('role', 32)->default('super_admin')->after('password')->index();
++            $table->timestamp('disabled_at')->nullable()->after('role')->index();
++            $table->timestamp('last_login_at')->nullable()->after('disabled_at');
++            $table->string('last_login_ip', 45)->nullable()->after('last_login_at');
++        });
++
++        Schema::create('admin_login_logs', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('admin_id')->constrained('admins')->cascadeOnDelete();
++            $table->string('ip', 45)->nullable();
++            $table->string('user_agent', 500)->nullable();
++            $table->timestamp('logged_in_at');
++            $table->timestamps();
++
++            $table->index(['admin_id', 'logged_in_at']);
++            $table->index('logged_in_at');
++        });
++    }
++
++    public function down(): void
++    {
++        Schema::dropIfExists('admin_login_logs');
++
++        Schema::table('admins', function (Blueprint $table) {
++            $table->dropIndex(['role']);
++            $table->dropIndex(['disabled_at']);
++            $table->dropColumn(['role', 'disabled_at', 'last_login_at', 'last_login_ip']);
++        });
++    }
++};
+diff --git a/server/tests/Feature/AdminRolePermissionTest.php b/server/tests/Feature/AdminRolePermissionTest.php
+new file mode 100644
+index 0000000..4cdb05f
+--- /dev/null
++++ b/server/tests/Feature/AdminRolePermissionTest.php
+@@ -0,0 +1,496 @@
++<?php
++
++namespace Tests\Feature;
++
++use App\Filament\Resources\AdminLoginLogResource;
++use App\Filament\Resources\AdminLoginLogResource\Pages\ListAdminLoginLogs;
++use App\Filament\Resources\AdminResource\Pages\CreateAdmin;
++use App\Filament\Resources\AdminResource\Pages\EditAdmin;
++use App\Filament\Resources\AdminResource\Pages\ListAdmins;
++use App\Filament\Resources\AnnouncementResource;
++use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
++use App\Filament\Resources\AuditLogResource;
++use App\Filament\Resources\FamilyResource;
++use App\Filament\Resources\FamilyResource\Pages\ListFamilies;
++use App\Filament\Resources\FamilyResource\Pages\ViewFamily;
++use App\Filament\Resources\TransactionResource;
++use App\Filament\Resources\TransactionResource\Pages\ListTransactions;
++use App\Filament\Resources\UserResource;
++use App\Filament\Resources\UserResource\Pages\ListUsers;
++use App\Filament\Resources\UserResource\Pages\ViewUser;
++use App\Models\Admin;
++use App\Models\User;
++use App\Modules\Admin\Models\AdminLoginLog;
++use App\Modules\Admin\Services\AdminManagementService;
++use App\Modules\Family\Models\Family;
++use App\Modules\Family\Services\AuditLogService;
++use App\Modules\Ledger\Models\Transaction;
++use App\Modules\Notification\Models\Announcement;
++use App\Support\AdminPermissions;
++use App\Support\BusinessException;
++use Filament\Facades\Filament;
++use Filament\Pages\Auth\Login;
++use Illuminate\Foundation\Testing\RefreshDatabase;
++use Illuminate\Support\Facades\Hash;
++use Livewire\Livewire;
++use Tests\Concerns\FamilyTestHelpers;
++use Tests\TestCase;
++
++class AdminRolePermissionTest extends TestCase
++{
++    use FamilyTestHelpers;
++    use RefreshDatabase;
++
++    protected function setUp(): void
++    {
++        parent::setUp();
++
++        Filament::setCurrentPanel(Filament::getPanel('admin'));
++    }
++
++    private function makeAdmin(string $role = Admin::ROLE_SUPER_ADMIN, string $email = 'perm-admin@example.com'): Admin
++    {
++        return Admin::create([
++            'name' => Admin::roleLabel($role),
++            'email' => $email,
++            'password' => 'admin-secret-123',
++            'role' => $role,
++        ]);
++    }
++
++    /**
++     * @return array{owner: User, family: Family, transaction: Transaction, announcement: Announcement}
++     */
++    private function seedPlatform(Admin $creator, string $prefix = 'platform'): array
++    {
++        $owner = User::create([
++            'name' => '家庭成员',
++            'email' => "perm-owner-{$prefix}@example.com",
++            'password' => 'secret123',
++        ]);
++        $family = $this->createFamilyAs($owner, '权限测试家庭');
++        $account = $this->createAccount($family, '现金', 'cash', 100000);
++        $category = $this->createCategory($family, '餐饮', 'expense');
++
++        $transaction = Transaction::create([
++            'family_id' => $family->id,
++            'account_id' => $account->id,
++            'category_id' => $category->id,
++            'member_id' => $owner->id,
++            'type' => Transaction::TYPE_EXPENSE,
++            'amount_cents' => 5000,
++            'occurred_at' => now()->subDay(),
++            'note' => '权限测试流水',
++            'created_by' => $owner->id,
++            'updated_by' => $owner->id,
++        ]);
++
++        $announcement = Announcement::create([
++            'family_id' => null,
++            'title' => '权限测试公告',
++            'content' => '<p>公告正文</p>',
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now()->subHour(),
++            'admin_id' => $creator->id,
++        ]);
++
++        AuditLogService::record(
++            (int) $family->id,
++            (int) $owner->id,
++            'member.join',
++            'user',
++            (int) $owner->id,
++            ['role' => 'admin'],
++            '127.0.0.1',
++        );
++
++        return compact('owner', 'family', 'transaction', 'announcement');
++    }
++
++    public function test_admin_create_command_defaults_to_super_admin(): void
++    {
++        config([
++            'admin.name' => '初始管理员',
++            'admin.email' => 'command-super@example.com',
++            'admin.password' => 'super-secret-123',
++        ]);
++
++        $this->artisan('admin:create')->assertExitCode(0);
++
++        $admin = Admin::query()->where('email', 'command-super@example.com')->firstOrFail();
++        $this->assertSame(Admin::ROLE_SUPER_ADMIN, $admin->role);
++        $this->assertTrue($admin->isSuperAdmin());
++    }
++
++    public function test_super_admin_can_manage_admins_with_protection_rules(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'super-actor@example.com');
++        $this->actingAs($super, 'admin');
++
++        $this->get('/admin/admins')
++            ->assertOk()
++            ->assertSee('管理员管理');
++
++        Livewire::test(CreateAdmin::class)
++            ->fillForm([
++                'name' => '新运营',
++                'email' => 'new-operator@example.com',
++                'role' => Admin::ROLE_OPERATOR,
++                'password' => 'operator-pass-123',
++                'password_confirmation' => 'operator-pass-123',
++            ])
++            ->call('create')
++            ->assertHasNoFormErrors();
++
++        $created = Admin::query()->where('email', 'new-operator@example.com')->firstOrFail();
++        $this->assertSame(Admin::ROLE_OPERATOR, $created->role);
++        $this->assertTrue(Hash::check('operator-pass-123', $created->password));
++
++        // 修改姓名/邮箱/角色
++        Livewire::test(EditAdmin::class, ['record' => $created->getRouteKey()])
++            ->fillForm([
++                'name' => '财务管理员',
++                'email' => 'new-finance@example.com',
++                'role' => Admin::ROLE_FINANCE,
++            ])
++            ->call('save')
++            ->assertHasNoFormErrors();
++
++        $created->refresh();
++        $this->assertSame('财务管理员', $created->name);
++        $this->assertSame('new-finance@example.com', $created->email);
++        $this->assertSame(Admin::ROLE_FINANCE, $created->role);
++
++        // 重置密码
++        Livewire::test(ListAdmins::class)
++            ->callTableAction('resetPassword', $created, data: [
++                'password' => 'brandnew123',
++                'password_confirmation' => 'brandnew123',
++            ])
++            ->assertNotified('密码已重置');
++
++        $this->assertTrue(Hash::check('brandnew123', $created->fresh()->password));
++
++        // 停用与恢复
++        Livewire::test(ListAdmins::class)
++            ->callTableAction('disable', $created)
++            ->assertNotified('管理员已停用');
++        $this->assertNotNull($created->fresh()->disabled_at);
++
++        $created->refresh();
++
++        Livewire::test(ListAdmins::class)
++            ->callTableAction('enable', $created)
++            ->assertNotified('管理员已恢复');
++        $this->assertNull($created->fresh()->disabled_at);
++        $created->refresh();
++
++        // 删除
++        Livewire::test(ListAdmins::class)
++            ->callTableAction('delete', $created)
++            ->assertNotified('管理员已删除');
++        $this->assertDatabaseMissing('admins', ['id' => $created->id]);
++
++        // 不能删除/停用自己
++        Livewire::test(ListAdmins::class)
++            ->assertTableActionHidden('delete', $super)
++            ->assertTableActionHidden('disable', $super);
++
++        try {
++            AdminManagementService::delete($super, $super);
++            $this->fail('不应允许删除自己');
++        } catch (BusinessException $e) {
++            $this->assertSame('不能删除自己', $e->getMessage());
++        }
++
++        try {
++            AdminManagementService::disable($super, $super);
++            $this->fail('不应允许停用自己');
++        } catch (BusinessException $e) {
++            $this->assertSame('不能停用自己', $e->getMessage());
++        }
++
++        // 不能降级最后一个 super_admin
++        Livewire::test(EditAdmin::class, ['record' => $super->getRouteKey()])
++            ->fillForm(['role' => Admin::ROLE_OPERATOR])
++            ->call('save')
++            ->assertHasFormErrors(['role' => '至少保留一名超级管理员，不能降级最后一个超级管理员']);
++
++        $this->assertSame(Admin::ROLE_SUPER_ADMIN, $super->fresh()->role);
++    }
++
++    public function test_login_logs_are_recorded_and_visible_only_to_super_admin(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'login-log-admin@example.com');
++
++        Livewire::test(Login::class)
++            ->fillForm([
++                'email' => $admin->email,
++                'password' => 'admin-secret-123',
++            ])
++            ->call('authenticate')
++            ->assertHasNoFormErrors();
++
++        $this->assertAuthenticatedAs($admin, 'admin');
++
++        $admin->refresh();
++        $log = AdminLoginLog::query()->where('admin_id', $admin->id)->firstOrFail();
++        $this->assertNotNull($admin->last_login_at);
++        $this->assertNotNull($admin->last_login_ip);
++        $this->assertSame($admin->last_login_ip, $log->ip);
++        $this->assertNotNull($log->logged_in_at);
++
++        $otherAdmin = $this->makeAdmin(Admin::ROLE_OPERATOR, 'login-log-operator@example.com');
++        $otherLog = AdminLoginLog::create([
++            'admin_id' => $otherAdmin->id,
++            'ip' => '198.51.100.8',
++            'user_agent' => 'OtherAgent/2.0',
++            'logged_in_at' => '2026-12-01 09:00:00',
++        ]);
++
++        $this->actingAs($admin, 'admin');
++
++        $this->get('/admin/admin-login-logs')
++            ->assertOk()
++            ->assertSee('登录日志')
++            ->assertSee($otherAdmin->name);
++
++        Livewire::test(ListAdminLoginLogs::class)
++            ->assertCanSeeTableRecords([$log, $otherLog])
++            ->filterTable('admin_id', $otherAdmin->id)
++            ->assertCanSeeTableRecords([$otherLog])
++            ->assertCanNotSeeTableRecords([$log])
++            ->resetTableFilters()
++            ->filterTable('logged_in_range', ['from' => '2026-11-30', 'until' => '2026-12-02'])
++            ->assertCanSeeTableRecords([$otherLog])
++            ->assertCanNotSeeTableRecords([$log]);
++
++        $this->assertTrue(AdminLoginLogResource::canViewAny());
++    }
++
++    public function test_disabled_admin_cannot_login_and_is_rejected_from_panel(): void
++    {
++        $admin = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'disabled-login-admin@example.com');
++        $admin->update(['disabled_at' => now()]);
++
++        $this->assertFalse($admin->canAccessPanel(Filament::getPanel('admin')));
++
++        Livewire::test(Login::class)
++            ->fillForm([
++                'email' => $admin->email,
++                'password' => 'admin-secret-123',
++            ])
++            ->call('authenticate')
++            ->assertHasFormErrors(['email']);
++
++        $this->assertGuest('admin');
++        $this->assertDatabaseCount('admin_login_logs', 0);
++
++        $this->actingAs($admin, 'admin');
++        $this->get('/admin')->assertForbidden();
++
++        // 恢复后可正常登录并写入登录日志
++        $admin->update(['disabled_at' => null]);
++        $this->app['auth']->forgetGuards();
++
++        Livewire::test(Login::class)
++            ->fillForm([
++                'email' => $admin->email,
++                'password' => 'admin-secret-123',
++            ])
++            ->call('authenticate')
++            ->assertHasNoFormErrors();
++
++        $this->assertAuthenticatedAs($admin, 'admin');
++        $this->assertDatabaseHas('admin_login_logs', ['admin_id' => $admin->id]);
++    }
++
++    public function test_operator_permission_matrix(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'matrix-super@example.com');
++        $platform = $this->seedPlatform($super, 'operator');
++        $operator = $this->makeAdmin(Admin::ROLE_OPERATOR, 'matrix-operator@example.com');
++
++        $this->actingAs($operator, 'admin');
++
++        $this->get('/admin')->assertOk();
++        $this->get('/admin/bookkeeping')->assertOk();
++        $this->get('/admin/families')->assertOk();
++        $this->get("/admin/families/{$platform['family']->id}")->assertOk();
++        $this->get('/admin/users')->assertOk();
++        $this->get("/admin/users/{$platform['owner']->id}")->assertOk();
++        $this->get('/admin/transactions')->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}")->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}/edit")->assertOk();
++        $this->get('/admin/announcements')->assertOk();
++        $this->get('/admin/announcements/create')->assertOk();
++        $this->get("/admin/announcements/{$platform['announcement']->id}/edit")->assertOk();
++        $this->get('/admin/audit-logs')->assertOk();
++        $this->get('/admin/admins')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/admin-login-logs')->assertForbidden()->assertSee('无权限执行此操作');
++
++        Livewire::test(ListFamilies::class)
++            ->assertTableActionVisible('disable', $platform['family'])
++            ->assertTableActionVisible('transfer', $platform['family'])
++            ->assertTableActionVisible('dissolve', $platform['family']);
++
++        Livewire::test(ViewFamily::class, ['record' => $platform['family']->getRouteKey()])
++            ->assertActionVisible('bookkeeping')
++            ->assertActionVisible('disable')
++            ->assertActionVisible('transfer')
++            ->assertActionVisible('dissolve');
++
++        Livewire::test(ListUsers::class)
++            ->assertTableActionVisible('disable', $platform['owner'])
++            ->assertTableActionVisible('resetPassword', $platform['owner']);
++
++        Livewire::test(ListTransactions::class)
++            ->assertTableActionVisible('edit', $platform['transaction'])
++            ->assertTableActionVisible('delete', $platform['transaction'])
++            ->assertTableActionVisible('exportCsv');
++
++        Livewire::test(ListAnnouncements::class)
++            ->assertTableActionVisible('edit', $platform['announcement'])
++            ->assertTableActionVisible('unpublish', $platform['announcement'])
++            ->assertTableActionVisible('delete', $platform['announcement']);
++
++        $this->assertTrue(AnnouncementResource::canCreate());
++        $this->assertTrue(TransactionResource::canEdit($platform['transaction']));
++        $this->assertTrue(FamilyResource::canView($platform['family']));
++        $this->assertTrue(UserResource::canView($platform['owner']));
++        $this->assertTrue(AuditLogResource::canViewAny());
++    }
++
++    public function test_finance_permission_matrix(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'matrix-super-finance@example.com');
++        $platform = $this->seedPlatform($super, 'finance');
++        $finance = $this->makeAdmin(Admin::ROLE_FINANCE, 'matrix-finance@example.com');
++
++        $this->actingAs($finance, 'admin');
++
++        $this->get('/admin')->assertOk();
++        $this->get('/admin/bookkeeping')->assertOk();
++        $this->get('/admin/families')->assertOk();
++        $this->get("/admin/families/{$platform['family']->id}")->assertOk();
++        $this->get('/admin/users')->assertOk();
++        $this->get("/admin/users/{$platform['owner']->id}")->assertOk();
++        $this->get('/admin/transactions')->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}")->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}/edit")->assertOk();
++        $this->get('/admin/announcements')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/announcements/create')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get("/admin/announcements/{$platform['announcement']->id}/edit")->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/audit-logs')->assertOk();
++        $this->get('/admin/admins')->assertForbidden();
++        $this->get('/admin/admin-login-logs')->assertForbidden();
++
++        Livewire::test(ListFamilies::class)
++            ->assertTableActionHidden('disable', $platform['family'])
++            ->assertTableActionHidden('transfer', $platform['family'])
++            ->assertTableActionHidden('dissolve', $platform['family']);
++
++        Livewire::test(ViewFamily::class, ['record' => $platform['family']->getRouteKey()])
++            ->assertActionVisible('bookkeeping')
++            ->assertActionHidden('disable')
++            ->assertActionHidden('transfer')
++            ->assertActionHidden('dissolve');
++
++        Livewire::test(ListUsers::class)
++            ->assertTableActionHidden('disable', $platform['owner'])
++            ->assertTableActionHidden('resetPassword', $platform['owner']);
++
++        Livewire::test(ViewUser::class, ['record' => $platform['owner']->getRouteKey()])
++            ->assertActionHidden('disable')
++            ->assertActionHidden('resetPassword')
++            ->assertActionHidden('unbindWechat')
++            ->assertActionHidden('forceLogout');
++
++        Livewire::test(ListTransactions::class)
++            ->assertTableActionVisible('edit', $platform['transaction'])
++            ->assertTableActionVisible('delete', $platform['transaction'])
++            ->assertTableActionVisible('exportCsv')
++            ->callTableAction('exportCsv')
++            ->assertFileDownloaded();
++
++        $this->assertFalse(AnnouncementResource::canViewAny());
++        $this->assertFalse(AnnouncementResource::canCreate());
++        $this->assertFalse(AnnouncementResource::canEdit($platform['announcement']));
++        $this->assertTrue(TransactionResource::canEdit($platform['transaction']));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_USERS));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_ADMINS));
++    }
++
++    public function test_read_only_permission_matrix(): void
++    {
++        $super = $this->makeAdmin(Admin::ROLE_SUPER_ADMIN, 'matrix-super-readonly@example.com');
++        $platform = $this->seedPlatform($super, 'readonly');
++        $readOnly = $this->makeAdmin(Admin::ROLE_READ_ONLY, 'matrix-readonly@example.com');
++
++        $this->actingAs($readOnly, 'admin');
++
++        $this->get('/admin')->assertOk();
++        $this->get('/admin/bookkeeping')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/families')->assertOk();
++        $this->get("/admin/families/{$platform['family']->id}")->assertOk();
++        $this->get('/admin/users')->assertOk();
++        $this->get("/admin/users/{$platform['owner']->id}")->assertOk();
++        $this->get('/admin/transactions')->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}")->assertOk();
++        $this->get("/admin/transactions/{$platform['transaction']->id}/edit")->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/announcements')->assertOk();
++        $this->get('/admin/announcements/create')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get("/admin/announcements/{$platform['announcement']->id}/edit")->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/audit-logs')->assertOk();
++        $this->get('/admin/admins')->assertForbidden()->assertSee('无权限执行此操作');
++        $this->get('/admin/admin-login-logs')->assertForbidden()->assertSee('无权限执行此操作');
++
++        Livewire::test(ListFamilies::class)
++            ->assertTableActionHidden('disable', $platform['family'])
++            ->assertTableActionHidden('transfer', $platform['family'])
++            ->assertTableActionHidden('dissolve', $platform['family']);
++
++        Livewire::test(ViewFamily::class, ['record' => $platform['family']->getRouteKey()])
++            ->assertActionHidden('bookkeeping')
++            ->assertActionHidden('disable')
++            ->assertActionHidden('transfer')
++            ->assertActionHidden('dissolve');
++
++        Livewire::test(ListUsers::class)
++            ->assertTableActionHidden('disable', $platform['owner'])
++            ->assertTableActionHidden('resetPassword', $platform['owner'])
++            ->assertTableActionHidden('unbindWechat', $platform['owner'])
++            ->assertTableActionHidden('forceLogout', $platform['owner']);
++
++        Livewire::test(ListTransactions::class)
++            ->assertTableActionHidden('edit', $platform['transaction'])
++            ->assertTableActionHidden('delete', $platform['transaction'])
++            ->assertTableActionHidden('exportCsv');
++
++        Livewire::test(ListAnnouncements::class)
++            ->assertActionHidden('create')
++            ->assertTableActionHidden('edit', $platform['announcement'])
++            ->assertTableActionHidden('unpublish', $platform['announcement'])
++            ->assertTableActionHidden('delete', $platform['announcement']);
++
++        $this->assertFalse(AnnouncementResource::canCreate());
++        $this->assertFalse(TransactionResource::canEdit($platform['transaction']));
++        $this->assertFalse(TransactionResource::canDelete($platform['transaction']));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::BOOKKEEPING));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::DISPOSE_USERS));
++        $this->assertFalse(AdminPermissions::can(AdminPermissions::MANAGE_ADMINS));
++    }
++
++    public function test_guest_cannot_access_admin_management(): void
++    {
++        $loginUrl = route('filament.admin.auth.login');
++
++        $this->get('/admin/admins')->assertRedirect($loginUrl);
++        $this->get('/admin/admin-login-logs')->assertRedirect($loginUrl);
++    }
++}
+diff --git a/server/tests/Feature/AdminWebTest.php b/server/tests/Feature/AdminWebTest.php
+index 26386af..ab7a741 100644
+--- a/server/tests/Feature/AdminWebTest.php
++++ b/server/tests/Feature/AdminWebTest.php
+@@ -385,6 +385,7 @@ public function test_family_user_and_audit_log_resources_are_read_only(): void
+     {
+         [$owner, $member, $family] = $this->seedPlatform();
+         $admin = $this->makeAdmin();
++        $this->actingAs($admin, 'admin');
+ 
+         $this->assertFalse(FamilyResource::canCreate());
+         $this->assertFalse(FamilyResource::canEdit($family));
+@@ -398,7 +399,6 @@ public function test_family_user_and_audit_log_resources_are_read_only(): void
+         $this->assertTrue(AnnouncementResource::canCreate());
+         $this->assertTrue(AnnouncementResource::canViewAny());
+ 
+-        $this->actingAs($admin, 'admin');
+         $this->get('/admin/families/create')->assertNotFound();
+         $this->get("/admin/families/{$family->id}/edit")->assertNotFound();
+         $this->get('/admin/users/create')->assertNotFound();

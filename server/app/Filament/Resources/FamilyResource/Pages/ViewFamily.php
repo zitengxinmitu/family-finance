@@ -8,6 +8,7 @@ use App\Models\Admin;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Models\FamilyMember;
 use App\Modules\Family\Services\FamilyService;
+use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use App\Support\Labels;
 use Filament\Actions;
@@ -27,6 +28,7 @@ class ViewFamily extends ViewRecord
             Actions\Action::make('bookkeeping')
                 ->label('代记账')
                 ->icon('heroicon-o-pencil-square')
+                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::BOOKKEEPING))
                 ->url(fn (Family $record): string => AdminBookkeeping::getUrl(['family_id' => $record->getKey()])),
             Actions\Action::make('disable')
                 ->label('停用家庭')
@@ -35,8 +37,9 @@ class ViewFamily extends ViewRecord
                 ->requiresConfirmation()
                 ->modalHeading('停用家庭')
                 ->modalDescription('停用后该家庭在门户与接口的访问将被拒绝。确认停用？')
-                ->visible(fn (Family $record): bool => $record->disabled_at === null)
+                ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at === null)
                 ->action(function (Family $record): void {
+                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
                     $admin = Auth::guard('admin')->user();
                     abort_unless($admin instanceof Admin, 403);
 
@@ -50,8 +53,9 @@ class ViewFamily extends ViewRecord
                 ->requiresConfirmation()
                 ->modalHeading('恢复家庭')
                 ->modalDescription('恢复后该家庭可重新在门户与接口访问。确认恢复？')
-                ->visible(fn (Family $record): bool => $record->disabled_at !== null)
+                ->visible(fn (Family $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES) && $record->disabled_at !== null)
                 ->action(function (Family $record): void {
+                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
                     $admin = Auth::guard('admin')->user();
                     abort_unless($admin instanceof Admin, 403);
 
@@ -61,6 +65,7 @@ class ViewFamily extends ViewRecord
             Actions\Action::make('transfer')
                 ->label('转让创建者')
                 ->icon('heroicon-o-arrows-right-left')
+                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
                 ->form([
                     Forms\Components\Select::make('user_id')
                         ->label('新创建者')
@@ -89,6 +94,7 @@ class ViewFamily extends ViewRecord
                 ])
                 ->modalHeading('转让家庭创建者')
                 ->action(function (Family $record, array $data): void {
+                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
                     $admin = Auth::guard('admin')->user();
                     abort_unless($admin instanceof Admin, 403);
 
@@ -114,8 +120,10 @@ class ViewFamily extends ViewRecord
                 ->requiresConfirmation()
                 ->modalHeading('解散家庭')
                 ->modalDescription('解散后该家庭及其账户、分类、流水、预算、成员与附件将被永久删除（审计日志保留），确认解散？')
+                ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_FAMILIES))
                 ->successRedirectUrl(fn (): string => FamilyResource::getUrl('index'))
                 ->action(function (Family $record): void {
+                    AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_FAMILIES);
                     $admin = Auth::guard('admin')->user();
                     abort_unless($admin instanceof Admin, 403);
 

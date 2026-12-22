@@ -1,0 +1,99 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Admin;
+use Illuminate\Support\Facades\Auth;
+
+class AdminPermissions
+{
+    public const DASHBOARD = 'dashboard';
+    public const MANAGE_ADMINS = 'admins.manage';
+    public const VIEW_LOGIN_LOGS = 'login_logs.view';
+    public const VIEW_FAMILIES = 'families.view';
+    public const DISPOSE_FAMILIES = 'families.dispose';
+    public const VIEW_USERS = 'users.view';
+    public const DISPOSE_USERS = 'users.dispose';
+    public const VIEW_TRANSACTIONS = 'transactions.view';
+    public const MANAGE_TRANSACTIONS = 'transactions.manage';
+    public const EXPORT_TRANSACTIONS = 'transactions.export';
+    public const BOOKKEEPING = 'bookkeeping';
+    public const VIEW_ANNOUNCEMENTS = 'announcements.view';
+    public const MANAGE_ANNOUNCEMENTS = 'announcements.manage';
+    public const VIEW_AUDIT_LOGS = 'audit_logs.view';
+
+    /**
+     * 运营端角色权限矩阵（集中定义，资源、页面与动作统一校验）。
+     *
+     * @var array<string, array<int, string>>
+     */
+    private const ROLE_ABILITIES = [
+        Admin::ROLE_SUPER_ADMIN => ['*'],
+        Admin::ROLE_OPERATOR => [
+            self::DASHBOARD,
+            self::VIEW_FAMILIES,
+            self::DISPOSE_FAMILIES,
+            self::VIEW_USERS,
+            self::DISPOSE_USERS,
+            self::VIEW_TRANSACTIONS,
+            self::MANAGE_TRANSACTIONS,
+            self::EXPORT_TRANSACTIONS,
+            self::BOOKKEEPING,
+            self::VIEW_ANNOUNCEMENTS,
+            self::MANAGE_ANNOUNCEMENTS,
+            self::VIEW_AUDIT_LOGS,
+        ],
+        Admin::ROLE_FINANCE => [
+            self::DASHBOARD,
+            self::VIEW_FAMILIES,
+            self::VIEW_USERS,
+            self::VIEW_TRANSACTIONS,
+            self::MANAGE_TRANSACTIONS,
+            self::EXPORT_TRANSACTIONS,
+            self::BOOKKEEPING,
+            self::VIEW_AUDIT_LOGS,
+        ],
+        Admin::ROLE_READ_ONLY => [
+            self::DASHBOARD,
+            self::VIEW_FAMILIES,
+            self::VIEW_USERS,
+            self::VIEW_TRANSACTIONS,
+            self::VIEW_ANNOUNCEMENTS,
+            self::VIEW_AUDIT_LOGS,
+        ],
+    ];
+
+    public static function allows(?Admin $admin, string $ability): bool
+    {
+        if ($admin === null || $admin->disabled_at !== null) {
+            return false;
+        }
+
+        $role = (string) ($admin->role ?? Admin::ROLE_SUPER_ADMIN);
+
+        if (! isset(self::ROLE_ABILITIES[$role])) {
+            return false;
+        }
+
+        $abilities = self::ROLE_ABILITIES[$role];
+
+        return in_array('*', $abilities, true) || in_array($ability, $abilities, true);
+    }
+
+    public static function current(): ?Admin
+    {
+        $user = Auth::guard('admin')->user();
+
+        return $user instanceof Admin ? $user : null;
+    }
+
+    public static function can(string $ability): bool
+    {
+        return self::allows(self::current(), $ability);
+    }
+
+    public static function authorizeCurrent(string $ability): void
+    {
+        abort_unless(self::can($ability), 403, '无权限执行此操作');
+    }
+}

@@ -4,6 +4,7 @@ namespace App\Filament\Resources;
 
 use App\Filament\Resources\AuditLogResource\Pages;
 use App\Modules\Family\Models\AuditLog;
+use App\Support\AdminPermissions;
 use Filament\Forms\Components\DatePicker;
 use Filament\Infolists;
 use Filament\Infolists\Infolist;
@@ -29,12 +30,12 @@ class AuditLogResource extends Resource
 
     public static function canViewAny(): bool
     {
-        return true;
+        return AdminPermissions::can(AdminPermissions::VIEW_AUDIT_LOGS);
     }
 
     public static function canView(Model $record): bool
     {
-        return true;
+        return AdminPermissions::can(AdminPermissions::VIEW_AUDIT_LOGS);
     }
 
     public static function canCreate(): bool

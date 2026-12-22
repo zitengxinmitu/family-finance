@@ -10,6 +10,7 @@ use App\Modules\Ledger\Models\Account;
 use App\Modules\Ledger\Models\Category;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\TransactionService;
+use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use App\Support\Labels;
 use App\Support\Money;
@@ -44,12 +45,12 @@ class TransactionResource extends Resource
 
     public static function canViewAny(): bool
     {
-        return Auth::guard('admin')->user() instanceof Admin;
+        return AdminPermissions::can(AdminPermissions::VIEW_TRANSACTIONS);
     }
 
     public static function canView(Model $record): bool
     {
-        return Auth::guard('admin')->user() instanceof Admin;
+        return AdminPermissions::can(AdminPermissions::VIEW_TRANSACTIONS);
     }
 
     public static function canCreate(): bool
@@ -59,14 +60,14 @@ class TransactionResource extends Resource
 
     public static function canEdit(Model $record): bool
     {
-        return Auth::guard('admin')->user() instanceof Admin
+        return AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS)
             && $record instanceof Transaction
             && $record->type !== Transaction::TYPE_ADJUSTMENT;
     }
 
     public static function canDelete(Model $record): bool
     {
-        return Auth::guard('admin')->user() instanceof Admin
+        return AdminPermissions::can(AdminPermissions::MANAGE_TRANSACTIONS)
             && $record instanceof Transaction
             && $record->type !== Transaction::TYPE_ADJUSTMENT;
     }
@@ -428,7 +429,10 @@ class TransactionResource extends Resource
                 Tables\Actions\Action::make('exportCsv')
                     ->label('导出 CSV')
                     ->icon('heroicon-o-arrow-down-tray')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::EXPORT_TRANSACTIONS))
                     ->action(function (Tables\Contracts\HasTable $livewire) {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::EXPORT_TRANSACTIONS);
+
                         $query = $livewire->getTableQueryForExport()
                             ->with(['family', 'member', 'account', 'toAccount', 'category'])
                             ->orderBy('transactions.id');
@@ -467,6 +471,7 @@ class TransactionResource extends Resource
                     ->modalDescription('流水将被软删除并写入审计日志，确认继续？')
                     ->visible(fn (Transaction $record): bool => self::canDelete($record))
                     ->action(function (Transaction $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_TRANSACTIONS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 

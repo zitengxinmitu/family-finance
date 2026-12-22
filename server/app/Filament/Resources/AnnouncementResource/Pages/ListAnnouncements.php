@@ -13,7 +13,9 @@ class ListAnnouncements extends ListRecords
     protected function getHeaderActions(): array
     {
         return [
-            Actions\CreateAction::make()->label('新建公告'),
+            Actions\CreateAction::make()
+                ->label('新建公告')
+                ->visible(fn (): bool => AnnouncementResource::canCreate()),
         ];
     }
 }

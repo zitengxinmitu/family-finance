@@ -385,6 +385,7 @@ class AdminWebTest extends TestCase
     {
         [$owner, $member, $family] = $this->seedPlatform();
         $admin = $this->makeAdmin();
+        $this->actingAs($admin, 'admin');
 
         $this->assertFalse(FamilyResource::canCreate());
         $this->assertFalse(FamilyResource::canEdit($family));
@@ -398,7 +399,6 @@ class AdminWebTest extends TestCase
         $this->assertTrue(AnnouncementResource::canCreate());
         $this->assertTrue(AnnouncementResource::canViewAny());
 
-        $this->actingAs($admin, 'admin');
         $this->get('/admin/families/create')->assertNotFound();
         $this->get("/admin/families/{$family->id}/edit")->assertNotFound();
         $this->get('/admin/users/create')->assertNotFound();

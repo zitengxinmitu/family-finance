@@ -6,6 +6,7 @@ use App\Filament\Resources\TransactionResource;
 use App\Models\Admin;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\TransactionService;
+use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use App\Support\Money;
 use Filament\Notifications\Notification;
@@ -41,6 +42,7 @@ class EditTransaction extends EditRecord
 
     protected function handleRecordUpdate(Model $record, array $data): Model
     {
+        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_TRANSACTIONS);
         /** @var Transaction $record */
         $admin = Auth::guard('admin')->user();
         abort_unless($admin instanceof Admin, 403);

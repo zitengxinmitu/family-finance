@@ -6,6 +6,7 @@ use App\Filament\Resources\AnnouncementResource\Pages;
 use App\Models\Admin;
 use App\Modules\Family\Services\AuditLogService;
 use App\Modules\Notification\Models\Announcement;
+use App\Support\AdminPermissions;
 use App\Support\DateHelper;
 use App\Support\Labels;
 use Filament\Forms;
@@ -15,6 +16,7 @@ use Filament\Resources\Resource;
 use Filament\Tables;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Auth;
 
 class AnnouncementResource extends Resource
@@ -30,6 +32,41 @@ class AnnouncementResource extends Resource
     protected static ?string $pluralModelLabel = '公告';
 
     protected static ?int $navigationSort = 4;
+
+    public static function canViewAny(): bool
+    {
+        return AdminPermissions::can(AdminPermissions::VIEW_ANNOUNCEMENTS);
+    }
+
+    public static function canView(Model $record): bool
+    {
+        return AdminPermissions::can(AdminPermissions::VIEW_ANNOUNCEMENTS);
+    }
+
+    public static function canCreate(): bool
+    {
+        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+    }
+
+    public static function canEdit(Model $record): bool
+    {
+        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        return AdminPermissions::can(AdminPermissions::MANAGE_ANNOUNCEMENTS);
+    }
+
+    public static function canDeleteAny(): bool
+    {
+        return false;
+    }
+
+    public static function canReplicate(Model $record): bool
+    {
+        return false;
+    }
 
     public static function form(Form $form): Form
     {
@@ -124,16 +161,19 @@ class AnnouncementResource extends Resource
                     }),
             ])
             ->actions([
-                Tables\Actions\EditAction::make()->label('编辑'),
+                Tables\Actions\EditAction::make()
+                    ->label('编辑')
+                    ->visible(fn (Announcement $record): bool => self::canEdit($record)),
                 Tables\Actions\Action::make('publish')
                     ->label('发布')
                     ->icon('heroicon-o-check-circle')
                     ->color('success')
-                    ->visible(fn (Announcement $record): bool => $record->status !== Announcement::STATUS_PUBLISHED)
+                    ->visible(fn (Announcement $record): bool => self::canEdit($record) && $record->status !== Announcement::STATUS_PUBLISHED)
                     ->requiresConfirmation()
                     ->modalHeading('发布公告')
                     ->modalDescription('发布后门户与小程序将可见，确定发布吗？')
                     ->action(function (Announcement $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
                         $record->status = Announcement::STATUS_PUBLISHED;
                         $record->published_at = now();
                         $record->save();
@@ -151,11 +191,12 @@ class AnnouncementResource extends Resource
                     ->label('下架')
                     ->icon('heroicon-o-arrow-uturn-down')
                     ->color('warning')
-                    ->visible(fn (Announcement $record): bool => $record->status === Announcement::STATUS_PUBLISHED)
+                    ->visible(fn (Announcement $record): bool => self::canEdit($record) && $record->status === Announcement::STATUS_PUBLISHED)
                     ->requiresConfirmation()
                     ->modalHeading('下架公告')
                     ->modalDescription('下架后门户与小程序将不再展示，确定下架吗？')
                     ->action(function (Announcement $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
                         $record->status = Announcement::STATUS_DRAFT;
                         $record->published_at = null;
                         $record->save();
@@ -170,7 +211,9 @@ class AnnouncementResource extends Resource
                     }),
                 Tables\Actions\DeleteAction::make()
                     ->label('删除')
+                    ->visible(fn (Announcement $record): bool => self::canDelete($record))
                     ->using(function (Announcement $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::MANAGE_ANNOUNCEMENTS);
                         $announcementId = (int) $record->id;
                         $familyId = $record->family_id;
                         $snapshot = [

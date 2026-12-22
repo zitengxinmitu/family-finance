@@ -3,16 +3,21 @@
 namespace App\Providers;
 
 use App\Console\Commands\CreateAdminCommand;
+use App\Models\Admin;
+use App\Modules\Admin\Services\AdminLoginLogService;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Policies\FamilyPolicy;
 use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Policies\TransactionPolicy;
 use App\Support\FamilyAccess;
+use Filament\Facades\Filament;
+use Illuminate\Auth\Events\Login;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
@@ -36,6 +41,21 @@ class AppServiceProvider extends ServiceProvider
 
         Gate::policy(Family::class, FamilyPolicy::class);
         Gate::policy(Transaction::class, TransactionPolicy::class);
+
+        Event::listen(Login::class, function (Login $event): void {
+            if ($event->guard !== 'admin' || ! ($event->user instanceof Admin)) {
+                return;
+            }
+
+            $admin = $event->user;
+            $panel = Filament::getPanel('admin');
+
+            if (! $admin->canAccessPanel($panel)) {
+                return;
+            }
+
+            AdminLoginLogService::recordLogin($admin, request());
+        });
 
         RateLimiter::for('portal-login', function (Request $request) {
             return Limit::perMinute(5)->by(Str::lower((string) $request->input('email')).'|'.$request->ip());

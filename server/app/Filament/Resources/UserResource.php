@@ -6,6 +6,7 @@ use App\Filament\Resources\UserResource\Pages;
 use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Auth\Services\UserAdminService;
+use App\Support\AdminPermissions;
 use App\Support\BusinessException;
 use Filament\Forms;
 use Filament\Infolists;
@@ -34,12 +35,12 @@ class UserResource extends Resource
 
     public static function canViewAny(): bool
     {
-        return true;
+        return AdminPermissions::can(AdminPermissions::VIEW_USERS);
     }
 
     public static function canView(Model $record): bool
     {
-        return true;
+        return AdminPermissions::can(AdminPermissions::VIEW_USERS);
     }
 
     public static function canCreate(): bool
@@ -98,8 +99,9 @@ class UserResource extends Resource
                     ->requiresConfirmation()
                     ->modalHeading('停用用户账号')
                     ->modalDescription('停用后该用户将无法登录门户和接口，已登录会话与全部令牌将失效。确认停用？')
-                    ->visible(fn (User $record): bool => $record->disabled_at === null)
+                    ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at === null)
                     ->action(function (User $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 
@@ -113,8 +115,9 @@ class UserResource extends Resource
                     ->requiresConfirmation()
                     ->modalHeading('恢复用户账号')
                     ->modalDescription('恢复后该用户可重新登录门户和接口。确认恢复？')
-                    ->visible(fn (User $record): bool => $record->disabled_at !== null)
+                    ->visible(fn (User $record): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS) && $record->disabled_at !== null)
                     ->action(function (User $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 
@@ -124,6 +127,7 @@ class UserResource extends Resource
                 Tables\Actions\Action::make('resetPassword')
                     ->label('重置密码')
                     ->icon('heroicon-o-key')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
                     ->form([
                         Forms\Components\TextInput::make('password')
                             ->label('新密码')
@@ -147,6 +151,7 @@ class UserResource extends Resource
                     ->modalHeading('重置用户密码')
                     ->modalDescription('重置后将撤销该用户的全部登录令牌，请将新密码安全告知用户。')
                     ->action(function (User $record, array $data): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 
@@ -168,10 +173,12 @@ class UserResource extends Resource
                     ->label('解绑微信')
                     ->icon('heroicon-o-chat-bubble-left-ellipsis')
                     ->color('warning')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
                     ->requiresConfirmation()
                     ->modalHeading('解绑微信')
                     ->modalDescription('解绑后该用户可能无法登录，确认继续？')
                     ->action(function (User $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 
@@ -186,10 +193,12 @@ class UserResource extends Resource
                     ->label('强制下线')
                     ->icon('heroicon-o-power')
                     ->color('danger')
+                    ->visible(fn (): bool => AdminPermissions::can(AdminPermissions::DISPOSE_USERS))
                     ->requiresConfirmation()
                     ->modalHeading('强制下线')
                     ->modalDescription('将删除该用户所有 API 令牌，确认继续？')
                     ->action(function (User $record): void {
+                        AdminPermissions::authorizeCurrent(AdminPermissions::DISPOSE_USERS);
                         $admin = Auth::guard('admin')->user();
                         abort_unless($admin instanceof Admin, 403);
 
