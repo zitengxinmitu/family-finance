@@ -1,0 +1,585 @@
+diff --git a/docs/family-finance-openapi.yaml b/docs/family-finance-openapi.yaml
+index 3ddad1d..109726c 100644
+--- a/docs/family-finance-openapi.yaml
++++ b/docs/family-finance-openapi.yaml
+@@ -1828,7 +1828,7 @@ paths:
+                     family_id: null
+                     family_name: null
+                     title: 系统升级公告
+-                    content: 本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账。
++                    content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账。</p>'
+                     status: published
+                     published_at: '2026-12-20T09:00:00+08:00'
+                     created_at: '2026-12-19T18:00:00+08:00'
+@@ -1837,7 +1837,7 @@ paths:
+                     family_id: 21
+                     family_name: 张家账本
+                     title: 12 月家庭预算提醒
+-                    content: 本月餐饮预算已使用 80%，请合理规划开支。
++                    content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划开支。</p>'
+                     status: published
+                     published_at: '2026-12-21T10:00:00+08:00'
+                     created_at: '2026-12-21T09:50:00+08:00'
+@@ -1890,7 +1890,7 @@ paths:
+                   family_id: null
+                   family_name: null
+                   title: 系统升级公告
+-                  content: 本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账。
++                  content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账。</p>'
+                   status: published
+                   published_at: '2026-12-20T09:00:00+08:00'
+                   created_at: '2026-12-19T18:00:00+08:00'
+@@ -3646,7 +3646,8 @@ components:
+           example: 系统升级公告
+         content:
+           type: string
+-          example: 本周六凌晨 02:00-04:00 进行系统维护。
++          description: 公告正文（富文本 HTML，服务端输出前已清洗，仅保留安全标签与 http/https/mailto 链接）
++          example: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护。</p>'
+         status:
+           type: string
+           enum: [draft, published]
+diff --git a/miniprogram/mock/data.js b/miniprogram/mock/data.js
+index 5b11fb3..4bcdf96 100644
+--- a/miniprogram/mock/data.js
++++ b/miniprogram/mock/data.js
+@@ -211,7 +211,7 @@ function buildDb () {
+         id: 'ann_1',
+         family_id: null,
+         title: '系统升级公告',
+-        content: '本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账，请提前做好安排。\n\n维护完成后数据不会受影响，感谢理解与支持。',
++        content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账，请提前做好安排。</p><p>维护完成后数据不会受影响，感谢理解与支持。</p>',
+         status: 'published',
+         published_at: day4 + ' 09:00:00',
+         created_at: day4 + ' 08:00:00',
+@@ -221,7 +221,7 @@ function buildDb () {
+         id: 'ann_2',
+         family_id: 'fam_home',
+         title: '12 月家庭预算提醒',
+-        content: '本月餐饮预算已使用 80%，请合理规划接下来的家庭开支。\n\n如需要调整预算，可在「预算」页面修改。',
++        content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划接下来的家庭开支。</p><p>如需要调整预算，可在「预算」页面修改。</p>',
+         status: 'published',
+         published_at: day3 + ' 10:00:00',
+         created_at: day3 + ' 09:50:00',
+@@ -231,7 +231,7 @@ function buildDb () {
+         id: 'ann_3',
+         family_id: null,
+         title: '年终对账提醒',
+-        content: '临近年底，建议核对各账户余额与年度流水，及时完成对账调整。',
++        content: '<p>临近年底，建议核对各账户余额与年度流水，及时完成对账调整。</p>',
+         status: 'published',
+         published_at: day1 + ' 08:30:00',
+         created_at: day1 + ' 08:00:00',
+@@ -241,7 +241,7 @@ function buildDb () {
+         id: 'ann_4',
+         family_id: 'fam_parents',
+         title: '爸妈家专属公告',
+-        content: '这是仅「爸妈的家」成员可见的示例公告。',
++        content: '<p>这是仅「爸妈的家」成员可见的示例公告。</p>',
+         status: 'published',
+         published_at: day1 + ' 09:00:00',
+         created_at: day1 + ' 08:40:00',
+diff --git a/miniprogram/pages/announcement/detail.wxml b/miniprogram/pages/announcement/detail.wxml
+index 312032a..9a6a7ea 100644
+--- a/miniprogram/pages/announcement/detail.wxml
++++ b/miniprogram/pages/announcement/detail.wxml
+@@ -15,7 +15,7 @@
+         <text class="muted">{{announcement.dateText}}</text>
+       </view>
+       <view class="detail__divider"></view>
+-      <text class="detail__content">{{announcement.content}}</text>
++      <rich-text class="detail__content" nodes="{{announcement.content}}"></rich-text>
+     </view>
+   </view>
+ </view>
+diff --git a/miniprogram/pages/announcement/detail.wxss b/miniprogram/pages/announcement/detail.wxss
+index 51b7310..5868247 100644
+--- a/miniprogram/pages/announcement/detail.wxss
++++ b/miniprogram/pages/announcement/detail.wxss
+@@ -32,7 +32,6 @@
+   font-size: 29rpx;
+   line-height: 1.8;
+   color: #1F2329;
+-  white-space: pre-wrap;
+   word-break: break-word;
+ }
+ 
+diff --git a/server/app/Filament/Resources/AnnouncementResource.php b/server/app/Filament/Resources/AnnouncementResource.php
+index 3436afc..6ba3a2d 100644
+--- a/server/app/Filament/Resources/AnnouncementResource.php
++++ b/server/app/Filament/Resources/AnnouncementResource.php
+@@ -58,10 +58,9 @@ public static function form(Form $form): Form
+                         ->validationMessages([
+                             'exists' => '所选家庭不存在',
+                         ]),
+-                    Forms\Components\Textarea::make('content')
++                    Forms\Components\RichEditor::make('content')
+                         ->label('公告内容')
+                         ->required()
+-                        ->rows(10)
+                         ->placeholder('请输入公告正文')
+                         ->validationMessages([
+                             'required' => '请输入公告内容',
+diff --git a/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php b/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
+index 6d6657a..ce2a16f 100644
+--- a/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
++++ b/server/app/Filament/Resources/AnnouncementResource/Pages/CreateAnnouncement.php
+@@ -4,6 +4,7 @@
+ 
+ use App\Filament\Resources\AnnouncementResource;
+ use App\Modules\Notification\Models\Announcement;
++use App\Support\DateHelper;
+ use Filament\Resources\Pages\CreateRecord;
+ use Illuminate\Support\Facades\Auth;
+ 
+@@ -14,8 +15,8 @@ class CreateAnnouncement extends CreateRecord
+     protected function mutateFormDataBeforeCreate(array $data): array
+     {
+         $data['admin_id'] = (int) Auth::guard('admin')->id();
+-        $data['status'] = Announcement::STATUS_DRAFT;
+-        $data['published_at'] = null;
++        $data['status'] = Announcement::STATUS_PUBLISHED;
++        $data['published_at'] = now();
+ 
+         return $data;
+     }
+@@ -29,6 +30,7 @@ protected function afterCreate(): void
+             'title' => $record->title,
+             'family_id' => $record->family_id,
+             'status' => $record->status,
++            'published_at' => DateHelper::iso($record->published_at),
+         ]);
+     }
+ 
+diff --git a/server/app/Modules/Notification/Services/AnnouncementService.php b/server/app/Modules/Notification/Services/AnnouncementService.php
+index 2fc583e..5a4db77 100644
+--- a/server/app/Modules/Notification/Services/AnnouncementService.php
++++ b/server/app/Modules/Notification/Services/AnnouncementService.php
+@@ -9,9 +9,14 @@
+ use App\Support\FamilyAccess;
+ use Illuminate\Database\Eloquent\Builder;
+ use Illuminate\Database\Eloquent\Collection;
++use Illuminate\Support\Str;
++use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
++use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
+ 
+ class AnnouncementService
+ {
++    private static ?HtmlSanitizer $sanitizer = null;
++
+     public static function publishedVisibleToFamily(int $familyId): Builder
+     {
+         return Announcement::query()
+@@ -100,6 +105,55 @@ public static function isVisibleToUser(Announcement $announcement, User $user):
+         return FamilyAccess::isMember((int) $user->id, (int) $announcement->family_id);
+     }
+ 
++    /**
++     * 清洗富文本 HTML，仅保留安全标签、链接协议与属性，防止门户/接口 XSS。
++     */
++    public static function sanitizeHtml(?string $content): string
++    {
++        if ($content === null || trim($content) === '') {
++            return '';
++        }
++
++        return self::sanitizer()->sanitize($content);
++    }
++
++    /**
++     * 提取纯文本摘要，用于门户列表/看板等不适合直接渲染 HTML 的场景。
++     */
++    public static function plainText(?string $content): string
++    {
++        if ($content === null || trim($content) === '') {
++            return '';
++        }
++
++        $text = preg_replace('/<(br\s*\/?|\/p|\/div|\/li|\/h[1-6]|\/blockquote)>/i', "\n", $content) ?? $content;
++        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
++        $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
++        $text = preg_replace('/\s*\n\s*/u', "\n", $text) ?? $text;
++
++        return trim($text);
++    }
++
++    public static function excerpt(?string $content, int $limit = 90): string
++    {
++        return Str::limit(self::plainText($content), $limit);
++    }
++
++    private static function sanitizer(): HtmlSanitizer
++    {
++        if (self::$sanitizer === null) {
++            $config = (new HtmlSanitizerConfig())
++                ->allowSafeElements()
++                ->allowLinkSchemes(['http', 'https', 'mailto'])
++                ->allowRelativeLinks()
++                ->forceAttribute('a', 'rel', 'noopener noreferrer nofollow');
++
++            self::$sanitizer = new HtmlSanitizer($config);
++        }
++
++        return self::$sanitizer;
++    }
++
+     public static function present(Announcement $announcement): array
+     {
+         $announcement->loadMissing('family');
+@@ -109,7 +163,7 @@ public static function present(Announcement $announcement): array
+             'family_id' => $announcement->family_id !== null ? (int) $announcement->family_id : null,
+             'family_name' => $announcement->family?->name,
+             'title' => $announcement->title,
+-            'content' => $announcement->content,
++            'content' => self::sanitizeHtml($announcement->content),
+             'status' => $announcement->status,
+             'published_at' => DateHelper::iso($announcement->published_at),
+             'created_at' => DateHelper::iso($announcement->created_at),
+diff --git a/server/public/css/app.css b/server/public/css/app.css
+index b4cd8af..6b1b9b6 100644
+--- a/server/public/css/app.css
++++ b/server/public/css/app.css
+@@ -900,8 +900,80 @@ .announcement-item-date {
+ }
+ 
+ .announcement-content {
+-    white-space: pre-wrap;
+     line-height: 1.8;
+     color: var(--text);
+     font-size: 14px;
++    word-break: break-word;
++}
++
++.announcement-content > :first-child {
++    margin-top: 0;
++}
++
++.announcement-content > :last-child {
++    margin-bottom: 0;
++}
++
++.announcement-content p {
++    margin: 0 0 12px;
++}
++
++.announcement-content h2,
++.announcement-content h3 {
++    margin: 18px 0 10px;
++    line-height: 1.4;
++    color: var(--ink-dark);
++}
++
++.announcement-content h2 {
++    font-size: 18px;
++}
++
++.announcement-content h3 {
++    font-size: 16px;
++}
++
++.announcement-content ul,
++.announcement-content ol {
++    margin: 0 0 12px;
++    padding-left: 22px;
++}
++
++.announcement-content li + li {
++    margin-top: 4px;
++}
++
++.announcement-content blockquote {
++    margin: 0 0 12px;
++    padding: 8px 12px;
++    border-left: 3px solid var(--primary);
++    background: var(--primary-soft, #f1f7f3);
++    color: var(--text);
++}
++
++.announcement-content a {
++    color: var(--primary);
++    text-decoration: underline;
++}
++
++.announcement-content pre {
++    margin: 0 0 12px;
++    padding: 12px;
++    border-radius: 8px;
++    background: #f5f7f6;
++    overflow-x: auto;
++    white-space: pre-wrap;
++}
++
++.announcement-content code {
++    padding: 1px 4px;
++    border-radius: 4px;
++    background: #f5f7f6;
++    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
++    font-size: 13px;
++}
++
++.announcement-content pre code {
++    padding: 0;
++    background: transparent;
+ }
+diff --git a/server/resources/views/portal/announcements/index.blade.php b/server/resources/views/portal/announcements/index.blade.php
+index a393aab..15b5715 100644
+--- a/server/resources/views/portal/announcements/index.blade.php
++++ b/server/resources/views/portal/announcements/index.blade.php
+@@ -26,7 +26,7 @@
+                                 {{ $announcement->family_id === null ? '全员' : ($announcement->family?->name ?? '家庭公告') }}
+                             </span>
+                         </div>
+-                        <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 90) }}</div>
++                        <div class="muted small">{{ \App\Modules\Notification\Services\AnnouncementService::excerpt($announcement->content, 90) }}</div>
+                     </div>
+                     <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
+                 </a>
+diff --git a/server/resources/views/portal/announcements/show.blade.php b/server/resources/views/portal/announcements/show.blade.php
+index 66ec7fc..7fb8397 100644
+--- a/server/resources/views/portal/announcements/show.blade.php
++++ b/server/resources/views/portal/announcements/show.blade.php
+@@ -17,6 +17,6 @@
+ </div>
+ 
+ <div class="card">
+-    <div class="announcement-content">{{ $announcement->content }}</div>
++    <div class="announcement-content">{!! \App\Modules\Notification\Services\AnnouncementService::sanitizeHtml($announcement->content) !!}</div>
+ </div>
+ @endsection
+diff --git a/server/resources/views/portal/dashboard.blade.php b/server/resources/views/portal/dashboard.blade.php
+index 1a33585..162acc4 100644
+--- a/server/resources/views/portal/dashboard.blade.php
++++ b/server/resources/views/portal/dashboard.blade.php
+@@ -27,7 +27,7 @@
+                                 <strong>{{ $announcement->title }}</strong>
+                                 <span class="tag tag-strong">全员</span>
+                             </div>
+-                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
++                            <div class="muted small">{{ \App\Modules\Notification\Services\AnnouncementService::excerpt($announcement->content, 70) }}</div>
+                         </div>
+                         <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
+                     </a>
+@@ -125,7 +125,7 @@
+                                     {{ $announcement->family_id === null ? '全员' : ($announcement->family?->name ?? '家庭公告') }}
+                                 </span>
+                             </div>
+-                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
++                            <div class="muted small">{{ \App\Modules\Notification\Services\AnnouncementService::excerpt($announcement->content, 70) }}</div>
+                         </div>
+                         <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
+                     </a>
+diff --git a/server/tests/Feature/AnnouncementTest.php b/server/tests/Feature/AnnouncementTest.php
+index 520dbe6..abb333a 100644
+--- a/server/tests/Feature/AnnouncementTest.php
++++ b/server/tests/Feature/AnnouncementTest.php
+@@ -8,7 +8,9 @@
+ use App\Models\Admin;
+ use App\Models\User;
+ use App\Modules\Notification\Models\Announcement;
++use App\Modules\Notification\Services\AnnouncementService;
+ use Filament\Facades\Filament;
++use Filament\Forms\Components\RichEditor;
+ use Illuminate\Foundation\Testing\RefreshDatabase;
+ use Laravel\Sanctum\Sanctum;
+ use Livewire\Livewire;
+@@ -87,6 +89,9 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+ 
+         $this->actingAs($admin, 'admin');
+ 
++        Livewire::test(CreateAnnouncement::class)
++            ->assertFormFieldExists('content', fn ($field): bool => $field instanceof RichEditor && $field->isRequired());
++
+         Livewire::test(CreateAnnouncement::class)
+             ->fillForm([
+                 'title' => '',
+@@ -100,10 +105,12 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+                 'family_id' => '所选家庭不存在',
+             ]);
+ 
++        $richContent = '<p>本周六凌晨 <strong>02:00-04:00</strong> 维护。</p><p>请提前安排。</p>';
++
+         Livewire::test(CreateAnnouncement::class)
+             ->fillForm([
+                 'title' => '系统升级公告',
+-                'content' => "本周六凌晨维护。\n请提前安排。",
++                'content' => $richContent,
+                 'family_id' => $family->id,
+             ])
+             ->call('create')
+@@ -112,8 +119,10 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+         $announcement = Announcement::query()->firstOrFail();
+         $this->assertSame('系统升级公告', $announcement->title);
+         $this->assertSame($family->id, $announcement->family_id);
+-        $this->assertSame(Announcement::STATUS_DRAFT, $announcement->status);
+-        $this->assertNull($announcement->published_at);
++        $this->assertSame($richContent, $announcement->content);
++        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
++        $this->assertNotNull($announcement->published_at);
++        $this->assertTrue($announcement->published_at->between(now()->subMinute(), now()->addMinute()));
+         $this->assertSame($admin->id, $announcement->admin_id);
+ 
+         $this->assertDatabaseHas('audit_logs', [
+@@ -125,10 +134,12 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+             'target_id' => $announcement->id,
+         ]);
+ 
++        $updatedContent = '<p>更新后的<em>公告</em>内容</p>';
++
+         Livewire::test(EditAnnouncement::class, ['record' => $announcement->getRouteKey()])
+             ->fillForm([
+                 'title' => '系统升级公告（更新）',
+-                'content' => '更新后的公告内容',
++                'content' => $updatedContent,
+                 'family_id' => null,
+             ])
+             ->call('save')
+@@ -136,7 +147,7 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+ 
+         $announcement->refresh();
+         $this->assertSame('系统升级公告（更新）', $announcement->title);
+-        $this->assertSame('更新后的公告内容', $announcement->content);
++        $this->assertSame($updatedContent, $announcement->content);
+         $this->assertNull($announcement->family_id);
+ 
+         $this->assertDatabaseHas('audit_logs', [
+@@ -146,30 +157,30 @@ public function test_admin_can_create_update_publish_unpublish_and_delete_announ
+         ]);
+ 
+         Livewire::test(ListAnnouncements::class)
+-            ->callTableAction('publish', $announcement)
++            ->callTableAction('unpublish', $announcement)
+             ->assertHasNoTableActionErrors();
+ 
+         $announcement->refresh();
+-        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
+-        $this->assertNotNull($announcement->published_at);
++        $this->assertSame(Announcement::STATUS_DRAFT, $announcement->status);
++        $this->assertNull($announcement->published_at);
+ 
+         $this->assertDatabaseHas('audit_logs', [
+             'admin_id' => $admin->id,
+-            'action' => 'announcement.publish',
++            'action' => 'announcement.unpublish',
+             'target_id' => $announcement->id,
+         ]);
+ 
+         Livewire::test(ListAnnouncements::class)
+-            ->callTableAction('unpublish', $announcement)
++            ->callTableAction('publish', $announcement)
+             ->assertHasNoTableActionErrors();
+ 
+         $announcement->refresh();
+-        $this->assertSame(Announcement::STATUS_DRAFT, $announcement->status);
+-        $this->assertNull($announcement->published_at);
++        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
++        $this->assertNotNull($announcement->published_at);
+ 
+         $this->assertDatabaseHas('audit_logs', [
+             'admin_id' => $admin->id,
+-            'action' => 'announcement.unpublish',
++            'action' => 'announcement.publish',
+             'target_id' => $announcement->id,
+         ]);
+ 
+@@ -497,4 +508,101 @@ public function test_published_scope_only_returns_due_published_announcements():
+         $this->assertNotContains($future->id, $ids);
+         $this->assertNotContains($publishedNoTime->id, $ids);
+     }
++
++    public function test_rich_text_content_is_sanitized_on_portal_and_api_rendering(): void
++    {
++        $admin = $this->makeAdmin();
++        $owner = $this->makeUserWithEmail('富文本用户', 'richtext@example.com');
++        $family = $this->createFamilyAs($owner, '富文本家庭');
++
++        $rawContent = '<p>维护<strong>通知</strong></p>'
++            .'<p><a href="https://example.com/help" onclick="alert(1)">查看详情</a></p>'
++            .'<p><a href="javascript:alert(2)">恶意链接</a></p>'
++            .'<script>alert("xss")</script>'
++            .'<img src="x" onerror="alert(3)">';
++
++        $announcement = $this->makeAnnouncement($admin, [
++            'title' => '富文本公告',
++            'content' => $rawContent,
++            'status' => Announcement::STATUS_PUBLISHED,
++            'published_at' => now()->subMinute(),
++        ]);
++
++        $sanitized = AnnouncementService::sanitizeHtml($rawContent);
++        $this->assertStringContainsString('<p>维护<strong>通知</strong></p>', $sanitized);
++        $this->assertStringContainsString('href="https://example.com/help"', $sanitized);
++        $this->assertStringContainsString('rel="noopener noreferrer nofollow"', $sanitized);
++        $this->assertStringNotContainsString('<script', $sanitized);
++        $this->assertStringNotContainsString('onclick', $sanitized);
++        $this->assertStringNotContainsString('onerror', $sanitized);
++        $this->assertStringNotContainsString('javascript:', $sanitized);
++
++        // 门户列表与看板仅展示纯文本摘要，不输出 HTML 标签
++        $this->actingAs($owner, 'web')
++            ->get('/portal/announcements')
++            ->assertOk()
++            ->assertSee('富文本公告')
++            ->assertSee('维护通知')
++            ->assertDontSee('<strong>通知</strong>', false)
++            ->assertDontSee('&lt;strong&gt;', false)
++            ->assertDontSee('&lt;p&gt;', false)
++            ->assertDontSee('<script', false);
++
++        $this->actingAs($owner, 'web')
++            ->get("/portal/families/{$family->id}")
++            ->assertOk()
++            ->assertSee('维护通知')
++            ->assertDontSee('<strong>通知</strong>', false)
++            ->assertDontSee('&lt;p&gt;', false)
++            ->assertDontSee('<script', false);
++
++        // 门户详情渲染清洗后的安全 HTML
++        $this->actingAs($owner, 'web')
++            ->get("/portal/announcements/{$announcement->id}")
++            ->assertOk()
++            ->assertSee('<p>维护<strong>通知</strong></p>', false)
++            ->assertSee('href="https://example.com/help"', false)
++            ->assertSee('rel="noopener noreferrer nofollow"', false)
++            ->assertDontSee('<script', false)
++            ->assertDontSee('onclick', false)
++            ->assertDontSee('onerror', false)
++            ->assertDontSee('javascript:', false);
++
++        Sanctum::actingAs($owner);
++
++        $listContent = $this->getJson("/api/v1/announcements?family_id={$family->id}")
++            ->assertOk()
++            ->assertJsonPath('code', 0)
++            ->assertJsonPath('data.0.title', '富文本公告')
++            ->json('data.0.content');
++
++        $this->assertSame($sanitized, $listContent);
++
++        $detailResponse = $this->getJson("/api/v1/announcements/{$announcement->id}?family_id={$family->id}")
++            ->assertOk()
++            ->assertJsonPath('data.content', $sanitized);
++
++        $detailContent = $detailResponse->json('data.content');
++        $this->assertStringContainsString('<strong>通知</strong>', $detailContent);
++        $this->assertStringNotContainsString('<script', $detailContent);
++        $this->assertStringNotContainsString('onclick', $detailContent);
++        $this->assertStringNotContainsString('onerror', $detailContent);
++    }
++
++    public function test_announcement_service_extracts_plain_text_and_excerpt(): void
++    {
++        $html = '<p>第一段 <strong>加粗</strong> &amp; 说明</p><p>第二段<br>换行</p>';
++
++        $this->assertSame("第一段 加粗 & 说明\n第二段\n换行", AnnouncementService::plainText($html));
++        $this->assertSame('', AnnouncementService::plainText(null));
++        $this->assertSame('', AnnouncementService::plainText('   '));
++        $this->assertSame('', AnnouncementService::excerpt(''));
++
++        $this->assertSame("第一段 加粗 & 说明\n第二段\n换行", AnnouncementService::excerpt($html, 100));
++
++        $shortExcerpt = AnnouncementService::excerpt($html, 10);
++        $this->assertStringNotContainsString('<', $shortExcerpt);
++        $this->assertStringStartsWith('第一段', $shortExcerpt);
++        $this->assertStringEndsWith('...', $shortExcerpt);
++    }
+ }
