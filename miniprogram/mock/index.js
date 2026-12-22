@@ -21,7 +21,7 @@ function save () {
 function getDb () {
   if (db) return db
   const cached = wx.getStorageSync(DB_KEY)
-  if (cached && cached.version === 1 && cached.transactions) {
+  if (cached && cached.version === 1 && cached.transactions && cached.announcements) {
     db = cached
   } else {
     db = buildDb()
@@ -262,6 +262,36 @@ function nowStamp () {
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
 }
 
+function familyNameMap () {
+  const map = {}
+  getDb().families.forEach(function (f) { map[f.id] = f.name })
+  return map
+}
+
+function presentAnnouncement (item) {
+  const names = familyNameMap()
+  return Object.assign({}, item, {
+    family_name: item.family_id ? (names[item.family_id] || '') : null
+  })
+}
+
+function visibleAnnouncements (familyId) {
+  const targetFamily = familyId || currentFamily().id
+  const now = nowStamp()
+  return getDb().announcements
+    .filter(function (item) {
+      return item.status === 'published' && item.published_at && String(item.published_at) <= now
+    })
+    .filter(function (item) {
+      return !item.family_id || item.family_id === targetFamily
+    })
+    .slice()
+    .sort(function (a, b) {
+      if (a.published_at === b.published_at) return String(b.id) < String(a.id) ? -1 : 1
+      return a.published_at < b.published_at ? 1 : -1
+    })
+}
+
 function validatePayload (payload) {
   const amount = Number(payload.amount)
   if (!amount || amount <= 0) return '请输入有效金额'
@@ -453,6 +483,24 @@ const routes = [
       data.budgets[month] = budget
       save()
       return buildBudgetPayload(month)
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/announcements$/,
+    handler: function (m, query) {
+      const list = visibleAnnouncements(query.family_id).map(presentAnnouncement)
+      return { list: list }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/announcements\/([^/]+)$/,
+    handler: function (m, query) {
+      const list = visibleAnnouncements(query.family_id)
+      const found = list.filter(function (item) { return String(item.id) === String(m[1]) })[0]
+      if (!found) throw new Error('公告不存在或已下架')
+      return { announcement: presentAnnouncement(found) }
     }
   },
   {

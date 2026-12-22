@@ -161,6 +161,13 @@ function buildDb () {
   const now = new Date()
   const current = monthKey(now)
   const transactions = buildTransactions('fam_home', MEMBERS)
+  function pastDay (days) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)
+    return dateStr(d)
+  }
+  const day1 = pastDay(1)
+  const day3 = pastDay(3)
+  const day4 = pastDay(4)
   return {
     version: 1,
     user: {
@@ -198,7 +205,59 @@ function buildDb () {
         total: 12000,
         items: BUDGET_ITEMS.slice()
       }
-    }
+    },
+    announcements: [
+      {
+        id: 'ann_1',
+        family_id: null,
+        title: '系统升级公告',
+        content: '本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账，请提前做好安排。\n\n维护完成后数据不会受影响，感谢理解与支持。',
+        status: 'published',
+        published_at: day4 + ' 09:00:00',
+        created_at: day4 + ' 08:00:00',
+        updated_at: day4 + ' 09:00:00'
+      },
+      {
+        id: 'ann_2',
+        family_id: 'fam_home',
+        title: '12 月家庭预算提醒',
+        content: '本月餐饮预算已使用 80%，请合理规划接下来的家庭开支。\n\n如需要调整预算，可在「预算」页面修改。',
+        status: 'published',
+        published_at: day3 + ' 10:00:00',
+        created_at: day3 + ' 09:50:00',
+        updated_at: day3 + ' 10:00:00'
+      },
+      {
+        id: 'ann_3',
+        family_id: null,
+        title: '年终对账提醒',
+        content: '临近年底，建议核对各账户余额与年度流水，及时完成对账调整。',
+        status: 'published',
+        published_at: day1 + ' 08:30:00',
+        created_at: day1 + ' 08:00:00',
+        updated_at: day1 + ' 08:30:00'
+      },
+      {
+        id: 'ann_4',
+        family_id: 'fam_parents',
+        title: '爸妈家专属公告',
+        content: '这是仅「爸妈的家」成员可见的示例公告。',
+        status: 'published',
+        published_at: day1 + ' 09:00:00',
+        created_at: day1 + ' 08:40:00',
+        updated_at: day1 + ' 09:00:00'
+      },
+      {
+        id: 'ann_5',
+        family_id: null,
+        title: '草稿公告（不展示）',
+        content: '草稿状态公告不应在小程序展示。',
+        status: 'draft',
+        published_at: null,
+        created_at: day1 + ' 09:10:00',
+        updated_at: day1 + ' 09:10:00'
+      }
+    ]
   }
 }
 

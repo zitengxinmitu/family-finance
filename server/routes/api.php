@@ -10,6 +10,7 @@ use App\Modules\Ledger\Http\Controllers\CategoryController;
 use App\Modules\Ledger\Http\Controllers\ReconciliationController;
 use App\Modules\Ledger\Http\Controllers\TransactionController;
 use App\Modules\Ledger\Http\Controllers\UploadController;
+use App\Modules\Notification\Http\Controllers\AnnouncementController;
 use App\Modules\Report\Http\Controllers\ReportController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
@@ -75,5 +76,9 @@ Route::prefix('v1')->group(function () {
         // 上传与附件下载
         Route::post('/uploads', [UploadController::class, 'store'])->middleware('throttle:30,1');
         Route::get('/families/{family}/files/{file}', [UploadController::class, 'download']);
+
+        // 系统公告
+        Route::get('/announcements', [AnnouncementController::class, 'index']);
+        Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
     });
 });

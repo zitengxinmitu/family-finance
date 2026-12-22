@@ -10,7 +10,7 @@
             <strong style="color: var(--ink);">家族财务 · 平台运营端</strong>
         </div>
         <h1 class="auth-title">运营端登录</h1>
-        <p class="auth-sub">仅限平台运营管理员使用，只读查看用户、家庭与审计日志。</p>
+        <p class="auth-sub">仅限平台运营管理员使用，只读查看用户、家庭与审计日志，并可维护系统公告。</p>
 
         @include('partials.flash')
 

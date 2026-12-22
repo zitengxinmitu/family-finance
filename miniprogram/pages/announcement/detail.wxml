@@ -1,0 +1,21 @@
+<view class="page announcement-detail">
+  <view class="container">
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+
+    <view class="card empty-card" wx:elif="{{error}}">
+      <text class="empty-card__mark">!</text>
+      <text class="empty-card__text">{{error}}</text>
+      <text class="empty-card__hint">该公告可能已下架，或不属于你当前所在家庭。</text>
+    </view>
+
+    <view class="card detail" wx:elif="{{announcement}}">
+      <text class="detail__title">{{announcement.title}}</text>
+      <view class="detail__meta">
+        <text class="tag">{{announcement.scopeText}}</text>
+        <text class="muted">{{announcement.dateText}}</text>
+      </view>
+      <view class="detail__divider"></view>
+      <text class="detail__content">{{announcement.content}}</text>
+    </view>
+  </view>
+</view>

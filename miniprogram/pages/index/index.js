@@ -20,6 +20,7 @@ Page({
     budgetTip: '',
     categoryBudgets: [],
     recent: [],
+    announcements: [],
     loading: true,
     sheetVisible: false,
     editingTransaction: null
@@ -83,27 +84,41 @@ Page({
         const family = (me && me.family) || {}
         const user = (me && me.user) || {}
         const over = total.status === 'over'
+        const familyId = (family && family.id) ||
+          (me && me.families && me.families[0] && me.families[0].id) || ''
+        const announcementsTask = request('/announcements', { data: { family_id: familyId } })
+          .catch(function () { return { list: [] } })
 
-        this.setData({
-          familyName: family.name || '我的家庭',
-          userInitial: user.initial || '我',
-          userColor: user.color || '#0E7490',
-          balance: report.balance || 0,
-          balanceText: money(report.balance),
-          incomeText: money(report.income),
-          expenseText: money(report.expense),
-          budgetLoaded: true,
-          budgetPercent: total.percent || 0,
-          budgetUsedText: money(total.used),
-          budgetTotalText: money(total.amount),
-          budgetBarWidth: Math.min(100, total.percent || 0),
-          budgetStatus: total.status || 'normal',
-          budgetTip: over
-            ? '已超支 ¥' + money(Math.abs(total.remaining || 0))
-            : '还剩 ¥' + money(total.remaining || 0) + ' 可用',
-          categoryBudgets: items,
-          recent: recent,
-          loading: false
+        return announcementsTask.then((annRes) => {
+          const rawList = Array.isArray(annRes) ? annRes : ((annRes && annRes.list) || [])
+          const announcements = rawList.slice(0, 3).map(function (item) {
+            return Object.assign({}, item, {
+              dateText: String(item.published_at || item.created_at || '').slice(0, 10)
+            })
+          })
+
+          this.setData({
+            familyName: family.name || '我的家庭',
+            userInitial: user.initial || '我',
+            userColor: user.color || '#0E7490',
+            balance: report.balance || 0,
+            balanceText: money(report.balance),
+            incomeText: money(report.income),
+            expenseText: money(report.expense),
+            budgetLoaded: true,
+            budgetPercent: total.percent || 0,
+            budgetUsedText: money(total.used),
+            budgetTotalText: money(total.amount),
+            budgetBarWidth: Math.min(100, total.percent || 0),
+            budgetStatus: total.status || 'normal',
+            budgetTip: over
+              ? '已超支 ¥' + money(Math.abs(total.remaining || 0))
+              : '还剩 ¥' + money(total.remaining || 0) + ' 可用',
+            categoryBudgets: items,
+            recent: recent,
+            announcements: announcements,
+            loading: false
+          })
         })
       })
       .catch((err) => {
@@ -136,6 +151,12 @@ Page({
 
   goBudgets () {
     wx.navigateTo({ url: '/pages/budgets/index' })
+  },
+
+  goAnnouncement (e) {
+    const id = e.currentTarget.dataset.id
+    if (!id) return
+    wx.navigateTo({ url: '/pages/announcement/detail?id=' + encodeURIComponent(id) })
   },
 
   goFamily () {

@@ -71,6 +71,8 @@ mock 数据保存在 Storage（`ff_mock_db_v1`），新增/编辑/删除流水�
 | PUT | `/budgets` | 保存总预算 / 分类预算（mock 提供） |
 | GET | `/reports/monthly?month` | 月度报表（收支、分类占比、成员对比、近 6 个月趋势） |
 | GET | `/reports/budget-vs-actual?month` | 预算 vs 实际 |
+| GET | `/announcements?family_id` | 当前家庭可见的已发布公告列表（返回 `{list}`，真实接口为数组） |
+| GET | `/announcements/{id}?family_id` | 公告详情（仅已发布且对当前家庭可见） |
 | POST | `/uploads` | 附件上传（`wx.uploadFile`，字段名 `file`，返回 `{url}`） |
 
 流水字段：`type(expense/income/transfer)`、`amount`、`category_id`、`account_id`、`to_account_id`（转账）、`member_id`、`date(YYYY-MM-DD)`、`note`、`attachments[]`。
@@ -80,7 +82,7 @@ mock 数据保存在 Storage（`ff_mock_db_v1`），新增/编辑/删除流水�
 
 | 页面 | 路径 | 说明 |
 | --- | --- | --- |
-| 首页 | `pages/index/index` | 本月结余大数字、收支两栏、总预算进度条、分类预算卡片、最近 5 笔流水、右下角悬浮「记一笔」 |
+| 首页 | `pages/index/index` | 本月结余大数字、收支两栏、总预算进度条、最新公告卡片、分类预算卡片、最近 5 笔流水、右下角悬浮「记一笔」 |
 | 记一笔 | `components/record-sheet` | 半屏弹层 + 自定义数字键盘；支出/收入/转账切换；分类宫格 + 最近使用；账户/成员默认上次选择；备注与附件可折叠（`wx.chooseMedia` + `wx.uploadFile`） |
 | 流水 | `pages/transactions/index` | 按日分组、日期吸顶、左滑编辑/删除、筛选抽屉（月份/分类/账户/成员）、搜索备注、分页加载 |
 | 报表 | `pages/report/index` | 分类占比环形图（Canvas）、近 6 个月趋势（Canvas 双柱）、成员支出对比、每块图表下一句结论文案 |
@@ -91,6 +93,7 @@ mock 数据保存在 Storage（`ff_mock_db_v1`），新增/编辑/删除流水�
 | 账户 | `pages/accounts/index` | 账户总余额与账户明细 |
 | 分类 | `pages/categories/index` | 支出/收入分类切换查看 |
 | 预算 | `pages/budgets/index` | 月度总预算与分类预算进度，点击金额修改，附预算 vs 实际 |
+| 公告详情 | `pages/announcement/detail` | 查看公告标题、可见范围、发布时间与正文；首页「最新公告」卡片点击进入 |
 
 原生 tabBar 四项：首页、流水、报表、我的（图标在 `assets/tabbar/`，未选中 #8A9099、选中 #0E7490）。
 
@@ -139,7 +142,7 @@ family-finance-miniprogram/
 │   ├── category-grid/                 # 分类宫格
 │   └── empty-state/                   # 空态
 ├── assets/tabbar/                     # tabBar 图标（PNG）
-└── pages/                             # 首页/流水/报表/我的/设置/家庭/成员/账户/分类/预算
+└── pages/                             # 首页/流水/报表/我的/设置/家庭/成员/账户/分类/预算/公告详情
 ```
 
 ## 9. 如何验证

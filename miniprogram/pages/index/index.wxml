@@ -48,6 +48,22 @@
       </view>
     </view>
 
+    <!-- 最新公告 -->
+    <view class="card announcement" wx:if="{{announcements.length}}">
+      <view class="row-between">
+        <text class="card-title">最新公告</text>
+        <text class="muted">共 {{announcements.length}} 条</text>
+      </view>
+      <view class="announcement__item" wx:for="{{announcements}}" wx:key="id" data-id="{{item.id}}" bindtap="goAnnouncement">
+        <view class="announcement__dot"></view>
+        <view class="announcement__main">
+          <text class="announcement__title ellipsis">{{item.title}}</text>
+          <text class="announcement__date">{{item.dateText}}</text>
+        </view>
+        <text class="announcement__arrow">›</text>
+      </view>
+    </view>
+
     <!-- 分类预算 -->
     <block wx:if="{{categoryBudgets.length}}">
       <view class="section">

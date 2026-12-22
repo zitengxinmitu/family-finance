@@ -6,11 +6,12 @@
 <div class="page-head">
     <div>
         <h1 class="page-title">运营看板</h1>
-        <p class="page-desc">统计周期：{{ $stats['period'] }} · 运营端仅提供只读数据，不直接修改账目。</p>
+        <p class="page-desc">统计周期：{{ $stats['period'] }} · 运营端不直接修改账目，可维护系统公告。</p>
     </div>
     <div class="actions">
         <a class="btn btn-outline" href="{{ route('admin.families.index') }}">家庭列表</a>
         <a class="btn btn-outline" href="{{ route('admin.users.index') }}">用户列表</a>
+        <a class="btn btn-outline" href="{{ route('admin.announcements.index') }}">系统公告</a>
         <a class="btn btn-outline" href="{{ route('admin.audit-logs.index') }}">审计日志</a>
     </div>
 </div>
@@ -104,8 +105,8 @@
                     @foreach ($recentLogs as $log)
                         <tr>
                             <td>{{ $log->created_at?->format('Y-m-d H:i') }}</td>
-                            <td>{{ $log->family?->name ?? '家庭 #'.$log->family_id }}</td>
-                            <td>{{ $log->user?->name ?? '用户 #'.$log->user_id }}</td>
+                            <td>{{ $log->family?->name ?? ($log->family_id !== null ? '家庭 #'.$log->family_id : '全员 / 平台') }}</td>
+                            <td>{{ $log->admin?->name ? '管理员：'.$log->admin->name : ($log->user?->name ?? ($log->user_id !== null ? '用户 #'.$log->user_id : '—')) }}</td>
                             <td><code>{{ $log->action }}</code></td>
                         </tr>
                     @endforeach

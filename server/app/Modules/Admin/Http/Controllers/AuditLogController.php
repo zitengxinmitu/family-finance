@@ -26,7 +26,7 @@ class AuditLogController extends Controller
         ];
 
         $query = AuditLog::query()
-            ->with(['family', 'user'])
+            ->with(['family', 'user', 'admin'])
             ->orderByDesc('id');
 
         if ($filters['family_id'] !== null) {

@@ -71,15 +71,21 @@
                     <td>
                         @if ($log->family)
                             <a href="{{ route('admin.families.show', ['family' => $log->family_id]) }}">{{ $log->family->name }}</a>
-                        @else
+                        @elseif ($log->family_id !== null)
                             家庭 #{{ $log->family_id }}
+                        @else
+                            全员 / 平台
                         @endif
                     </td>
                     <td>
-                        @if ($log->user)
+                        @if ($log->admin)
+                            管理员：{{ $log->admin->name }}
+                        @elseif ($log->user)
                             <a href="{{ route('admin.users.show', ['user' => $log->user_id]) }}">{{ $log->user->name }}</a>
-                        @else
+                        @elseif ($log->user_id !== null)
                             用户 #{{ $log->user_id }}
+                        @else
+                            —
                         @endif
                     </td>
                     <td><code>{{ $log->action }}</code></td>

@@ -71,7 +71,7 @@ php artisan test
 两个 Web 端均使用 Blade 服务端渲染与 `public/css/app.css` 静态样式（白底 + 单一墨绿主色，响应式，无 Node 构建），复用现有 Service（`FamilyService`、`LedgerService`、`TransactionService`、`BudgetService`、`ReportService`）与 Policy（`FamilyPolicy`、`TransactionPolicy`），不重复业务逻辑。
 
 - 成员端 `/portal`：`web` session guard（复用 `users` 表，邮箱 + 密码注册/登录/退出，`password` 字段哈希存储）。
-- 运营端 `/admin`：独立 `admins` 表 + `admin` session guard，只读，不提供任何账目写操作。
+- 运营端 `/admin`：独立 `admins` 表 + `admin` session guard，账目只读，不提供任何账目写操作；可维护系统公告（`/admin/announcements`），写操作记录审计日志（`admin_id`）。
 - 两套守卫完全隔离：成员端路由使用 `auth:web`，运营端路由使用 `auth:admin`；未登录分别跳转 `/portal/login` 与 `/admin/login`。
 - 安全：全部表单带 CSRF；登录/注册限流（成员登录与运营登录各 5 次/分钟/IP+邮箱，注册 10 次/分钟/IP）；密码使用 Laravel `hashed` cast 哈希；权限沿用成员身份 + Policy 双层校验；Web 异常统一渲染中文错误页/提示，不暴露堆栈与内部路径。
 - 金额：页面以“元”录入与展示（如 `12.50`），通过 `App\Support\Money` 精确转换为整数分后进入既有 Service；数据库与 API 仍全部使用整数分。
@@ -91,7 +91,9 @@ php artisan test
 | GET | `/profile` | 登录用户 | 个人资料页 |
 | PUT | `/profile` | 登录用户 | 修改姓名与邮箱 |
 | PUT | `/password` | 登录用户 | 校验当前密码后修改密码 |
-| GET | `/families/{family}` | 家庭成员 | 看板：本月收入/支出/结余、预算使用、账户余额、最近流水 |
+| GET | `/families/{family}` | 家庭成员 | 看板：本月收入/支出/结余、预算使用、账户余额、最近流水、最新 3 条公告 |
+| GET | `/announcements` | 登录用户 | 系统公告列表（全员公告 + 所属家庭公告） |
+| GET | `/announcements/{announcement}` | 登录用户 | 公告详情（仅已发布且对所属家庭可见） |
 | GET | `/families/{family}/transactions` | 家庭成员 | 流水列表与筛选（周期/类型/分类/账户/成员/备注） |
 | GET | `/families/{family}/transactions/create` | admin/bookkeeper | 新增流水表单 |
 | POST | `/families/{family}/transactions` | admin/bookkeeper | 创建流水 |
@@ -113,7 +115,7 @@ php artisan test
 | DELETE | `/families/{family}/members/{userId}` | admin | 移除成员 |
 | POST | `/families/{family}/transfer` | 创建者 | 转让创建者身份 |
 
-### 运营端路由（前缀 `/admin`，名称前缀 `admin.`，只读）
+### 运营端路由（前缀 `/admin`，名称前缀 `admin.`，账目只读）
 
 | 方法 | 路径 | 权限 | 说明 |
 | --- | --- | --- | --- |
@@ -125,7 +127,15 @@ php artisan test
 | GET | `/families/{family}` | 管理员 | 家庭详情（成员、账户、统计、最近流水） |
 | GET | `/users` | 管理员 | 用户列表，`q` 搜索姓名/邮箱/手机号 |
 | GET | `/users/{user}` | 管理员 | 用户详情（所属家庭与角色、流水统计、最近流水） |
-| GET | `/audit-logs` | 管理员 | 审计日志列表，筛选 `family_id`、`user_id`、`action`、`date_from`、`date_to` |
+| GET | `/announcements` | 管理员 | 系统公告列表，筛选 `status`、`scope`、`family_id`、`q` |
+| GET | `/announcements/create` | 管理员 | 新建公告表单 |
+| POST | `/announcements` | 管理员 | 创建公告（默认草稿） |
+| GET | `/announcements/{announcement}/edit` | 管理员 | 编辑公告表单 |
+| PUT | `/announcements/{announcement}` | 管理员 | 更新公告标题/内容/可见范围 |
+| POST | `/announcements/{announcement}/publish` | 管理员 | 发布公告并写入 `published_at` |
+| POST | `/announcements/{announcement}/unpublish` | 管理员 | 下架公告并置回 `draft` |
+| DELETE | `/announcements/{announcement}` | 管理员 | 删除公告 |
+| GET | `/audit-logs` | 管理员 | 审计日志列表，筛选 `family_id`、`user_id`、`action`、`date_from`、`date_to`（含运营端公告操作） |
 
 ### 初始管理员
 
@@ -283,9 +293,9 @@ php artisan test
 | Ledger | `App\Modules\Ledger` | 账户、分类、流水、对账、附件上传、幂等 |
 | Budget | `App\Modules\Budget` | 预算设置、复制与执行汇总 |
 | Report | `App\Modules\Report` | 月度报表、预算执行对比 |
-| Notification | `App\Modules\Notification` | 通知（骨架占位，尚未实现） |
+| Notification | `App\Modules\Notification` | 系统公告模型、可见性 Service 与 API 控制器（订阅消息推送尚未实现） |
 | Portal | `App\Modules\Portal` | Web 家庭成员端控制器与表单请求（复用既有 Service/Policy） |
-| Admin | `App\Modules\Admin` | Web 平台运营端只读控制器、登录与统计（`AdminStatsService`） |
+| Admin | `App\Modules\Admin` | Web 平台运营端控制器（统计/家庭/用户/审计只读 + 系统公告管理）、登录与统计（`AdminStatsService`） |
 
 共享基础类位于 `app/Support`（统一响应 `ApiResponse`、业务异常 `BusinessException`、时间工具 `DateHelper`、模型基类 `BaseModel`、家庭成员校验 `FamilyAccess`、金额换算 `Money`、中文标签 `Labels`），FormRequest 基类位于 `app/Http/Requests/ApiRequest.php`。运营端模型 `App\Models\Admin`，初始管理员命令 `App\Console\Commands\CreateAdminCommand`。
 
@@ -302,6 +312,7 @@ php artisan test
 - `AdminWebTest`：运营端登录/错误密码与成员凭证拒绝/退出/限流、守卫隔离、看板与家庭/用户搜索详情、审计日志筛选、只读（写方法返回 405）、`admin:create` 从配置读取凭证与缺凭证失败
 - `ReviewFixesTest`：P0/P1 修复回归（分类类型引用、退款保护、对账调整保护、幂等隔离、上传鉴权、session_key 加密、解散保留审计与文件清理等）
 - `P2FixesTest`：P2 修复回归（退款原支出归属、预算复制覆盖语义、分类归档/重名、LIKE 转义、附件元数据与回收、无变更更新、幂等指纹、对账未来时间、预算外键、审计覆盖）
+- `AnnouncementTest`：后台公告 CRUD/发布/下架/筛选/审计、门户可见范围与看板最新 3 条、API 鉴权与家庭隔离、`scopePublished` 口径
 
 测试使用 SQLite 内存库（见 `phpunit.xml`）与 `RefreshDatabase`。
 
@@ -309,9 +320,9 @@ php artisan test
 
 - 微信登录需要真实 `WECHAT_APPID/WECHAT_SECRET` 才能联调；当前环境未做真实微信接口测试。
 - 手机号绑定（`POST /auth/phone/bind`）固定返回 501，未接入短信服务与 `phone` 绑定逻辑。
-- `Notification` 模块仅保留目录与说明，订阅消息推送未实现。
+- `Notification` 模块已实现系统公告（后台维护、门户/API/小程序展示），订阅消息推送尚未实现。
 - 上传未接入内容安全检测与病毒扫描；从未绑定流水且长期未使用的孤儿上传文件暂无定时清理任务。
 - 邀请列表/撤销接口、报表导出、多币种、定期转账/自动记账等未在本次范围内。
-- Web 端未实现找回密码/邮箱验证、成员主动退出、家庭解散、附件上传与对账界面（仍使用现有 API 完成），以满足本次最小范围；运营端严格只读。
+- Web 端未实现找回密码/邮箱验证、成员主动退出、家庭解散、附件上传与对账界面（仍使用现有 API 完成），以满足本次最小范围；运营端账目只读，仅可维护系统公告。
 - 本环境仅有 PHP 8.4.29，未验证 PHP 8.5 与 MySQL 5.7 实库；上线前请在目标环境执行 `composer install`、`php artisan migrate`、`php artisan admin:create` 与 `php artisan test`。
 - 数据库迁移直接修改初始迁移文件，适用于新建库；已有数据库需按变更补充增量迁移。

@@ -8,6 +8,7 @@ use App\Modules\Family\Models\Family;
 use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\LedgerService;
+use App\Modules\Notification\Services\AnnouncementService;
 use App\Modules\Report\Services\ReportService;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
@@ -33,6 +34,7 @@ class DashboardController extends Controller
                 'budgets' => [],
                 'accounts' => [],
                 'recent' => [],
+                'announcements' => AnnouncementService::globalPublished(3),
             ]);
         }
 
@@ -70,6 +72,7 @@ class DashboardController extends Controller
             'recent' => $recentModels
                 ->map(fn (Transaction $transaction) => LedgerService::presentTransaction($transaction))
                 ->all(),
+            'announcements' => AnnouncementService::forFamily((int) $family->id, 3),
         ]);
     }
 }

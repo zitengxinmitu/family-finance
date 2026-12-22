@@ -1,11 +1,13 @@
 <?php
 
+use App\Modules\Admin\Http\Controllers\AnnouncementController as AdminAnnouncementController;
 use App\Modules\Admin\Http\Controllers\AuditLogController as AdminAuditLogController;
 use App\Modules\Admin\Http\Controllers\AuthController as AdminAuthController;
 use App\Modules\Admin\Http\Controllers\DashboardController as AdminDashboardController;
 use App\Modules\Admin\Http\Controllers\FamilyController as AdminFamilyController;
 use App\Modules\Admin\Http\Controllers\UserController as AdminUserController;
 use App\Modules\Portal\Http\Controllers\AccountController as PortalAccountController;
+use App\Modules\Portal\Http\Controllers\AnnouncementController as PortalAnnouncementController;
 use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
 use App\Modules\Portal\Http\Controllers\BudgetController as PortalBudgetController;
 use App\Modules\Portal\Http\Controllers\CategoryController as PortalCategoryController;
@@ -42,6 +44,9 @@ Route::prefix('portal')->name('portal.')->group(function () {
         Route::get('/profile', [PortalProfileController::class, 'edit'])->name('profile');
         Route::put('/profile', [PortalProfileController::class, 'update'])->name('profile.update');
         Route::put('/password', [PortalProfileController::class, 'updatePassword'])->name('password.update');
+
+        Route::get('/announcements', [PortalAnnouncementController::class, 'index'])->name('announcements.index');
+        Route::get('/announcements/{announcement}', [PortalAnnouncementController::class, 'show'])->name('announcements.show');
 
         Route::prefix('/families/{family}')->group(function () {
             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
@@ -92,6 +97,16 @@ Route::prefix('admin')->name('admin.')->group(function () {
         Route::get('/families/{family}', [AdminFamilyController::class, 'show'])->name('families.show');
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
         Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
+
+        Route::get('/announcements', [AdminAnnouncementController::class, 'index'])->name('announcements.index');
+        Route::get('/announcements/create', [AdminAnnouncementController::class, 'create'])->name('announcements.create');
+        Route::post('/announcements', [AdminAnnouncementController::class, 'store'])->name('announcements.store');
+        Route::get('/announcements/{announcement}/edit', [AdminAnnouncementController::class, 'edit'])->name('announcements.edit');
+        Route::match(['put', 'patch'], '/announcements/{announcement}', [AdminAnnouncementController::class, 'update'])->name('announcements.update');
+        Route::match(['post', 'patch'], '/announcements/{announcement}/publish', [AdminAnnouncementController::class, 'publish'])->name('announcements.publish');
+        Route::match(['post', 'patch'], '/announcements/{announcement}/unpublish', [AdminAnnouncementController::class, 'unpublish'])->name('announcements.unpublish');
+        Route::delete('/announcements/{announcement}', [AdminAnnouncementController::class, 'destroy'])->name('announcements.destroy');
+
         Route::get('/audit-logs', [AdminAuditLogController::class, 'index'])->name('audit-logs.index');
     });
 });

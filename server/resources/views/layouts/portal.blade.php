@@ -49,6 +49,8 @@
                 <a class="{{ request()->routeIs('portal.dashboard') ? 'active' : '' }}"
                    href="{{ route('portal.dashboard') }}">开始使用</a>
             @endif
+            <a class="{{ request()->routeIs('portal.announcements.*') ? 'active' : '' }}"
+               href="{{ route('portal.announcements.index') }}">公告</a>
             <a class="{{ request()->routeIs('portal.profile') ? 'active' : '' }}"
                href="{{ route('portal.profile') }}">个人资料</a>
         </nav>

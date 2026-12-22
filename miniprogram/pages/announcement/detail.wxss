@@ -1,0 +1,69 @@
+.announcement-detail {
+  padding-top: 12rpx;
+}
+
+.detail {
+  padding: 36rpx 30rpx 40rpx;
+}
+
+.detail__title {
+  display: block;
+  font-size: 38rpx;
+  font-weight: 600;
+  color: #1F2329;
+  line-height: 1.4;
+}
+
+.detail__meta {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 18rpx;
+}
+
+.detail__divider {
+  height: 1rpx;
+  background: #EEF0F2;
+  margin: 24rpx 0;
+}
+
+.detail__content {
+  display: block;
+  font-size: 29rpx;
+  line-height: 1.8;
+  color: #1F2329;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 64rpx 32rpx;
+}
+
+.empty-card__mark {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 50%;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0E7490;
+  font-size: 42rpx;
+  line-height: 88rpx;
+  font-weight: 600;
+  margin-bottom: 20rpx;
+}
+
+.empty-card__text {
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.empty-card__hint {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #8A9099;
+}

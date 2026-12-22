@@ -11,6 +11,31 @@
         </div>
     </div>
 
+    <div class="card">
+        <div class="card-header">
+            <h2>最新公告</h2>
+            <a class="btn btn-sm btn-outline" href="{{ route('portal.announcements.index') }}">全部公告</a>
+        </div>
+        @if (empty($announcements) || $announcements->isEmpty())
+            <div class="empty">暂无公告。</div>
+        @else
+            <div class="announcement-list">
+                @foreach ($announcements as $announcement)
+                    <a class="announcement-item" href="{{ route('portal.announcements.show', ['announcement' => $announcement->id]) }}">
+                        <div class="announcement-item-main">
+                            <div class="announcement-item-head">
+                                <strong>{{ $announcement->title }}</strong>
+                                <span class="tag tag-strong">全员</span>
+                            </div>
+                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
+                        </div>
+                        <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
+                    </a>
+                @endforeach
+            </div>
+        @endif
+    </div>
+
     <div class="two-col">
         <div class="card">
             <h2 class="section-title">创建家庭</h2>
@@ -80,6 +105,33 @@
             <div class="stat-value">{{ \App\Support\Money::format($totalBalance) }}</div>
             <div class="stat-sub">{{ count($accounts) }} 个在用账户</div>
         </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header">
+            <h2>最新公告</h2>
+            <a class="btn btn-sm btn-outline" href="{{ route('portal.announcements.index') }}">全部公告</a>
+        </div>
+        @if (empty($announcements) || $announcements->isEmpty())
+            <div class="empty">暂无公告。</div>
+        @else
+            <div class="announcement-list">
+                @foreach ($announcements as $announcement)
+                    <a class="announcement-item" href="{{ route('portal.announcements.show', ['announcement' => $announcement->id]) }}">
+                        <div class="announcement-item-main">
+                            <div class="announcement-item-head">
+                                <strong>{{ $announcement->title }}</strong>
+                                <span class="tag {{ $announcement->family_id === null ? 'tag-strong' : '' }}">
+                                    {{ $announcement->family_id === null ? '全员' : ($announcement->family?->name ?? '家庭公告') }}
+                                </span>
+                            </div>
+                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
+                        </div>
+                        <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
+                    </a>
+                @endforeach
+            </div>
+        @endif
     </div>
 
     <div class="two-col">

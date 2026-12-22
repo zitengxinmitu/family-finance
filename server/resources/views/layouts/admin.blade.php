@@ -23,6 +23,8 @@
                href="{{ route('admin.families.index') }}">家庭</a>
             <a class="{{ request()->routeIs('admin.users.*') ? 'active' : '' }}"
                href="{{ route('admin.users.index') }}">用户</a>
+            <a class="{{ request()->routeIs('admin.announcements.*') ? 'active' : '' }}"
+               href="{{ route('admin.announcements.index') }}">公告</a>
             <a class="{{ request()->routeIs('admin.audit-logs.*') ? 'active' : '' }}"
                href="{{ route('admin.audit-logs.index') }}">审计日志</a>
         </nav>
@@ -46,6 +48,6 @@
     </div>
 </main>
 
-<footer class="footer">家族财务 · 平台运营端（只读）</footer>
+<footer class="footer">家族财务 · 平台运营端（账目只读）</footer>
 </body>
 </html>

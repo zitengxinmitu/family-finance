@@ -22,7 +22,7 @@ class DashboardController extends Controller
             ->get();
 
         $recentLogs = AuditLog::query()
-            ->with(['family', 'user'])
+            ->with(['family', 'user', 'admin'])
             ->orderByDesc('id')
             ->limit(5)
             ->get();
