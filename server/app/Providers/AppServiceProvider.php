@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Console\Commands\CreateAdminCommand;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Policies\FamilyPolicy;
 use App\Modules\Family\Services\FamilyService;
@@ -9,6 +10,7 @@ use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Policies\TransactionPolicy;
 use App\Support\FamilyAccess;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Application as ConsoleApplication;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
@@ -26,6 +28,12 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Laravel 11 的 Kernel::shouldDiscoverCommands() 仅对框架默认 Kernel 返回 true，
+        // 自定义 Console Kernel 子类不会加载 withCommands() 注入的路径；显式注册命令确保可用。
+        ConsoleApplication::starting(function (ConsoleApplication $artisan) {
+            $artisan->resolveCommands([CreateAdminCommand::class]);
+        });
+
         Gate::policy(Family::class, FamilyPolicy::class);
         Gate::policy(Transaction::class, TransactionPolicy::class);
 
