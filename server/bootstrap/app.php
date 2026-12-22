@@ -30,7 +30,8 @@ return Application::configure(basePath: dirname(__DIR__))
             return route('portal.login');
         });
 
-        $trustedProxies = config('app.trusted_proxies');
+        // 启动阶段 config 服务尚未绑定，直接读取环境变量并解析为代理列表
+        $trustedProxies = env('TRUSTED_PROXIES');
         if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
             $proxies = array_values(array_filter(array_map('trim', explode(',', $trustedProxies))));
             if ($proxies !== []) {
