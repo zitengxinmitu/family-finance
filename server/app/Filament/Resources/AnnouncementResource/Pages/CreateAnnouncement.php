@@ -4,6 +4,7 @@ namespace App\Filament\Resources\AnnouncementResource\Pages;
 
 use App\Filament\Resources\AnnouncementResource;
 use App\Modules\Notification\Models\Announcement;
+use App\Support\DateHelper;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Support\Facades\Auth;
 
@@ -14,8 +15,8 @@ class CreateAnnouncement extends CreateRecord
     protected function mutateFormDataBeforeCreate(array $data): array
     {
         $data['admin_id'] = (int) Auth::guard('admin')->id();
-        $data['status'] = Announcement::STATUS_DRAFT;
-        $data['published_at'] = null;
+        $data['status'] = Announcement::STATUS_PUBLISHED;
+        $data['published_at'] = now();
 
         return $data;
     }
@@ -29,6 +30,7 @@ class CreateAnnouncement extends CreateRecord
             'title' => $record->title,
             'family_id' => $record->family_id,
             'status' => $record->status,
+            'published_at' => DateHelper::iso($record->published_at),
         ]);
     }
 

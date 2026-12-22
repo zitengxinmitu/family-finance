@@ -32,7 +32,6 @@
   font-size: 29rpx;
   line-height: 1.8;
   color: #1F2329;
-  white-space: pre-wrap;
   word-break: break-word;
 }
 

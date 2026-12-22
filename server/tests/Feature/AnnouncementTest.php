@@ -8,7 +8,9 @@ use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
 use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Notification\Models\Announcement;
+use App\Modules\Notification\Services\AnnouncementService;
 use Filament\Facades\Filament;
+use Filament\Forms\Components\RichEditor;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Livewire\Livewire;
@@ -88,6 +90,9 @@ class AnnouncementTest extends TestCase
         $this->actingAs($admin, 'admin');
 
         Livewire::test(CreateAnnouncement::class)
+            ->assertFormFieldExists('content', fn ($field): bool => $field instanceof RichEditor && $field->isRequired());
+
+        Livewire::test(CreateAnnouncement::class)
             ->fillForm([
                 'title' => '',
                 'content' => '',
@@ -100,10 +105,12 @@ class AnnouncementTest extends TestCase
                 'family_id' => '所选家庭不存在',
             ]);
 
+        $richContent = '<p>本周六凌晨 <strong>02:00-04:00</strong> 维护。</p><p>请提前安排。</p>';
+
         Livewire::test(CreateAnnouncement::class)
             ->fillForm([
                 'title' => '系统升级公告',
-                'content' => "本周六凌晨维护。\n请提前安排。",
+                'content' => $richContent,
                 'family_id' => $family->id,
             ])
             ->call('create')
@@ -112,8 +119,10 @@ class AnnouncementTest extends TestCase
         $announcement = Announcement::query()->firstOrFail();
         $this->assertSame('系统升级公告', $announcement->title);
         $this->assertSame($family->id, $announcement->family_id);
-        $this->assertSame(Announcement::STATUS_DRAFT, $announcement->status);
-        $this->assertNull($announcement->published_at);
+        $this->assertSame($richContent, $announcement->content);
+        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
+        $this->assertNotNull($announcement->published_at);
+        $this->assertTrue($announcement->published_at->between(now()->subMinute(), now()->addMinute()));
         $this->assertSame($admin->id, $announcement->admin_id);
 
         $this->assertDatabaseHas('audit_logs', [
@@ -125,10 +134,12 @@ class AnnouncementTest extends TestCase
             'target_id' => $announcement->id,
         ]);
 
+        $updatedContent = '<p>更新后的<em>公告</em>内容</p>';
+
         Livewire::test(EditAnnouncement::class, ['record' => $announcement->getRouteKey()])
             ->fillForm([
                 'title' => '系统升级公告（更新）',
-                'content' => '更新后的公告内容',
+                'content' => $updatedContent,
                 'family_id' => null,
             ])
             ->call('save')
@@ -136,26 +147,12 @@ class AnnouncementTest extends TestCase
 
         $announcement->refresh();
         $this->assertSame('系统升级公告（更新）', $announcement->title);
-        $this->assertSame('更新后的公告内容', $announcement->content);
+        $this->assertSame($updatedContent, $announcement->content);
         $this->assertNull($announcement->family_id);
 
         $this->assertDatabaseHas('audit_logs', [
             'admin_id' => $admin->id,
             'action' => 'announcement.update',
-            'target_id' => $announcement->id,
-        ]);
-
-        Livewire::test(ListAnnouncements::class)
-            ->callTableAction('publish', $announcement)
-            ->assertHasNoTableActionErrors();
-
-        $announcement->refresh();
-        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
-        $this->assertNotNull($announcement->published_at);
-
-        $this->assertDatabaseHas('audit_logs', [
-            'admin_id' => $admin->id,
-            'action' => 'announcement.publish',
             'target_id' => $announcement->id,
         ]);
 
@@ -170,6 +167,20 @@ class AnnouncementTest extends TestCase
         $this->assertDatabaseHas('audit_logs', [
             'admin_id' => $admin->id,
             'action' => 'announcement.unpublish',
+            'target_id' => $announcement->id,
+        ]);
+
+        Livewire::test(ListAnnouncements::class)
+            ->callTableAction('publish', $announcement)
+            ->assertHasNoTableActionErrors();
+
+        $announcement->refresh();
+        $this->assertSame(Announcement::STATUS_PUBLISHED, $announcement->status);
+        $this->assertNotNull($announcement->published_at);
+
+        $this->assertDatabaseHas('audit_logs', [
+            'admin_id' => $admin->id,
+            'action' => 'announcement.publish',
             'target_id' => $announcement->id,
         ]);
 
@@ -496,5 +507,102 @@ class AnnouncementTest extends TestCase
         $this->assertNotContains($draft->id, $ids);
         $this->assertNotContains($future->id, $ids);
         $this->assertNotContains($publishedNoTime->id, $ids);
+    }
+
+    public function test_rich_text_content_is_sanitized_on_portal_and_api_rendering(): void
+    {
+        $admin = $this->makeAdmin();
+        $owner = $this->makeUserWithEmail('富文本用户', 'richtext@example.com');
+        $family = $this->createFamilyAs($owner, '富文本家庭');
+
+        $rawContent = '<p>维护<strong>通知</strong></p>'
+            .'<p><a href="https://example.com/help" onclick="alert(1)">查看详情</a></p>'
+            .'<p><a href="javascript:alert(2)">恶意链接</a></p>'
+            .'<script>alert("xss")</script>'
+            .'<img src="x" onerror="alert(3)">';
+
+        $announcement = $this->makeAnnouncement($admin, [
+            'title' => '富文本公告',
+            'content' => $rawContent,
+            'status' => Announcement::STATUS_PUBLISHED,
+            'published_at' => now()->subMinute(),
+        ]);
+
+        $sanitized = AnnouncementService::sanitizeHtml($rawContent);
+        $this->assertStringContainsString('<p>维护<strong>通知</strong></p>', $sanitized);
+        $this->assertStringContainsString('href="https://example.com/help"', $sanitized);
+        $this->assertStringContainsString('rel="noopener noreferrer nofollow"', $sanitized);
+        $this->assertStringNotContainsString('<script', $sanitized);
+        $this->assertStringNotContainsString('onclick', $sanitized);
+        $this->assertStringNotContainsString('onerror', $sanitized);
+        $this->assertStringNotContainsString('javascript:', $sanitized);
+
+        // 门户列表与看板仅展示纯文本摘要，不输出 HTML 标签
+        $this->actingAs($owner, 'web')
+            ->get('/portal/announcements')
+            ->assertOk()
+            ->assertSee('富文本公告')
+            ->assertSee('维护通知')
+            ->assertDontSee('<strong>通知</strong>', false)
+            ->assertDontSee('&lt;strong&gt;', false)
+            ->assertDontSee('&lt;p&gt;', false)
+            ->assertDontSee('<script', false);
+
+        $this->actingAs($owner, 'web')
+            ->get("/portal/families/{$family->id}")
+            ->assertOk()
+            ->assertSee('维护通知')
+            ->assertDontSee('<strong>通知</strong>', false)
+            ->assertDontSee('&lt;p&gt;', false)
+            ->assertDontSee('<script', false);
+
+        // 门户详情渲染清洗后的安全 HTML
+        $this->actingAs($owner, 'web')
+            ->get("/portal/announcements/{$announcement->id}")
+            ->assertOk()
+            ->assertSee('<p>维护<strong>通知</strong></p>', false)
+            ->assertSee('href="https://example.com/help"', false)
+            ->assertSee('rel="noopener noreferrer nofollow"', false)
+            ->assertDontSee('<script', false)
+            ->assertDontSee('onclick', false)
+            ->assertDontSee('onerror', false)
+            ->assertDontSee('javascript:', false);
+
+        Sanctum::actingAs($owner);
+
+        $listContent = $this->getJson("/api/v1/announcements?family_id={$family->id}")
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.0.title', '富文本公告')
+            ->json('data.0.content');
+
+        $this->assertSame($sanitized, $listContent);
+
+        $detailResponse = $this->getJson("/api/v1/announcements/{$announcement->id}?family_id={$family->id}")
+            ->assertOk()
+            ->assertJsonPath('data.content', $sanitized);
+
+        $detailContent = $detailResponse->json('data.content');
+        $this->assertStringContainsString('<strong>通知</strong>', $detailContent);
+        $this->assertStringNotContainsString('<script', $detailContent);
+        $this->assertStringNotContainsString('onclick', $detailContent);
+        $this->assertStringNotContainsString('onerror', $detailContent);
+    }
+
+    public function test_announcement_service_extracts_plain_text_and_excerpt(): void
+    {
+        $html = '<p>第一段 <strong>加粗</strong> &amp; 说明</p><p>第二段<br>换行</p>';
+
+        $this->assertSame("第一段 加粗 & 说明\n第二段\n换行", AnnouncementService::plainText($html));
+        $this->assertSame('', AnnouncementService::plainText(null));
+        $this->assertSame('', AnnouncementService::plainText('   '));
+        $this->assertSame('', AnnouncementService::excerpt(''));
+
+        $this->assertSame("第一段 加粗 & 说明\n第二段\n换行", AnnouncementService::excerpt($html, 100));
+
+        $shortExcerpt = AnnouncementService::excerpt($html, 10);
+        $this->assertStringNotContainsString('<', $shortExcerpt);
+        $this->assertStringStartsWith('第一段', $shortExcerpt);
+        $this->assertStringEndsWith('...', $shortExcerpt);
     }
 }

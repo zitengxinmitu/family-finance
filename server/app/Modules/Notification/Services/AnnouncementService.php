@@ -9,9 +9,14 @@ use App\Support\DateHelper;
 use App\Support\FamilyAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Str;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 
 class AnnouncementService
 {
+    private static ?HtmlSanitizer $sanitizer = null;
+
     public static function publishedVisibleToFamily(int $familyId): Builder
     {
         return Announcement::query()
@@ -100,6 +105,55 @@ class AnnouncementService
         return FamilyAccess::isMember((int) $user->id, (int) $announcement->family_id);
     }
 
+    /**
+     * 清洗富文本 HTML，仅保留安全标签、链接协议与属性，防止门户/接口 XSS。
+     */
+    public static function sanitizeHtml(?string $content): string
+    {
+        if ($content === null || trim($content) === '') {
+            return '';
+        }
+
+        return self::sanitizer()->sanitize($content);
+    }
+
+    /**
+     * 提取纯文本摘要，用于门户列表/看板等不适合直接渲染 HTML 的场景。
+     */
+    public static function plainText(?string $content): string
+    {
+        if ($content === null || trim($content) === '') {
+            return '';
+        }
+
+        $text = preg_replace('/<(br\s*\/?|\/p|\/div|\/li|\/h[1-6]|\/blockquote)>/i', "\n", $content) ?? $content;
+        $text = html_entity_decode(strip_tags($text), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/[ \t]+/u', ' ', $text) ?? $text;
+        $text = preg_replace('/\s*\n\s*/u', "\n", $text) ?? $text;
+
+        return trim($text);
+    }
+
+    public static function excerpt(?string $content, int $limit = 90): string
+    {
+        return Str::limit(self::plainText($content), $limit);
+    }
+
+    private static function sanitizer(): HtmlSanitizer
+    {
+        if (self::$sanitizer === null) {
+            $config = (new HtmlSanitizerConfig())
+                ->allowSafeElements()
+                ->allowLinkSchemes(['http', 'https', 'mailto'])
+                ->allowRelativeLinks()
+                ->forceAttribute('a', 'rel', 'noopener noreferrer nofollow');
+
+            self::$sanitizer = new HtmlSanitizer($config);
+        }
+
+        return self::$sanitizer;
+    }
+
     public static function present(Announcement $announcement): array
     {
         $announcement->loadMissing('family');
@@ -109,7 +163,7 @@ class AnnouncementService
             'family_id' => $announcement->family_id !== null ? (int) $announcement->family_id : null,
             'family_name' => $announcement->family?->name,
             'title' => $announcement->title,
-            'content' => $announcement->content,
+            'content' => self::sanitizeHtml($announcement->content),
             'status' => $announcement->status,
             'published_at' => DateHelper::iso($announcement->published_at),
             'created_at' => DateHelper::iso($announcement->created_at),

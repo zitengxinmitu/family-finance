@@ -15,7 +15,7 @@
         <text class="muted">{{announcement.dateText}}</text>
       </view>
       <view class="detail__divider"></view>
-      <text class="detail__content">{{announcement.content}}</text>
+      <rich-text class="detail__content" nodes="{{announcement.content}}"></rich-text>
     </view>
   </view>
 </view>

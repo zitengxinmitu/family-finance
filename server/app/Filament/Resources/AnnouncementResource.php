@@ -58,10 +58,9 @@ class AnnouncementResource extends Resource
                         ->validationMessages([
                             'exists' => '所选家庭不存在',
                         ]),
-                    Forms\Components\Textarea::make('content')
+                    Forms\Components\RichEditor::make('content')
                         ->label('公告内容')
                         ->required()
-                        ->rows(10)
                         ->placeholder('请输入公告正文')
                         ->validationMessages([
                             'required' => '请输入公告内容',

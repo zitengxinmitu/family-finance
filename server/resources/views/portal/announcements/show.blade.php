@@ -17,6 +17,6 @@
 </div>
 
 <div class="card">
-    <div class="announcement-content">{{ $announcement->content }}</div>
+    <div class="announcement-content">{!! \App\Modules\Notification\Services\AnnouncementService::sanitizeHtml($announcement->content) !!}</div>
 </div>
 @endsection

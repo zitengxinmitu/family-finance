@@ -27,7 +27,7 @@
                                 <strong>{{ $announcement->title }}</strong>
                                 <span class="tag tag-strong">全员</span>
                             </div>
-                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
+                            <div class="muted small">{{ \App\Modules\Notification\Services\AnnouncementService::excerpt($announcement->content, 70) }}</div>
                         </div>
                         <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
                     </a>
@@ -125,7 +125,7 @@
                                     {{ $announcement->family_id === null ? '全员' : ($announcement->family?->name ?? '家庭公告') }}
                                 </span>
                             </div>
-                            <div class="muted small">{{ \Illuminate\Support\Str::limit($announcement->content, 70) }}</div>
+                            <div class="muted small">{{ \App\Modules\Notification\Services\AnnouncementService::excerpt($announcement->content, 70) }}</div>
                         </div>
                         <span class="muted small announcement-item-date">{{ $announcement->published_at?->format('Y-m-d') }}</span>
                     </a>

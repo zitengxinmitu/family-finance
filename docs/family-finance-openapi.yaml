@@ -1828,7 +1828,7 @@ paths:
                     family_id: null
                     family_name: null
                     title: 系统升级公告
-                    content: 本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账。
+                    content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账。</p>'
                     status: published
                     published_at: '2026-12-20T09:00:00+08:00'
                     created_at: '2026-12-19T18:00:00+08:00'
@@ -1837,7 +1837,7 @@ paths:
                     family_id: 21
                     family_name: 张家账本
                     title: 12 月家庭预算提醒
-                    content: 本月餐饮预算已使用 80%，请合理规划开支。
+                    content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划开支。</p>'
                     status: published
                     published_at: '2026-12-21T10:00:00+08:00'
                     created_at: '2026-12-21T09:50:00+08:00'
@@ -1890,7 +1890,7 @@ paths:
                   family_id: null
                   family_name: null
                   title: 系统升级公告
-                  content: 本周六凌晨 02:00-04:00 进行系统维护，期间可能无法正常记账。
+                  content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账。</p>'
                   status: published
                   published_at: '2026-12-20T09:00:00+08:00'
                   created_at: '2026-12-19T18:00:00+08:00'
@@ -3646,7 +3646,8 @@ components:
           example: 系统升级公告
         content:
           type: string
-          example: 本周六凌晨 02:00-04:00 进行系统维护。
+          description: 公告正文（富文本 HTML，服务端输出前已清洗，仅保留安全标签与 http/https/mailto 链接）
+          example: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护。</p>'
         status:
           type: string
           enum: [draft, published]
