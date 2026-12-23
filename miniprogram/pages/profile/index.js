@@ -11,6 +11,7 @@ Page({
     accountCount: 0,
     categoryCount: 0,
     voteOpenCount: 0,
+    canCreate: false,
     budgetText: '未设置',
     dataSource: '仅本机保存',
     appName: config.appName
@@ -59,6 +60,7 @@ Page({
         const voteTotal = votes.pagination && votes.pagination.total != null
           ? Number(votes.pagination.total) || 0
           : 0
+        const canCreate = votes.can_create === true
         const totalAmount = (budget.total && Number(budget.total.amount)) || 0
         const family = me.family || {}
         this.setData({
@@ -69,11 +71,15 @@ Page({
           accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
           categoryCount: categories.length,
           voteOpenCount: voteTotal,
+          canCreate: canCreate,
           budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
           dataSource: useMock() ? '仅本机保存' : '云端同步'
         })
       })
-      .catch(toastError)
+      .catch((err) => {
+        this.setData({ canCreate: false })
+        toastError(err)
+      })
   },
 
   goFamily () {
@@ -98,6 +104,14 @@ Page({
 
   goVotes () {
     wx.navigateTo({ url: '/pages/votes/index' })
+  },
+
+  goCreateVote () {
+    if (!this.data.canCreate) {
+      wx.showToast({ title: '仅家庭管理员可发起投票', icon: 'none' })
+      return
+    }
+    wx.navigateTo({ url: '/pages/votes/create' })
   },
 
   goExport () {

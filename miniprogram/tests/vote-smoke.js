@@ -742,6 +742,165 @@ check('网络失败与 mock 关闭：列表/详情/发起静默降级不白屏�
   mock.reset()
 })
 
+/* 15. 管理员可见发起入口 */
+check('管理员权限：GET /votes 返回 can_create=true，列表页/我的页展示发起入口', async function () {
+  resetState()
+  mock.setRole('admin')
+  const res = await req.request('/votes', { data: { status: 'open', page: 1, page_size: 20 } })
+  assert(Array.isArray(res.list), '应返回 list')
+  assert(res.pagination && typeof res.pagination.total === 'number', '应返回 pagination')
+  assertEqual(res.can_create, true, '管理员 can_create 应为 true')
+
+  const listPage = instantiate('pages/votes/index.js')
+  listPage.onLoad()
+  await sleep()
+  assertEqual(listPage.data.canCreate, true, '列表页管理员可发起')
+  listPage.goCreate()
+  assertEqual(state.navigations[state.navigations.length - 1], '/pages/votes/create', '管理员可从列表页进入创建页')
+
+  // 空态下仍展示发起入口
+  resetState()
+  mock.setRole('admin')
+  mock.db().votes = []
+  const emptyPage = instantiate('pages/votes/index.js')
+  emptyPage.onLoad()
+  await sleep()
+  assertEqual(emptyPage.data.emptyActionText, '发起投票', '管理员空态展示发起按钮')
+  emptyPage.onEmptyAction()
+  assertEqual(state.navigations[state.navigations.length - 1], '/pages/votes/create', '管理员空态按钮可进入创建页')
+
+  const profilePage = instantiate('pages/profile/index.js')
+  profilePage.onLoad()
+  await sleep(40)
+  assertEqual(profilePage.data.canCreate, true, '我的页管理员可发起')
+  profilePage.goCreateVote()
+  assertEqual(state.navigations[state.navigations.length - 1], '/pages/votes/create', '管理员可从我的页进入创建页')
+})
+
+/* 16. 普通成员不可见 + 创建页拦截 */
+check('普通成员权限：列表页/我的页隐藏发起入口，直接进入创建页被拦截并返回', async function () {
+  resetState()
+  mock.setRole('member')
+  assertEqual(mock.currentRole(), 'member', 'mock 身份切为普通成员')
+  const res = await req.request('/votes', { data: { status: 'open', page: 1, page_size: 20 } })
+  assertEqual(res.can_create, false, '普通成员 can_create 应为 false')
+
+  const listPage = instantiate('pages/votes/index.js')
+  listPage.onLoad()
+  await sleep()
+  assertEqual(listPage.data.canCreate, false, '列表页普通成员不可发起')
+  assertEqual(listPage.data.loading, false)
+  assertEqual(listPage.data.list.length, 4, '列表仍可正常查看')
+  state.navigations = []
+  state.toasts = []
+  listPage.goCreate()
+  assertEqual(state.navigations.length, 0, '普通成员不能跳转创建页')
+  assertEqual(state.toasts[state.toasts.length - 1], '仅家庭管理员可发起投票')
+
+  // 空态不展示发起按钮
+  mock.db().votes = []
+  const emptyPage = instantiate('pages/votes/index.js')
+  emptyPage.onLoad()
+  await sleep()
+  assertEqual(emptyPage.data.emptyActionText, '', '普通成员空态不展示发起按钮')
+  state.navigations = []
+  emptyPage.onEmptyAction()
+  assertEqual(state.navigations.length, 0, '普通成员空态无跳转')
+
+  const profilePage = instantiate('pages/profile/index.js')
+  profilePage.onLoad()
+  await sleep(40)
+  assertEqual(profilePage.data.canCreate, false, '我的页普通成员不可发起')
+  state.navigations = []
+  profilePage.goCreateVote()
+  assertEqual(state.navigations.length, 0, '我的页普通成员不能跳转创建页')
+
+  // 直接进入创建页：提示并返回上一页，不能提交
+  const before = mock.db().votes.length
+  const createPage = instantiate('pages/votes/create.js')
+  state.toasts = []
+  state.navigations = []
+  createPage.onLoad()
+  await sleep(30)
+  assertEqual(createPage.data.canCreate, false)
+  assertEqual(state.toasts[state.toasts.length - 1], '仅家庭管理员可发起投票', '创建页拦截提示')
+  assert(state.navigations.indexOf('back') >= 0, '创建页被拦截后返回上一页')
+  createPage.onQuestionInput({ detail: { value: '成员越权发起' } })
+  createPage.onOptionAInput({ detail: { value: 'A' } })
+  createPage.onOptionBInput({ detail: { value: 'B' } })
+  createPage.submit()
+  await sleep(30)
+  assertEqual(mock.db().votes.length, before, '被拦截的成员不能创建投票')
+
+  // 切回管理员后恢复可发起
+  mock.setRole('admin')
+  const back = await req.request('/votes', { data: { status: 'open', page: 1, page_size: 1 } })
+  assertEqual(back.can_create, true, '切回管理员后恢复 can_create=true')
+})
+
+/* 17. can_create 缺失降级 */
+check('can_create 缺失/请求失败：按不可发起处理，不报错、不白屏', async function () {
+  resetState()
+  const originalRequest = mock.request
+  mock.request = function (options) {
+    return originalRequest(options).then(function (res) {
+      if (options && options.url === '/votes' && res && typeof res === 'object') {
+        const copy = Object.assign({}, res)
+        delete copy.can_create
+        return copy
+      }
+      return res
+    })
+  }
+  try {
+    const raw = await req.request('/votes', { data: { status: 'open', page: 1, page_size: 20 } })
+    assertEqual(typeof raw.can_create, 'undefined', '模拟老接口不返回 can_create')
+
+    const listPage = instantiate('pages/votes/index.js')
+    listPage.onLoad()
+    await sleep()
+    assertEqual(listPage.data.loading, false, '列表不能卡在 loading')
+    assertEqual(listPage.data.list.length, 4, '老接口仍展示列表')
+    assertEqual(listPage.data.canCreate, false, 'can_create 缺失按不可发起处理')
+    state.toasts = []
+    state.navigations = []
+    listPage.goCreate()
+    assertEqual(state.navigations.length, 0, 'can_create 缺失不能进入创建页')
+    assertEqual(state.toasts[state.toasts.length - 1], '仅家庭管理员可发起投票')
+
+    const profilePage = instantiate('pages/profile/index.js')
+    profilePage.onLoad()
+    await sleep(40)
+    assertEqual(profilePage.data.canCreate, false, '我的页 can_create 缺失按不可发起处理')
+    assertEqual(profilePage.data.voteOpenCount, 4, '我的页仍正常展示进行中数量')
+
+    const createPage = instantiate('pages/votes/create.js')
+    state.toasts = []
+    state.navigations = []
+    createPage.onLoad()
+    await sleep(30)
+    assertEqual(state.toasts[state.toasts.length - 1], '仅家庭管理员可发起投票', '创建页老接口降级拦截')
+    assert(state.navigations.indexOf('back') >= 0, '创建页老接口降级返回上一页')
+  } finally {
+    mock.request = originalRequest
+  }
+
+  // 请求失败同样按不可发起处理
+  resetState()
+  req.setUseMock(false)
+  state.failNetwork = true
+  const failPage = instantiate('pages/votes/index.js')
+  failPage.onLoad()
+  await sleep(40)
+  assertEqual(failPage.data.loading, false)
+  assertEqual(failPage.data.canCreate, false, '请求失败按不可发起处理')
+  assertEqual(failPage.data.emptyActionText, '', '请求失败不展示发起按钮')
+  assert(failPage.data.emptyText.length > 0, '失败时仍展示空态不白屏')
+  req.setUseMock(true)
+  state.failNetwork = false
+  mock.reset()
+})
+
 async function main () {
   let passed = 0
   for (const item of checks) {

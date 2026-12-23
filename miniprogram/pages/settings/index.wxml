@@ -40,6 +40,22 @@
         <text class="settings__copy" bindtap="resetMock">重置</text>
       </view>
       <text class="settings__desc">重置会恢复演示用的家庭、成员、账户、分类与近 6 个月流水。</text>
+      <view class="settings__role-row">
+        <text class="card-title">当前身份</text>
+        <view class="settings__roles">
+          <view
+            class="settings__role {{mockRole === 'admin' ? 'settings__role--active' : ''}}"
+            data-role="admin"
+            bindtap="switchMockRole"
+          >管理员</view>
+          <view
+            class="settings__role {{mockRole === 'member' ? 'settings__role--active' : ''}}"
+            data-role="member"
+            bindtap="switchMockRole"
+          >普通成员</view>
+        </view>
+      </view>
+      <text class="settings__desc">切换当前身份用于验证家庭投票的发起权限：仅管理员/创建者可发起投票。</text>
     </view>
 
     <view class="settings__foot">

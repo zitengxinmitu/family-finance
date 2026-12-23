@@ -49,9 +49,24 @@ function resetDb () {
   return db
 }
 
+function roleLabel (role) {
+  if (role === 'owner') return '创建者'
+  if (role === 'admin') return '管理员'
+  return '成员'
+}
+
 function currentFamily () {
   const data = getDb()
-  return data.families.filter(function (f) { return f.id === data.current_family_id })[0] || data.families[0]
+  const family = data.families.filter(function (f) { return f.id === data.current_family_id })[0] || data.families[0]
+  if (!family) return family
+  const me = currentMember()
+  if (me && me.role) {
+    return Object.assign({}, family, {
+      role: me.role,
+      role_label: me.role_label || roleLabel(me.role)
+    })
+  }
+  return family
 }
 
 function familyTransactions () {
@@ -320,11 +335,58 @@ function normalize (payload) {
 function currentMember () {
   const data = getDb()
   const members = data.members[data.current_family_id] || []
+  if (data.current_member_id) {
+    const byId = members.filter(function (m) { return m.id === data.current_member_id })[0]
+    if (byId) return byId
+  }
   const nickname = data.user && data.user.nickname
+  const explicitRole = data.user && data.user.role
+  if (explicitRole === 'owner' || explicitRole === 'admin' || explicitRole === 'member') {
+    const fallback = members.filter(function (m) { return m.role === explicitRole })[0]
+    if (fallback) return fallback
+    return { id: (data.user && data.user.id) || 'u_1', name: nickname || '我', role: explicitRole, role_label: roleLabel(explicitRole) }
+  }
   const hit = members.filter(function (m) { return m.name === nickname })[0]
   if (hit) return hit
   if (members.length) return members[0]
-  return { id: 'u_1', name: nickname || '我', role: 'member' }
+  return { id: 'u_1', name: nickname || '我', role: 'member', role_label: '成员' }
+}
+
+function canCreateVote () {
+  const role = currentMember().role
+  return role === 'owner' || role === 'admin'
+}
+
+/** 切换 mock 当前身份：owner/admin 视为管理员，其余为普通成员 */
+function setRole (role) {
+  const data = getDb()
+  const members = data.members[data.current_family_id] || []
+  const normalized = role === 'owner' ? 'owner' : role === 'admin' ? 'admin' : 'member'
+  let target
+  if (normalized === 'member') {
+    target = members.filter(function (m) { return m.role === 'member' })[0]
+  } else if (normalized === 'owner') {
+    target = members.filter(function (m) { return m.role === 'owner' })[0] ||
+      members.filter(function (m) { return m.role === 'admin' })[0]
+  } else {
+    target = members.filter(function (m) { return m.role === 'admin' })[0] ||
+      members.filter(function (m) { return m.role === 'owner' })[0]
+  }
+  if (target) {
+    data.current_member_id = target.id
+    data.user = Object.assign({}, data.user, {
+      id: target.id,
+      nickname: target.name,
+      initial: target.initial || String(target.name || '我').slice(0, 1),
+      color: target.color || (data.user && data.user.color),
+      role: target.role
+    })
+  } else {
+    delete data.current_member_id
+    data.user = Object.assign({}, data.user, { role: normalized })
+  }
+  save()
+  return target || currentMember()
 }
 
 function voteIsExpired (vote) {
@@ -647,7 +709,8 @@ const routes = [
       const paged = paginate(list, page, pageSize)
       return {
         list: paged.list.map(voteBase),
-        pagination: { page: page, page_size: pageSize, total: list.length }
+        pagination: { page: page, page_size: pageSize, total: list.length },
+        can_create: canCreateVote()
       }
     }
   },
@@ -765,5 +828,10 @@ function request (options) {
 module.exports = {
   request,
   reset: resetDb,
-  db: getDb
+  db: getDb,
+  setRole: setRole,
+  setCurrentRole: setRole,
+  currentRole: function () { return currentMember().role },
+  currentMember: currentMember,
+  canCreateVote: canCreateVote
 }

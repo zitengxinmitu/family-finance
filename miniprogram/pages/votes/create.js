@@ -61,12 +61,42 @@ Page({
     ],
     colorA: COLOR_A,
     colorB: COLOR_B,
+    canCreate: false,
+    permissionChecked: false,
     submitting: false
   },
 
   onLoad () {
     this._submitting = false
+    this._blocked = false
     this.setData({ deadlineHint: deadlineHint('3d') })
+    this.checkPermission()
+  },
+
+  checkPermission () {
+    const app = getApp()
+    const ready = app && app.ensureReady ? app.ensureReady() : Promise.resolve()
+    return ready
+      .then(function () { return request('/votes', { data: { status: 'open', page: 1, page_size: 1 } }) })
+      .then((res) => {
+        // can_create 缺失或非 true 时按不可发起处理
+        const allowed = !!(res && res.can_create === true)
+        this.setData({ canCreate: allowed, permissionChecked: true })
+        if (!allowed) this.blockCreate()
+      })
+      .catch(() => {
+        this.setData({ canCreate: false, permissionChecked: true })
+        this.blockCreate()
+      })
+  },
+
+  blockCreate () {
+    if (this._blocked) return
+    this._blocked = true
+    this._submitting = false
+    this.setData({ submitting: false })
+    wx.showToast({ title: '仅家庭管理员可发起投票', icon: 'none' })
+    this.backToList()
   },
 
   onQuestionInput (e) {
@@ -120,6 +150,10 @@ Page({
 
   submit () {
     if (this._submitting) return
+    if (this._blocked || (this.data.permissionChecked && !this.data.canCreate)) {
+      this.blockCreate()
+      return
+    }
     const result = this.validate()
     if (result.error) {
       toast(result.error)

@@ -3,7 +3,7 @@ const { decorateVote } = require('../../utils/vote')
 
 const PAGE_SIZE = 20
 
-function emptyStateOf (tab) {
+function emptyStateOf (tab, canCreate) {
   if (tab === 'closed') {
     return {
       emptyText: '还没有已结束的投票',
@@ -14,14 +14,14 @@ function emptyStateOf (tab) {
   if (tab === 'all') {
     return {
       emptyText: '还没有家庭投票',
-      emptyHint: '发起一次 A/B 投票，听听家人的意见',
-      emptyActionText: '发起投票'
+      emptyHint: canCreate ? '发起一次 A/B 投票，听听家人的意见' : '家庭里发起投票后会显示在这里',
+      emptyActionText: canCreate ? '发起投票' : ''
     }
   }
   return {
     emptyText: '还没有进行中的投票',
-    emptyHint: '遇到分歧？发起一次 A/B 投票吧',
-    emptyActionText: '发起投票'
+    emptyHint: canCreate ? '遇到分歧？发起一次 A/B 投票吧' : '家庭里发起投票后会显示在这里',
+    emptyActionText: canCreate ? '发起投票' : ''
   }
 }
 
@@ -39,6 +39,7 @@ Page({
     loading: true,
     loadingMore: false,
     hasMore: false,
+    canCreate: false,
     emptyText: '',
     emptyHint: '',
     emptyActionText: ''
@@ -99,24 +100,27 @@ Page({
           : list.length
         const pageSize = Number(pagination.page_size) || PAGE_SIZE
         const hasMore = items.length > 0 && page * pageSize < total
+        // can_create 缺失或非 true 时按不可发起处理
+        const canCreate = !!(res && res.can_create === true)
         this.setData(Object.assign({
           list: list,
           page: page,
           total: total,
           hasMore: hasMore,
+          canCreate: canCreate,
           loading: false,
           loadingMore: false
-        }, list.length ? { emptyText: '', emptyHint: '', emptyActionText: '' } : emptyStateOf(this.data.tab)))
+        }, list.length ? { emptyText: '', emptyHint: '', emptyActionText: '' } : emptyStateOf(this.data.tab, canCreate)))
       })
       .catch((err) => {
         if (seq !== this._seq) return
         if (fromPull && wx.stopPullDownRefresh) wx.stopPullDownRefresh()
-        const patch = { loading: false, loadingMore: false, hasMore: false }
+        const patch = { loading: false, loadingMore: false, hasMore: false, canCreate: false }
         if (reset) {
           patch.list = []
           patch.page = 0
           patch.total = 0
-          Object.assign(patch, emptyStateOf(this.data.tab))
+          Object.assign(patch, emptyStateOf(this.data.tab, false))
         }
         this.setData(patch)
         // mock 关闭或网络异常时保留页面与空态，不白屏
@@ -135,7 +139,7 @@ Page({
       hasMore: false,
       loading: true,
       loadingMore: false
-    }, emptyStateOf(key)))
+    }, emptyStateOf(key, this.data.canCreate)))
     this.loadList(true)
   },
 
@@ -146,6 +150,10 @@ Page({
   },
 
   goCreate () {
+    if (!this.data.canCreate) {
+      wx.showToast({ title: '仅家庭管理员可发起投票', icon: 'none' })
+      return
+    }
     wx.navigateTo({ url: '/pages/votes/create' })
   },
 

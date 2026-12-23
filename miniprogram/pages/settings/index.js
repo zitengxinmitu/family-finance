@@ -9,6 +9,7 @@ Page({
     useMock: true,
     baseUrl: '',
     tokenExists: false,
+    mockRole: 'admin',
     appName: config.appName,
     version: VERSION
   },
@@ -18,10 +19,24 @@ Page({
   },
 
   refresh () {
+    const role = mock.currentRole()
     this.setData({
       useMock: req.useMock(),
       baseUrl: config.baseUrl,
-      tokenExists: !!req.getToken()
+      tokenExists: !!req.getToken(),
+      mockRole: role === 'owner' || role === 'admin' ? 'admin' : 'member'
+    })
+  },
+
+  switchMockRole (e) {
+    const role = e.currentTarget.dataset.role
+    if (!role || role === this.data.mockRole) return
+    mock.setRole(role)
+    getApp().markDirty()
+    this.refresh()
+    wx.showToast({
+      title: role === 'admin' ? '已切换为管理员' : '已切换为普通成员',
+      icon: 'none'
     })
   },
 

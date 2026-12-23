@@ -34,6 +34,38 @@
   margin-top: 24rpx;
 }
 
+.settings__role-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 24rpx;
+}
+
+.settings__roles {
+  display: flex;
+  align-items: center;
+  background: #F7F8FA;
+  border-radius: 14rpx;
+  padding: 4rpx;
+}
+
+.settings__role {
+  min-width: 112rpx;
+  height: 52rpx;
+  line-height: 52rpx;
+  padding: 0 16rpx;
+  text-align: center;
+  font-size: 24rpx;
+  color: #8A9099;
+  border-radius: 10rpx;
+}
+
+.settings__role--active {
+  background: #FFFFFF;
+  color: #0E7490;
+  font-weight: 600;
+}
+
 .settings__foot {
   padding: 40rpx 0 8rpx;
   display: flex;

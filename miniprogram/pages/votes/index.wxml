@@ -10,7 +10,7 @@
           bindtap="onTabTap"
         >{{item.label}}</view>
       </view>
-      <view class="votes__create" bindtap="goCreate">＋ 发起</view>
+      <view class="votes__create" wx:if="{{canCreate}}" bindtap="goCreate">＋ 发起</view>
     </view>
 
     <view class="loading" wx:if="{{loading}}">加载中…</view>

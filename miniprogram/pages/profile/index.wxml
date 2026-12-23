@@ -51,6 +51,12 @@
         <text class="cell__extra">{{voteOpenCount}} 个进行中</text>
         <text class="cell__arrow">›</text>
       </view>
+      <view class="cell" wx:if="{{canCreate}}" bindtap="goCreateVote">
+        <view class="cell__icon">起</view>
+        <text class="cell__label">发起投票</text>
+        <text class="cell__extra">A/B 投票</text>
+        <text class="cell__arrow">›</text>
+      </view>
       <view class="cell" bindtap="goExport">
         <view class="cell__icon">备</view>
         <text class="cell__label">数据导出与备份</text>
