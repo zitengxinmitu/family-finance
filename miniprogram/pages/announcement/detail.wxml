@@ -1,10 +1,11 @@
 <view class="page announcement">
   <view class="container">
     <view class="card" wx:if="{{item}}">
-      <text class="announcement__title">{{item.title}}</text>
+      <text class="announcement__title">{{titleText}}</text>
       <text class="announcement__meta" wx:if="{{item.created_at}}">{{item.created_at}}</text>
       <view class="announcement__body">
-        <text class="announcement__line" wx:for="{{paragraphs}}" wx:key="*this">{{item}}</text>
+        <rich-text wx:if="{{hasContent}}" class="announcement__richtext" nodes="{{nodes}}"></rich-text>
+        <text class="announcement__empty" wx:else>暂无正文内容</text>
       </view>
     </view>
 

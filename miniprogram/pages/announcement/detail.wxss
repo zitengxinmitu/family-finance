@@ -8,6 +8,7 @@
   font-weight: 600;
   color: #1F2329;
   line-height: 1.5;
+  word-break: break-word;
 }
 
 .announcement__meta {
@@ -23,16 +24,15 @@
   border-top: 1rpx solid #EEF0F2;
 }
 
-.announcement__line {
+/* rich-text 不继承页面样式，字号/行高/颜色/段间距在 utils/html.js 节点 style 中显式设置 */
+.announcement__richtext {
   display: block;
-  margin-bottom: 16rpx;
-  font-size: 27rpx;
-  color: #3D434B;
-  line-height: 1.75;
-  white-space: normal;
-  word-break: break-word;
+  width: 100%;
 }
 
-.announcement__line:last-child {
-  margin-bottom: 0;
+.announcement__empty {
+  display: block;
+  font-size: 27rpx;
+  color: #8A9099;
+  line-height: 1.75;
 }

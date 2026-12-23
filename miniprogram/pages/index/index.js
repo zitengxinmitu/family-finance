@@ -9,6 +9,7 @@ const {
   percentText
 } = require('../../utils/format')
 const { tintClass } = require('../../utils/tint')
+const { htmlToText } = require('../../utils/html')
 
 Page({
   data: {
@@ -137,7 +138,7 @@ Page({
         const notice = unread.length
           ? {
               id: unread[0].id,
-              title: unread[0].title,
+              title: htmlToText(unread[0].title, true) || '公告',
               createdAt: unread[0].created_at || ''
             }
           : null
