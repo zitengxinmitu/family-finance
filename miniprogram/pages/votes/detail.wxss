@@ -1,0 +1,247 @@
+.vote-detail {
+  padding-bottom: calc(72rpx + env(safe-area-inset-bottom));
+}
+
+.vote-detail__head {
+  padding: 26rpx;
+}
+
+.vote-detail__deadline {
+  font-size: 22rpx;
+}
+
+.vote-detail__title {
+  display: block;
+  margin-top: 18rpx;
+  font-size: 36rpx;
+  font-weight: 600;
+  color: #1F2329;
+  line-height: 1.45;
+  word-break: break-word;
+}
+
+.vote-detail__desc {
+  display: block;
+  margin-top: 14rpx;
+  font-size: 26rpx;
+  color: #5A6069;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.vote-detail__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 20rpx;
+  padding-top: 18rpx;
+  border-top: 1rpx solid #EEF0F2;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+/* 状态标签 */
+.vote-tag {
+  padding: 6rpx 14rpx;
+  border-radius: 12rpx;
+  font-size: 22rpx;
+  line-height: 1.3;
+}
+
+.vote-tag--active {
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+}
+
+.vote-tag--ended,
+.vote-tag--expired {
+  background: #F2F3F5;
+  color: #8A9099;
+}
+
+/* 对战区 */
+.vote-detail__battle {
+  padding: 26rpx;
+}
+
+.battle-head {
+  margin-bottom: 20rpx;
+}
+
+.battle-head__title {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.battle-option {
+  padding: 24rpx;
+  border-radius: 20rpx;
+  border: 2rpx solid #EEF0F2;
+  background: #FFFFFF;
+  transition: border-color 200ms ease, background 200ms ease;
+}
+
+.battle-option--mine {
+  border-color: #0E7490;
+  background: rgba(14, 116, 144, 0.04);
+}
+
+.battle-option--lead:not(.battle-option--mine) {
+  border-color: rgba(14, 116, 144, 0.35);
+}
+
+.battle-option--readonly {
+  opacity: 0.92;
+}
+
+.battle-option__head {
+  display: flex;
+  align-items: center;
+}
+
+.battle-option__badge {
+  width: 44rpx;
+  height: 44rpx;
+  line-height: 44rpx;
+  text-align: center;
+  border-radius: 12rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.battle-option__badge--b {
+  background: #1F9AB7;
+}
+
+.battle-option__text {
+  flex: 1;
+  min-width: 0;
+  margin: 0 16rpx;
+  font-size: 29rpx;
+  font-weight: 600;
+  color: #1F2329;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.battle-option__percent {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #0E7490;
+  flex-shrink: 0;
+}
+
+.battle-option__progress {
+  margin-top: 18rpx;
+  height: 14rpx;
+}
+
+.progress-bar--b {
+  background: #1F9AB7;
+}
+
+.battle-option__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14rpx;
+}
+
+.battle-option__votes {
+  font-size: 24rpx;
+  color: #5A6069;
+}
+
+.battle-option__tags {
+  display: flex;
+  align-items: center;
+}
+
+.mini-tag {
+  margin-left: 10rpx;
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+  font-size: 20rpx;
+}
+
+.mini-tag--lead {
+  background: #F2F3F5;
+  color: #5A6069;
+}
+
+.battle-option__btn {
+  margin-top: 18rpx;
+  height: 66rpx;
+  line-height: 66rpx;
+  text-align: center;
+  border-radius: 16rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.battle-option--b .battle-option__btn {
+  background: #1F9AB7;
+}
+
+.battle-option__btn--done {
+  background: rgba(14, 116, 144, 0.1) !important;
+  color: #0E7490;
+}
+
+.battle-option__btn--done.battle-option__btn {
+  color: #0E7490;
+}
+
+.battle-vs {
+  padding: 14rpx 0;
+  text-align: center;
+  font-size: 22rpx;
+  font-weight: 600;
+  color: #C4C9D0;
+}
+
+.battle-banner {
+  margin-top: 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 14rpx;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0E7490;
+  font-size: 24rpx;
+  text-align: center;
+}
+
+.battle-banner--muted {
+  background: #F7F8FA;
+  color: #8A9099;
+}
+
+.vote-detail__actions {
+  padding: 24rpx 4rpx 0;
+  text-align: center;
+}
+
+.vote-detail__hint {
+  display: block;
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+.vote-detail__close {
+  margin-top: 20rpx;
+  height: 84rpx;
+  line-height: 84rpx;
+  font-size: 27rpx;
+}
+
+.vote-detail__empty {
+  margin-top: 20rpx;
+}

@@ -1,0 +1,157 @@
+.vote-create {
+  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
+}
+
+.vote-form {
+  padding: 28rpx 26rpx 10rpx;
+}
+
+.vote-form__preview {
+  display: flex;
+  align-items: center;
+  padding: 20rpx 22rpx;
+  margin-bottom: 26rpx;
+  border-radius: 18rpx;
+  background: #F7F8FA;
+}
+
+.vote-form__preview-side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.vote-form__preview-side--right {
+  justify-content: flex-end;
+}
+
+.vote-form__preview-label {
+  width: 40rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  text-align: center;
+  border-radius: 12rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.vote-form__preview-label--b {
+  background: #1F9AB7;
+  order: 2;
+  margin-left: 12rpx;
+}
+
+.vote-form__preview-text {
+  margin-left: 12rpx;
+  font-size: 25rpx;
+  color: #1F2329;
+}
+
+.vote-form__preview-side--right .vote-form__preview-text {
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.vote-form__vs {
+  margin: 0 16rpx;
+  font-size: 21rpx;
+  color: #C4C9D0;
+  font-weight: 600;
+}
+
+.vote-field {
+  margin-bottom: 26rpx;
+}
+
+.vote-field__label {
+  display: block;
+  margin-bottom: 12rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.vote-field__input,
+.vote-field__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 20rpx 22rpx;
+  border-radius: 16rpx;
+  background: #F7F8FA;
+  font-size: 27rpx;
+  color: #1F2329;
+}
+
+.vote-field__input {
+  height: 84rpx;
+}
+
+.vote-field__textarea {
+  height: 160rpx;
+  line-height: 1.6;
+}
+
+.vote-field__input--error {
+  background: #FFF5F4;
+}
+
+.vote-field__ph {
+  color: #B4B9C2;
+}
+
+.vote-field__error {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 22rpx;
+  color: #F04438;
+}
+
+.vote-field__hint {
+  display: block;
+  margin-top: 10rpx;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.vote-field__deadline {
+  display: flex;
+  align-items: center;
+}
+
+.vote-field__picker {
+  flex: 1;
+}
+
+.vote-field__picker + .vote-field__picker {
+  margin-left: 16rpx;
+}
+
+.vote-field__picker-box {
+  height: 84rpx;
+  line-height: 84rpx;
+  padding: 0 22rpx;
+  border-radius: 16rpx;
+  background: #F7F8FA;
+  font-size: 27rpx;
+  color: #1F2329;
+}
+
+.vote-create__submit-wrap {
+  padding-top: 12rpx;
+}
+
+.vote-create__submit {
+  height: 92rpx;
+  line-height: 92rpx;
+  text-align: center;
+  font-size: 30rpx;
+  border-radius: 20rpx;
+}
+
+.vote-create__submit--disabled {
+  opacity: 0.6;
+}

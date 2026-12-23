@@ -197,10 +197,108 @@ function defaultAnnouncements (familyId) {
   ]
 }
 
+/** 投票演示时间：相对当前时间生成，保证进行中 / 已结束 / 已过期边界都能看到 */
+function dateTimeOffset (dayOffset, hour, minute) {
+  const d = new Date()
+  d.setDate(d.getDate() + dayOffset)
+  d.setHours(hour == null ? 20 : hour, minute == null ? 0 : minute, 0, 0)
+  return dateStr(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+}
+
+function defaultVotes () {
+  const votes = [
+    {
+      id: 'v_weekend',
+      family_id: 'fam_home',
+      title: '周末家庭聚餐去哪吃？',
+      description: '这周六晚餐，大家投票决定～',
+      option_a: '在家做火锅',
+      option_b: '出去吃烤鱼',
+      deadline: dateTimeOffset(3, 20, 0),
+      status: 'active',
+      creator_id: 'm_mom',
+      creator_name: '林小青',
+      created_at: dateTimeOffset(-1, 19, 30),
+      ended_at: ''
+    },
+    {
+      id: 'v_trip',
+      family_id: 'fam_home',
+      title: '下个月短途游目的地',
+      description: '两天一夜，选一个全家都轻松的地方。',
+      option_a: '周边古镇',
+      option_b: '海边露营',
+      deadline: dateTimeOffset(5, 21, 0),
+      status: 'active',
+      creator_id: 'm_dad',
+      creator_name: '陈小满',
+      created_at: dateTimeOffset(-2, 10, 0),
+      ended_at: ''
+    },
+    {
+      id: 'v_zero',
+      family_id: 'fam_home',
+      title: '客厅要不要换地毯？',
+      description: '刚发起的投票，还没有人投票。',
+      option_a: '换新的',
+      option_b: '先不换',
+      deadline: dateTimeOffset(7, 12, 0),
+      status: 'active',
+      creator_id: 'm_dad',
+      creator_name: '陈小满',
+      created_at: dateTimeOffset(-3, 8, 0),
+      ended_at: ''
+    },
+    {
+      id: 'v_ended',
+      family_id: 'fam_home',
+      title: '暑假亲子活动投票',
+      description: '已经结束的投票，用于查看最终结果。',
+      option_a: '博物馆',
+      option_b: '动物园',
+      deadline: dateTimeOffset(2, 20, 0),
+      status: 'ended',
+      creator_id: 'm_mom',
+      creator_name: '林小青',
+      created_at: dateTimeOffset(-8, 9, 0),
+      ended_at: dateTimeOffset(-1, 18, 0)
+    },
+    {
+      id: 'v_expired',
+      family_id: 'fam_home',
+      title: '上周日早餐吃什么',
+      description: '截止时间已过，自动变为已过期。',
+      option_a: '豆浆油条',
+      option_b: '三明治',
+      deadline: dateTimeOffset(-2, 9, 0),
+      status: 'active',
+      creator_id: 'm_dad',
+      creator_name: '陈小满',
+      created_at: dateTimeOffset(-5, 8, 30),
+      ended_at: ''
+    }
+  ]
+  const vote_records = [
+    { id: 'vr_1', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-1, 20, 0), updated_at: dateTimeOffset(-1, 20, 0) },
+    { id: 'vr_2', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_mom', option: 'b', created_at: dateTimeOffset(-1, 20, 10), updated_at: dateTimeOffset(-1, 20, 10) },
+    { id: 'vr_10', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_girl', option: 'a', created_at: dateTimeOffset(-1, 20, 15), updated_at: dateTimeOffset(-1, 20, 15) },
+    { id: 'vr_11', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_boy', option: 'b', created_at: dateTimeOffset(-1, 20, 20), updated_at: dateTimeOffset(-1, 20, 20) },
+    { id: 'vr_3', vote_id: 'v_trip', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-2, 11, 0), updated_at: dateTimeOffset(-2, 11, 0) },
+    { id: 'vr_4', vote_id: 'v_trip', family_id: 'fam_home', member_id: 'm_girl', option: 'a', created_at: dateTimeOffset(-2, 12, 0), updated_at: dateTimeOffset(-2, 12, 0) },
+    { id: 'vr_5', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-7, 10, 0), updated_at: dateTimeOffset(-7, 10, 0) },
+    { id: 'vr_6', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_mom', option: 'a', created_at: dateTimeOffset(-7, 10, 5), updated_at: dateTimeOffset(-7, 10, 5) },
+    { id: 'vr_7', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_girl', option: 'b', created_at: dateTimeOffset(-7, 10, 10), updated_at: dateTimeOffset(-7, 10, 10) },
+    { id: 'vr_8', vote_id: 'v_expired', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-5, 9, 0), updated_at: dateTimeOffset(-5, 9, 0) },
+    { id: 'vr_9', vote_id: 'v_expired', family_id: 'fam_home', member_id: 'm_mom', option: 'b', created_at: dateTimeOffset(-5, 9, 5), updated_at: dateTimeOffset(-5, 9, 5) }
+  ]
+  return { votes: votes, vote_records: vote_records }
+}
+
 function buildDb () {
   const now = new Date()
   const current = monthKey(now)
   const transactions = buildTransactions('fam_home', MEMBERS)
+  const voteData = defaultVotes()
   return {
     version: 1,
     user: {
@@ -236,6 +334,8 @@ function buildDb () {
     }),
     transactions: transactions,
     announcements: defaultAnnouncements('fam_home'),
+    votes: voteData.votes,
+    vote_records: voteData.vote_records,
     budgets: {
       ['fam_home:' + current]: {
         total: 12000,
@@ -245,4 +345,4 @@ function buildDb () {
   }
 }
 
-module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }
+module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements, defaultVotes }

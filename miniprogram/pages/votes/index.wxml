@@ -1,0 +1,79 @@
+<view class="page page--fab votes-page">
+  <view class="container">
+    <view class="votes-head">
+      <view>
+        <text class="votes-head__title">家庭投票</text>
+        <text class="votes-head__sub">A / B 对战，一起做决定</text>
+      </view>
+    </view>
+
+    <!-- 状态筛选 -->
+    <view class="votes-tabs">
+      <view
+        class="votes-tab {{tab === item.key ? 'votes-tab--active' : ''}}"
+        wx:for="{{tabs}}"
+        wx:key="key"
+        data-key="{{item.key}}"
+        bindtap="onTab"
+      >{{item.label}}</view>
+    </view>
+
+    <!-- 投票列表 -->
+    <block wx:if="{{votes.length}}">
+      <view
+        class="card vote-card"
+        wx:for="{{votes}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="goDetail"
+      >
+        <view class="vote-card__head">
+          <text class="vote-card__title ellipsis">{{item.title}}</text>
+          <view class="vote-card__tags">
+            <text class="vote-tag vote-tag--tie" wx:if="{{item.isTie}}">平票</text>
+            <text class="vote-tag vote-tag--{{item.statusKey}}">{{item.statusText}}</text>
+          </view>
+        </view>
+
+        <view class="vote-card__battle">
+          <view class="vote-side {{item.myVote === 'a' ? 'vote-side--mine' : ''}}">
+            <view class="vote-side__badge">A</view>
+            <text class="vote-side__text ellipsis">{{item.optionA.text}}</text>
+            <text class="vote-side__count">{{item.optionA.votes}} 票</text>
+          </view>
+          <text class="vote-card__vs">VS</text>
+          <view class="vote-side vote-side--right {{item.myVote === 'b' ? 'vote-side--mine' : ''}}">
+            <view class="vote-side__badge vote-side__badge--b">B</view>
+            <text class="vote-side__text ellipsis">{{item.optionB.text}}</text>
+            <text class="vote-side__count">{{item.optionB.votes}} 票</text>
+          </view>
+        </view>
+
+        <view class="battle-bar">
+          <view class="battle-bar__seg battle-bar__seg--a" style="width: {{item.optionA.barWidth}}%"></view>
+          <view class="battle-bar__seg battle-bar__seg--b" style="width: {{item.optionB.barWidth}}%"></view>
+        </view>
+
+        <view class="vote-card__foot">
+          <text class="muted">共 {{item.totalVotes}} 人投票</text>
+          <text class="vote-card__mine" wx:if="{{item.myVote}}">我投了 {{item.myVote === 'a' ? 'A' : 'B'}}</text>
+          <text class="vote-card__unvoted" wx:elif="{{item.statusKey === 'active'}}">我还没投</text>
+          <text class="muted" wx:else>{{item.deadlineText}}</text>
+        </view>
+
+        <view class="vote-card__meta">
+          <text class="ellipsis">{{item.creatorName}} 发起</text>
+          <text class="vote-card__deadline">{{item.deadlineText}}</text>
+        </view>
+      </view>
+    </block>
+
+    <view class="card votes-empty" wx:elif="{{!loading}}">
+      <empty-state text="{{emptyText}}" hint="{{emptyHint}}" mark="{{emptyMark}}" />
+    </view>
+
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+  </view>
+
+  <view class="votes-fab" hover-class="votes-fab--active" bindtap="goCreate">＋ 发起投票</view>
+</view>

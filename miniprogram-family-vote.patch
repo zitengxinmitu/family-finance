@@ -1,0 +1,2114 @@
+diff --git a/miniprogram/app.json b/miniprogram/app.json
+index ef150ed..ce1f839 100644
+--- a/miniprogram/app.json
++++ b/miniprogram/app.json
+@@ -10,7 +10,10 @@
+     "pages/accounts/index",
+     "pages/categories/index",
+     "pages/budgets/index",
+-    "pages/announcement/detail"
++    "pages/announcement/detail",
++    "pages/votes/index",
++    "pages/votes/create",
++    "pages/votes/detail"
+   ],
+   "window": {
+     "backgroundTextStyle": "dark",
+diff --git a/miniprogram/mock/data.js b/miniprogram/mock/data.js
+index ab06bd2..16dcc44 100644
+--- a/miniprogram/mock/data.js
++++ b/miniprogram/mock/data.js
+@@ -197,10 +197,108 @@ function defaultAnnouncements (familyId) {
+   ]
+ }
+ 
++/** 投票演示时间：相对当前时间生成，保证进行中 / 已结束 / 已过期边界都能看到 */
++function dateTimeOffset (dayOffset, hour, minute) {
++  const d = new Date()
++  d.setDate(d.getDate() + dayOffset)
++  d.setHours(hour == null ? 20 : hour, minute == null ? 0 : minute, 0, 0)
++  return dateStr(d) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
++}
++
++function defaultVotes () {
++  const votes = [
++    {
++      id: 'v_weekend',
++      family_id: 'fam_home',
++      title: '周末家庭聚餐去哪吃？',
++      description: '这周六晚餐，大家投票决定～',
++      option_a: '在家做火锅',
++      option_b: '出去吃烤鱼',
++      deadline: dateTimeOffset(3, 20, 0),
++      status: 'active',
++      creator_id: 'm_mom',
++      creator_name: '林小青',
++      created_at: dateTimeOffset(-1, 19, 30),
++      ended_at: ''
++    },
++    {
++      id: 'v_trip',
++      family_id: 'fam_home',
++      title: '下个月短途游目的地',
++      description: '两天一夜，选一个全家都轻松的地方。',
++      option_a: '周边古镇',
++      option_b: '海边露营',
++      deadline: dateTimeOffset(5, 21, 0),
++      status: 'active',
++      creator_id: 'm_dad',
++      creator_name: '陈小满',
++      created_at: dateTimeOffset(-2, 10, 0),
++      ended_at: ''
++    },
++    {
++      id: 'v_zero',
++      family_id: 'fam_home',
++      title: '客厅要不要换地毯？',
++      description: '刚发起的投票，还没有人投票。',
++      option_a: '换新的',
++      option_b: '先不换',
++      deadline: dateTimeOffset(7, 12, 0),
++      status: 'active',
++      creator_id: 'm_dad',
++      creator_name: '陈小满',
++      created_at: dateTimeOffset(-3, 8, 0),
++      ended_at: ''
++    },
++    {
++      id: 'v_ended',
++      family_id: 'fam_home',
++      title: '暑假亲子活动投票',
++      description: '已经结束的投票，用于查看最终结果。',
++      option_a: '博物馆',
++      option_b: '动物园',
++      deadline: dateTimeOffset(2, 20, 0),
++      status: 'ended',
++      creator_id: 'm_mom',
++      creator_name: '林小青',
++      created_at: dateTimeOffset(-8, 9, 0),
++      ended_at: dateTimeOffset(-1, 18, 0)
++    },
++    {
++      id: 'v_expired',
++      family_id: 'fam_home',
++      title: '上周日早餐吃什么',
++      description: '截止时间已过，自动变为已过期。',
++      option_a: '豆浆油条',
++      option_b: '三明治',
++      deadline: dateTimeOffset(-2, 9, 0),
++      status: 'active',
++      creator_id: 'm_dad',
++      creator_name: '陈小满',
++      created_at: dateTimeOffset(-5, 8, 30),
++      ended_at: ''
++    }
++  ]
++  const vote_records = [
++    { id: 'vr_1', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-1, 20, 0), updated_at: dateTimeOffset(-1, 20, 0) },
++    { id: 'vr_2', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_mom', option: 'b', created_at: dateTimeOffset(-1, 20, 10), updated_at: dateTimeOffset(-1, 20, 10) },
++    { id: 'vr_10', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_girl', option: 'a', created_at: dateTimeOffset(-1, 20, 15), updated_at: dateTimeOffset(-1, 20, 15) },
++    { id: 'vr_11', vote_id: 'v_weekend', family_id: 'fam_home', member_id: 'm_boy', option: 'b', created_at: dateTimeOffset(-1, 20, 20), updated_at: dateTimeOffset(-1, 20, 20) },
++    { id: 'vr_3', vote_id: 'v_trip', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-2, 11, 0), updated_at: dateTimeOffset(-2, 11, 0) },
++    { id: 'vr_4', vote_id: 'v_trip', family_id: 'fam_home', member_id: 'm_girl', option: 'a', created_at: dateTimeOffset(-2, 12, 0), updated_at: dateTimeOffset(-2, 12, 0) },
++    { id: 'vr_5', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-7, 10, 0), updated_at: dateTimeOffset(-7, 10, 0) },
++    { id: 'vr_6', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_mom', option: 'a', created_at: dateTimeOffset(-7, 10, 5), updated_at: dateTimeOffset(-7, 10, 5) },
++    { id: 'vr_7', vote_id: 'v_ended', family_id: 'fam_home', member_id: 'm_girl', option: 'b', created_at: dateTimeOffset(-7, 10, 10), updated_at: dateTimeOffset(-7, 10, 10) },
++    { id: 'vr_8', vote_id: 'v_expired', family_id: 'fam_home', member_id: 'm_dad', option: 'a', created_at: dateTimeOffset(-5, 9, 0), updated_at: dateTimeOffset(-5, 9, 0) },
++    { id: 'vr_9', vote_id: 'v_expired', family_id: 'fam_home', member_id: 'm_mom', option: 'b', created_at: dateTimeOffset(-5, 9, 5), updated_at: dateTimeOffset(-5, 9, 5) }
++  ]
++  return { votes: votes, vote_records: vote_records }
++}
++
+ function buildDb () {
+   const now = new Date()
+   const current = monthKey(now)
+   const transactions = buildTransactions('fam_home', MEMBERS)
++  const voteData = defaultVotes()
+   return {
+     version: 1,
+     user: {
+@@ -236,6 +334,8 @@ function buildDb () {
+     }),
+     transactions: transactions,
+     announcements: defaultAnnouncements('fam_home'),
++    votes: voteData.votes,
++    vote_records: voteData.vote_records,
+     budgets: {
+       ['fam_home:' + current]: {
+         total: 12000,
+@@ -245,4 +345,4 @@ function buildDb () {
+   }
+ }
+ 
+-module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }
++module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements, defaultVotes }
+diff --git a/miniprogram/mock/index.js b/miniprogram/mock/index.js
+index 182f3cf..105642d 100644
+--- a/miniprogram/mock/index.js
++++ b/miniprogram/mock/index.js
+@@ -4,7 +4,7 @@
+  * 数据保存在 Storage（ff_mock_db_v1），重启小程序后新增/删除的流水仍会保留。
+  */
+ 
+-const { buildDb, defaultAnnouncements } = require('./data')
++const { buildDb, defaultAnnouncements, defaultVotes } = require('./data')
+ const { monthKey, shiftMonth } = require('../utils/format')
+ 
+ const DB_KEY = 'ff_mock_db_v1'
+@@ -32,6 +32,13 @@ function getDb () {
+       })
+       cached.budgets = migrated
+     }
++    if (!Array.isArray(cached.votes)) {
++      const voteData = defaultVotes()
++      cached.votes = voteData.votes
++      cached.vote_records = voteData.vote_records
++    } else if (!Array.isArray(cached.vote_records)) {
++      cached.vote_records = []
++    }
+     db = cached
+   } else {
+     db = buildDb()
+@@ -296,6 +303,112 @@ function validatePayload (payload) {
+   return ''
+ }
+ 
++/* ---------- 家庭投票（A/B 对战） ---------- */
++
++function currentMember () {
++  const data = getDb()
++  const list = data.members[data.current_family_id] || []
++  const user = data.user || {}
++  const matched = list.filter(function (m) {
++    return m.name === user.nickname || m.id === user.id
++  })[0]
++  return matched || list[0] || { id: user.id || 'u_1', name: user.nickname || '我' }
++}
++
++function parseVoteTime (value) {
++  if (value == null || value === '') return null
++  const ts = new Date(String(value).trim().replace(' ', 'T')).getTime()
++  if (!isNaN(ts)) return ts
++  const m = String(value).match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/)
++  if (!m) return null
++  const parsed = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)).getTime()
++  return isNaN(parsed) ? null : parsed
++}
++
++function voteStatusOf (vote) {
++  const raw = String(vote.status || 'active').toLowerCase()
++  if (['ended', 'closed', 'finished', 'complete', 'completed'].indexOf(raw) >= 0) return 'ended'
++  if (raw === 'expired') return 'expired'
++  const deadlineTs = parseVoteTime(vote.deadline)
++  if (deadlineTs != null && deadlineTs <= Date.now()) return 'expired'
++  return 'active'
++}
++
++function voteRecordsOf (vote) {
++  return (getDb().vote_records || []).filter(function (record) {
++    return record.vote_id === vote.id && (!record.family_id || record.family_id === vote.family_id)
++  })
++}
++
++function decorateVote (vote) {
++  if (!vote) return null
++  const records = voteRecordsOf(vote)
++  const me = currentMember()
++  const votesA = records.filter(function (r) { return r.option === 'a' }).length
++  const votesB = records.filter(function (r) { return r.option === 'b' }).length
++  const total = votesA + votesB
++  const percentA = total ? Math.round((votesA / total) * 1000) / 10 : 0
++  const percentB = total ? Math.round((votesB / total) * 1000) / 10 : 0
++  const mine = records.filter(function (r) { return r.member_id === me.id })[0]
++  const myVote = mine ? mine.option : ''
++  const status = voteStatusOf(vote)
++  const isCreator = vote.creator_id === me.id
++  const deadline = vote.deadline || ''
++  const optionA = vote.option_a != null ? vote.option_a : (vote.optionA || '')
++  const optionB = vote.option_b != null ? vote.option_b : (vote.optionB || '')
++  return Object.assign({}, vote, {
++    option_a: optionA,
++    option_b: optionB,
++    deadline: deadline,
++    ends_at: deadline,
++    status: status,
++    status_text: status === 'active' ? '进行中' : status === 'ended' ? '已结束' : '已过期',
++    options: [
++      { key: 'a', label: 'A', text: optionA, votes: votesA, count: votesA, percent: percentA },
++      { key: 'b', label: 'B', text: optionB, votes: votesB, count: votesB, percent: percentB }
++    ],
++    votes_a: votesA,
++    votes_b: votesB,
++    counts: { a: votesA, b: votesB },
++    total_votes: total,
++    total: total,
++    percent_a: percentA,
++    percent_b: percentB,
++    my_vote: myVote,
++    my_choice: myVote,
++    is_creator: isCreator,
++    can_close: status === 'active' && isCreator,
++    is_tie: total > 0 && votesA === votesB
++  })
++}
++
++function voteOptionText (payload, key) {
++  const upper = key.toUpperCase()
++  const direct = payload['option_' + key] != null
++    ? payload['option_' + key]
++    : payload['option' + upper] != null
++      ? payload['option' + upper]
++      : payload[key]
++  if (direct != null) return String(direct).trim()
++  if (Array.isArray(payload.options)) {
++    const item = payload.options[key === 'a' ? 0 : 1]
++    if (item == null) return ''
++    if (typeof item === 'string') return item.trim()
++    const text = item.text != null ? item.text : item.label != null ? item.label : item.name != null ? item.name : ''
++    return String(text).trim()
++  }
++  return ''
++}
++
++function normalizeVoteDeadline (value) {
++  if (value == null || value === '') return ''
++  const ts = parseVoteTime(value)
++  if (ts == null) throw new Error('截止时间格式不正确')
++  const d = new Date(ts)
++  function p (n) { return n < 10 ? '0' + n : '' + n }
++  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
++}
++
+ function normalize (payload) {
+   const data = getDb()
+   return {
+@@ -537,6 +650,168 @@ const routes = [
+       save()
+       return { announcement: found }
+     }
++  },
++  {
++    method: 'GET',
++    pattern: /^\/votes$/,
++    handler: function (m, query) {
++      const data = getDb()
++      let list = (data.votes || [])
++        .filter(function (vote) { return vote.family_id === data.current_family_id })
++        .map(decorateVote)
++      const status = String(query.status || '').toLowerCase()
++      if (status === 'active') {
++        list = list.filter(function (vote) { return vote.status === 'active' })
++      } else if (status === 'ended' || status === 'expired') {
++        list = list.filter(function (vote) { return vote.status === status })
++      } else if (status === 'closed' || status === 'finished' || status === 'done') {
++        list = list.filter(function (vote) { return vote.status !== 'active' })
++      }
++      list.sort(function (a, b) {
++        return (parseVoteTime(b.created_at) || 0) - (parseVoteTime(a.created_at) || 0)
++      })
++      const page = Math.max(1, Number(query.page) || 1)
++      const pageSize = Math.max(1, Number(query.page_size) || 20)
++      const start = (page - 1) * pageSize
++      const slice = list.slice(start, start + pageSize)
++      return {
++        list: slice,
++        page: page,
++        page_size: pageSize,
++        total: list.length,
++        has_more: start + slice.length < list.length
++      }
++    }
++  },
++  {
++    method: 'POST',
++    pattern: /^\/votes$/,
++    handler: function (m, body) {
++      const data = getDb()
++      const title = String(body.title || '').trim()
++      if (!title) throw new Error('请填写投票标题')
++      if (title.length > 50) throw new Error('标题最多 50 个字')
++      const optionA = voteOptionText(body, 'a')
++      const optionB = voteOptionText(body, 'b')
++      if (!optionA) throw new Error('请填写选项 A')
++      if (!optionB) throw new Error('请填写选项 B')
++      if (optionA.length > 30) throw new Error('选项 A 最多 30 个字')
++      if (optionB.length > 30) throw new Error('选项 B 最多 30 个字')
++      if (optionA === optionB) throw new Error('选项 A 和选项 B 不能相同')
++      const rawDeadline = body.deadline != null
++        ? body.deadline
++        : body.ends_at != null
++          ? body.ends_at
++          : body.end_at
++      const deadline = normalizeVoteDeadline(rawDeadline)
++      if (deadline && parseVoteTime(deadline) <= Date.now()) {
++        throw new Error('截止时间需晚于当前时间')
++      }
++      const me = currentMember()
++      const vote = {
++        id: nextId('vote'),
++        family_id: data.current_family_id,
++        title: title,
++        description: String(body.description != null ? body.description : (body.desc || '')).trim(),
++        option_a: optionA,
++        option_b: optionB,
++        deadline: deadline,
++        status: 'active',
++        creator_id: me.id,
++        creator_name: me.name,
++        created_at: nowStamp(),
++        ended_at: ''
++      }
++      data.votes.unshift(vote)
++      save()
++      return { vote: decorateVote(vote) }
++    }
++  },
++  {
++    method: 'GET',
++    pattern: /^\/votes\/([^/]+)$/,
++    handler: function (m) {
++      const data = getDb()
++      const found = (data.votes || []).filter(function (vote) {
++        return vote.id === m[1] && vote.family_id === data.current_family_id
++      })[0]
++      if (!found) throw new Error('投票不存在')
++      return { vote: decorateVote(found) }
++    }
++  },
++  {
++    method: 'POST',
++    pattern: /^\/votes\/([^/]+)\/vote$/,
++    handler: function (m, body) {
++      const data = getDb()
++      const vote = (data.votes || []).filter(function (v) {
++        return v.id === m[1] && v.family_id === data.current_family_id
++      })[0]
++      if (!vote) throw new Error('投票不存在')
++      const status = voteStatusOf(vote)
++      if (status === 'ended') throw new Error('投票已结束')
++      if (status === 'expired') throw new Error('投票已过期')
++      const rawOption = body.option != null
++        ? body.option
++        : body.choice != null
++          ? body.choice
++          : body.option_key != null
++            ? body.option_key
++            : body.side != null
++              ? body.side
++              : body.option_id
++      let option = String(rawOption || '').toLowerCase()
++      if (option === 'a' || option === 'option_a' || option === '1') option = 'a'
++      else if (option === 'b' || option === 'option_b' || option === '2') option = 'b'
++      else throw new Error('请选择投票选项')
++      const me = currentMember()
++      if (!Array.isArray(data.vote_records)) data.vote_records = []
++      const existing = data.vote_records.filter(function (record) {
++        return record.vote_id === vote.id && record.member_id === me.id
++      })[0]
++      const now = nowStamp()
++      let changed = false
++      if (existing) {
++        if (existing.option !== option) {
++          existing.option = option
++          existing.updated_at = now
++          changed = true
++        }
++      } else {
++        data.vote_records.push({
++          id: nextId('vr'),
++          vote_id: vote.id,
++          family_id: vote.family_id,
++          member_id: me.id,
++          option: option,
++          created_at: now,
++          updated_at: now
++        })
++        changed = true
++      }
++      if (changed) save()
++      return { vote: decorateVote(vote), changed: changed }
++    }
++  },
++  {
++    method: 'POST',
++    pattern: /^\/votes\/([^/]+)\/(?:close|finish|end)$/,
++    handler: function (m) {
++      const data = getDb()
++      const vote = (data.votes || []).filter(function (v) {
++        return v.id === m[1] && v.family_id === data.current_family_id
++      })[0]
++      if (!vote) throw new Error('投票不存在')
++      const status = voteStatusOf(vote)
++      if (status === 'ended') throw new Error('投票已结束')
++      if (status === 'expired') throw new Error('投票已过期')
++      const me = currentMember()
++      if (vote.creator_id !== me.id) throw new Error('只有发起人可以结束投票')
++      vote.status = 'ended'
++      vote.ended_at = nowStamp()
++      save()
++      return { vote: decorateVote(vote) }
++    }
+   }
+ ]
+ 
+diff --git a/miniprogram/pages/profile/index.js b/miniprogram/pages/profile/index.js
+index db2c354..8802c7b 100644
+--- a/miniprogram/pages/profile/index.js
++++ b/miniprogram/pages/profile/index.js
+@@ -11,6 +11,7 @@ Page({
+     accountCount: 0,
+     categoryCount: 0,
+     budgetText: '未设置',
++    voteExtra: '发起 / 参与',
+     dataSource: '仅本机保存',
+     appName: config.appName
+   },
+@@ -44,7 +45,8 @@ Page({
+           request('/budgets', { data: { month: month } }),
+           familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] }),
+           request('/families').catch(function () { return { list: [] } }),
+-          request('/categories').catch(function () { return { list: [] } })
++          request('/categories').catch(function () { return { list: [] } }),
++          request('/votes', { data: { status: 'active', page: 1, page_size: 1 } }).catch(function () { return { list: [], total: 0 } })
+         ])
+       })
+       .then((res) => {
+@@ -53,6 +55,8 @@ Page({
+         const budget = res[2] || {}
+         const families = (res[4] && res[4].list) || []
+         const categories = (res[5] && res[5].list) || []
++        const voteRes = res[6] || {}
++        const activeVotes = voteRes.total != null ? Number(voteRes.total) : ((voteRes.list || []).length)
+         const totalAmount = (budget.total && Number(budget.total.amount)) || 0
+         const family = me.family || {}
+         this.setData({
+@@ -63,6 +67,7 @@ Page({
+           accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
+           categoryCount: categories.length,
+           budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
++          voteExtra: activeVotes > 0 ? activeVotes + ' 项进行中' : '发起 / 参与',
+           dataSource: useMock() ? '仅本机保存' : '云端同步'
+         })
+       })
+@@ -89,6 +94,10 @@ Page({
+     wx.navigateTo({ url: '/pages/budgets/index' })
+   },
+ 
++  goVotes () {
++    wx.navigateTo({ url: '/pages/votes/index' })
++  },
++
+   goExport () {
+     const content = useMock()
+       ? '数据导出与备份需要后端提供导出接口，当前版本暂未开放。你的账本目前仅保存在本机，请勿随意清理小程序缓存。'
+diff --git a/miniprogram/pages/profile/index.wxml b/miniprogram/pages/profile/index.wxml
+index f101aa2..d50c5d1 100644
+--- a/miniprogram/pages/profile/index.wxml
++++ b/miniprogram/pages/profile/index.wxml
+@@ -45,6 +45,12 @@
+         <text class="cell__extra">{{budgetText}}</text>
+         <text class="cell__arrow">›</text>
+       </view>
++      <view class="cell" bindtap="goVotes">
++        <view class="cell__icon">投</view>
++        <text class="cell__label">家庭投票</text>
++        <text class="cell__extra">{{voteExtra}}</text>
++        <text class="cell__arrow">›</text>
++      </view>
+       <view class="cell" bindtap="goExport">
+         <view class="cell__icon">备</view>
+         <text class="cell__label">数据导出与备份</text>
+diff --git a/miniprogram/pages/votes/create.js b/miniprogram/pages/votes/create.js
+new file mode 100644
+index 0000000..d475aa6
+--- /dev/null
++++ b/miniprogram/pages/votes/create.js
+@@ -0,0 +1,135 @@
++const { request, toastError } = require('../../utils/request')
++const { dateStr } = require('../../utils/format')
++const { parseTime } = require('../../utils/votes')
++
++function defaultDeadlineDate () {
++  const d = new Date()
++  d.setDate(d.getDate() + 3)
++  return dateStr(d)
++}
++
++Page({
++  data: {
++    form: {
++      title: '',
++      description: '',
++      option_a: '',
++      option_b: '',
++      deadlineDate: '',
++      deadlineTime: '20:00'
++    },
++    minDate: '',
++    errors: {},
++    submitting: false
++  },
++
++  onLoad () {
++    const today = dateStr(new Date())
++    this.setData({
++      minDate: today,
++      'form.deadlineDate': defaultDeadlineDate(),
++      'form.deadlineTime': '20:00'
++    })
++  },
++
++  onInput (e) {
++    const field = e.currentTarget.dataset.field
++    if (!field) return
++    const value = e.detail.value
++    const patch = {}
++    patch['form.' + field] = value
++    if (this.data.errors[field]) patch['errors.' + field] = ''
++    if (field === 'option_a' || field === 'option_b') {
++      if (this.data.errors.option_a) patch['errors.option_a'] = ''
++      if (this.data.errors.option_b) patch['errors.option_b'] = ''
++    }
++    this.setData(patch)
++  },
++
++  onDateChange (e) {
++    const value = e.detail.value
++    this.setData({
++      'form.deadlineDate': value,
++      'errors.deadline': ''
++    })
++  },
++
++  onTimeChange (e) {
++    const value = e.detail.value
++    this.setData({
++      'form.deadlineTime': value,
++      'errors.deadline': ''
++    })
++  },
++
++  validate () {
++    const form = this.data.form
++    const errors = {}
++    const title = String(form.title || '').trim()
++    const optionA = String(form.option_a || '').trim()
++    const optionB = String(form.option_b || '').trim()
++    const description = String(form.description || '').trim()
++    const deadlineTime = form.deadlineTime || '23:59'
++    const deadline = form.deadlineDate ? form.deadlineDate + ' ' + deadlineTime : ''
++
++    if (!title) errors.title = '请填写投票标题'
++    else if (title.length > 50) errors.title = '标题最多 50 个字'
++
++    if (!optionA) errors.option_a = '请填写选项 A'
++    else if (optionA.length > 30) errors.option_a = '选项 A 最多 30 个字'
++
++    if (!optionB) errors.option_b = '请填写选项 B'
++    else if (optionB.length > 30) errors.option_b = '选项 B 最多 30 个字'
++
++    if (optionA && optionB && optionA === optionB) {
++      errors.option_b = '选项 A 和选项 B 不能相同'
++    }
++
++    if (!deadline) {
++      errors.deadline = '请选择截止时间'
++    } else {
++      const ts = parseTime(deadline)
++      if (ts == null) errors.deadline = '截止时间格式不正确'
++      else if (ts <= Date.now()) errors.deadline = '截止时间需晚于当前时间'
++    }
++
++    const firstError = errors.title || errors.option_a || errors.option_b || errors.deadline || ''
++    return {
++      errors: errors,
++      firstError: firstError,
++      payload: {
++        title: title,
++        description: description,
++        option_a: optionA,
++        option_b: optionB,
++        deadline: deadline
++      }
++    }
++  },
++
++  onSubmit () {
++    if (this.data.submitting) return
++    const result = this.validate()
++    if (result.firstError) {
++      this.setData({ errors: result.errors })
++      wx.showToast({ title: result.firstError, icon: 'none' })
++      return
++    }
++    this.setData({ submitting: true, errors: {} })
++    request('/votes', { method: 'POST', data: result.payload })
++      .then((res) => {
++        const vote = (res && (res.vote || res)) || {}
++        getApp().markDirty()
++        wx.showToast({ title: '已发起投票', icon: 'success' })
++        if (vote.id) {
++          wx.redirectTo({ url: '/pages/votes/detail?id=' + vote.id })
++        } else {
++          wx.navigateBack()
++        }
++      })
++      .catch((err) => {
++        this.setData({ submitting: false })
++        toastError(err)
++      })
++  }
++})
+diff --git a/miniprogram/pages/votes/create.json b/miniprogram/pages/votes/create.json
+new file mode 100644
+index 0000000..ebe8e93
+--- /dev/null
++++ b/miniprogram/pages/votes/create.json
+@@ -0,0 +1,4 @@
++{
++  "navigationBarTitleText": "发起投票",
++  "usingComponents": {}
++}
+diff --git a/miniprogram/pages/votes/create.wxml b/miniprogram/pages/votes/create.wxml
+new file mode 100644
+index 0000000..e74c18d
+--- /dev/null
++++ b/miniprogram/pages/votes/create.wxml
+@@ -0,0 +1,92 @@
++<view class="page vote-create">
++  <view class="container">
++    <view class="card vote-form">
++      <view class="vote-form__preview">
++        <view class="vote-form__preview-side">
++          <text class="vote-form__preview-label">A</text>
++          <text class="vote-form__preview-text ellipsis">{{form.option_a || '选项 A'}}</text>
++        </view>
++        <text class="vote-form__vs">VS</text>
++        <view class="vote-form__preview-side vote-form__preview-side--right">
++          <text class="vote-form__preview-label vote-form__preview-label--b">B</text>
++          <text class="vote-form__preview-text ellipsis">{{form.option_b || '选项 B'}}</text>
++        </view>
++      </view>
++
++      <view class="vote-field">
++        <text class="vote-field__label">投票标题</text>
++        <input
++          class="vote-field__input {{errors.title ? 'vote-field__input--error' : ''}}"
++          value="{{form.title}}"
++          data-field="title"
++          maxlength="50"
++          placeholder="例如：周末家庭聚餐去哪吃？"
++          placeholder-class="vote-field__ph"
++          bindinput="onInput"
++        />
++        <text class="vote-field__error" wx:if="{{errors.title}}">{{errors.title}}</text>
++      </view>
++
++      <view class="vote-field">
++        <text class="vote-field__label">说明（选填）</text>
++        <textarea
++          class="vote-field__textarea"
++          value="{{form.description}}"
++          data-field="description"
++          maxlength="200"
++          placeholder="补充一点背景，方便家人判断"
++          placeholder-class="vote-field__ph"
++          bindinput="onInput"
++        />
++      </view>
++
++      <view class="vote-field">
++        <text class="vote-field__label">选项 A</text>
++        <input
++          class="vote-field__input {{errors.option_a ? 'vote-field__input--error' : ''}}"
++          value="{{form.option_a}}"
++          data-field="option_a"
++          maxlength="30"
++          placeholder="填写 A 选项内容"
++          placeholder-class="vote-field__ph"
++          bindinput="onInput"
++        />
++        <text class="vote-field__error" wx:if="{{errors.option_a}}">{{errors.option_a}}</text>
++      </view>
++
++      <view class="vote-field">
++        <text class="vote-field__label">选项 B</text>
++        <input
++          class="vote-field__input {{errors.option_b ? 'vote-field__input--error' : ''}}"
++          value="{{form.option_b}}"
++          data-field="option_b"
++          maxlength="30"
++          placeholder="填写 B 选项内容"
++          placeholder-class="vote-field__ph"
++          bindinput="onInput"
++        />
++        <text class="vote-field__error" wx:if="{{errors.option_b}}">{{errors.option_b}}</text>
++      </view>
++
++      <view class="vote-field">
++        <text class="vote-field__label">截止时间</text>
++        <view class="vote-field__deadline">
++          <picker class="vote-field__picker" mode="date" value="{{form.deadlineDate}}" start="{{minDate}}" bindchange="onDateChange">
++            <view class="vote-field__picker-box">{{form.deadlineDate || '选择日期'}}</view>
++          </picker>
++          <picker class="vote-field__picker" mode="time" value="{{form.deadlineTime}}" bindchange="onTimeChange">
++            <view class="vote-field__picker-box">{{form.deadlineTime || '20:00'}}</view>
++          </picker>
++        </view>
++        <text class="vote-field__hint">截止前成员可以随时改票，过期后自动结束。</text>
++        <text class="vote-field__error" wx:if="{{errors.deadline}}">{{errors.deadline}}</text>
++      </view>
++    </view>
++
++    <view class="vote-create__submit-wrap">
++      <view class="btn btn--primary vote-create__submit {{submitting ? 'vote-create__submit--disabled' : ''}}" bindtap="onSubmit">
++        {{submitting ? '发起中…' : '发起投票'}}
++      </view>
++    </view>
++  </view>
++</view>
+diff --git a/miniprogram/pages/votes/create.wxss b/miniprogram/pages/votes/create.wxss
+new file mode 100644
+index 0000000..dd515f6
+--- /dev/null
++++ b/miniprogram/pages/votes/create.wxss
+@@ -0,0 +1,157 @@
++.vote-create {
++  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
++}
++
++.vote-form {
++  padding: 28rpx 26rpx 10rpx;
++}
++
++.vote-form__preview {
++  display: flex;
++  align-items: center;
++  padding: 20rpx 22rpx;
++  margin-bottom: 26rpx;
++  border-radius: 18rpx;
++  background: #F7F8FA;
++}
++
++.vote-form__preview-side {
++  flex: 1;
++  min-width: 0;
++  display: flex;
++  align-items: center;
++}
++
++.vote-form__preview-side--right {
++  justify-content: flex-end;
++}
++
++.vote-form__preview-label {
++  width: 40rpx;
++  height: 40rpx;
++  line-height: 40rpx;
++  text-align: center;
++  border-radius: 12rpx;
++  background: #0E7490;
++  color: #FFFFFF;
++  font-size: 22rpx;
++  font-weight: 600;
++  flex-shrink: 0;
++}
++
++.vote-form__preview-label--b {
++  background: #1F9AB7;
++  order: 2;
++  margin-left: 12rpx;
++}
++
++.vote-form__preview-text {
++  margin-left: 12rpx;
++  font-size: 25rpx;
++  color: #1F2329;
++}
++
++.vote-form__preview-side--right .vote-form__preview-text {
++  margin-left: 0;
++  margin-right: 0;
++}
++
++.vote-form__vs {
++  margin: 0 16rpx;
++  font-size: 21rpx;
++  color: #C4C9D0;
++  font-weight: 600;
++}
++
++.vote-field {
++  margin-bottom: 26rpx;
++}
++
++.vote-field__label {
++  display: block;
++  margin-bottom: 12rpx;
++  font-size: 25rpx;
++  font-weight: 600;
++  color: #1F2329;
++}
++
++.vote-field__input,
++.vote-field__textarea {
++  width: 100%;
++  box-sizing: border-box;
++  padding: 20rpx 22rpx;
++  border-radius: 16rpx;
++  background: #F7F8FA;
++  font-size: 27rpx;
++  color: #1F2329;
++}
++
++.vote-field__input {
++  height: 84rpx;
++}
++
++.vote-field__textarea {
++  height: 160rpx;
++  line-height: 1.6;
++}
++
++.vote-field__input--error {
++  background: #FFF5F4;
++}
++
++.vote-field__ph {
++  color: #B4B9C2;
++}
++
++.vote-field__error {
++  display: block;
++  margin-top: 8rpx;
++  font-size: 22rpx;
++  color: #F04438;
++}
++
++.vote-field__hint {
++  display: block;
++  margin-top: 10rpx;
++  font-size: 22rpx;
++  color: #8A9099;
++}
++
++.vote-field__deadline {
++  display: flex;
++  align-items: center;
++}
++
++.vote-field__picker {
++  flex: 1;
++}
++
++.vote-field__picker + .vote-field__picker {
++  margin-left: 16rpx;
++}
++
++.vote-field__picker-box {
++  height: 84rpx;
++  line-height: 84rpx;
++  padding: 0 22rpx;
++  border-radius: 16rpx;
++  background: #F7F8FA;
++  font-size: 27rpx;
++  color: #1F2329;
++}
++
++.vote-create__submit-wrap {
++  padding-top: 12rpx;
++}
++
++.vote-create__submit {
++  height: 92rpx;
++  line-height: 92rpx;
++  text-align: center;
++  font-size: 30rpx;
++  border-radius: 20rpx;
++}
++
++.vote-create__submit--disabled {
++  opacity: 0.6;
++}
+diff --git a/miniprogram/pages/votes/detail.js b/miniprogram/pages/votes/detail.js
+new file mode 100644
+index 0000000..b212edf
+--- /dev/null
++++ b/miniprogram/pages/votes/detail.js
+@@ -0,0 +1,135 @@
++const { request, toastError } = require('../../utils/request')
++const { normalizeVote } = require('../../utils/votes')
++
++Page({
++  data: {
++    id: '',
++    vote: null,
++    loading: true,
++    voting: false,
++    closing: false
++  },
++
++  onLoad (options) {
++    const id = (options && options.id) || ''
++    this._loaded = false
++    this._version = -1
++    this.setData({ id: id })
++    this.load()
++  },
++
++  onShow () {
++    if (!this._loaded) return
++    const version = getApp().globalData.dataVersion
++    if (this._version !== version) {
++      this._version = version
++      this.load(true)
++    }
++  },
++
++  onPullDownRefresh () {
++    this.load(true)
++  },
++
++  load (silent) {
++    const id = this.data.id
++    if (!id) {
++      this.setData({ loading: false })
++      return
++    }
++    if (!silent) this.setData({ loading: true })
++    request('/votes/' + id)
++      .then((res) => {
++        const raw = (res && (res.vote || res)) || {}
++        if (!raw || !raw.id) {
++          this.setData({ vote: null, loading: false })
++          return
++        }
++        this._loaded = true
++        this._version = getApp().globalData.dataVersion
++        this.setData({
++          vote: normalizeVote(raw),
++          loading: false
++        })
++      })
++      .catch((err) => {
++        this.setData({ loading: false })
++        toastError(err)
++      })
++      .then(function () {
++        wx.stopPullDownRefresh()
++      })
++  },
++
++  onVoteOption (e) {
++    const key = e.currentTarget.dataset.key
++    const vote = this.data.vote
++    if (!vote || this.data.voting) return
++    if (!vote.canVote) {
++      wx.showToast({
++        title: vote.statusKey === 'ended' ? '投票已结束' : '投票已过期',
++        icon: 'none'
++      })
++      return
++    }
++    if (vote.myVote === key) {
++      wx.showToast({ title: '你已投过该选项，可改投另一项', icon: 'none' })
++      return
++    }
++    const changing = !!vote.myVote
++    this.setData({ voting: true })
++    request('/votes/' + vote.id + '/vote', {
++      method: 'POST',
++      data: { option: key }
++    })
++      .then((res) => {
++        const raw = (res && (res.vote || res)) || {}
++        const updated = normalizeVote(raw)
++        getApp().markDirty()
++        this._version = getApp().globalData.dataVersion
++        this.setData({
++          vote: updated || vote,
++          voting: false
++        })
++        wx.showToast({
++          title: (changing ? '已改投 ' : '已投 ') + key.toUpperCase(),
++          icon: 'success'
++        })
++      })
++      .catch((err) => {
++        this.setData({ voting: false })
++        toastError(err)
++      })
++  },
++
++  onCloseVote () {
++    const vote = this.data.vote
++    if (!vote || !vote.canClose || this.data.closing) return
++    wx.showModal({
++      title: '结束投票？',
++      content: '结束后成员不能再投票或改票，结果会锁定。',
++      confirmText: '结束',
++      confirmColor: '#0E7490',
++      success: (res) => {
++        if (!res.confirm) return
++        this.setData({ closing: true })
++        request('/votes/' + vote.id + '/close', { method: 'POST' })
++          .then((r) => {
++            const raw = (r && (r.vote || r)) || {}
++            const updated = normalizeVote(raw)
++            getApp().markDirty()
++            this._version = getApp().globalData.dataVersion
++            this.setData({
++              vote: updated || vote,
++              closing: false
++            })
++            wx.showToast({ title: '投票已结束', icon: 'success' })
++          })
++          .catch((err) => {
++            this.setData({ closing: false })
++            toastError(err)
++          })
++      }
++    })
++  }
++})
+diff --git a/miniprogram/pages/votes/detail.json b/miniprogram/pages/votes/detail.json
+new file mode 100644
+index 0000000..9755d59
+--- /dev/null
++++ b/miniprogram/pages/votes/detail.json
+@@ -0,0 +1,7 @@
++{
++  "navigationBarTitleText": "投票详情",
++  "enablePullDownRefresh": true,
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
++}
+diff --git a/miniprogram/pages/votes/detail.wxml b/miniprogram/pages/votes/detail.wxml
+new file mode 100644
+index 0000000..1a81645
+--- /dev/null
++++ b/miniprogram/pages/votes/detail.wxml
+@@ -0,0 +1,102 @@
++<view class="page vote-detail">
++  <view class="container">
++    <block wx:if="{{vote}}">
++      <!-- 标题信息 -->
++      <view class="card vote-detail__head">
++        <view class="row-between">
++          <text class="vote-tag vote-tag--{{vote.statusKey}}">{{vote.statusText}}</text>
++          <text class="muted vote-detail__deadline">{{vote.deadlineText}}</text>
++        </view>
++        <text class="vote-detail__title">{{vote.title}}</text>
++        <text class="vote-detail__desc" wx:if="{{vote.description}}">{{vote.description}}</text>
++        <view class="vote-detail__meta">
++          <text>{{vote.creatorName}} 发起</text>
++          <text wx:if="{{vote.createdText}}">{{vote.createdText}}</text>
++        </view>
++      </view>
++
++      <!-- A/B 对战 -->
++      <view class="card vote-detail__battle">
++        <view class="row-between battle-head">
++          <text class="battle-head__title">A / B 对战</text>
++          <text class="muted">共 {{vote.totalVotes}} 票</text>
++        </view>
++
++        <!-- 选项 A -->
++        <view
++          class="battle-option {{vote.myVote === 'a' ? 'battle-option--mine' : ''}} {{vote.leader === 'a' ? 'battle-option--lead' : ''}} {{!vote.canVote ? 'battle-option--readonly' : ''}}"
++          data-key="a"
++          bindtap="onVoteOption"
++        >
++          <view class="battle-option__head">
++            <view class="battle-option__badge">A</view>
++            <text class="battle-option__text">{{vote.optionA.text}}</text>
++            <text class="battle-option__percent num">{{vote.optionA.percentText}}</text>
++          </view>
++          <view class="progress battle-option__progress">
++            <view class="progress-bar" style="width: {{vote.optionA.barWidth}}%"></view>
++          </view>
++          <view class="battle-option__foot">
++            <text class="battle-option__votes">{{vote.optionA.votes}} 票</text>
++            <view class="battle-option__tags">
++              <text class="mini-tag" wx:if="{{vote.myVote === 'a'}}">我的选择</text>
++              <text class="mini-tag mini-tag--lead" wx:if="{{vote.leader === 'a'}}">领先</text>
++            </view>
++          </view>
++          <view class="battle-option__btn {{vote.myVote === 'a' ? 'battle-option__btn--done' : ''}}" wx:if="{{vote.canVote}}">
++            {{vote.myVote === 'a' ? '已投 A' : vote.myVote ? '改投 A' : '投 A'}}
++          </view>
++        </view>
++
++        <view class="battle-vs"><text>VS</text></view>
++
++        <!-- 选项 B -->
++        <view
++          class="battle-option battle-option--b {{vote.myVote === 'b' ? 'battle-option--mine' : ''}} {{vote.leader === 'b' ? 'battle-option--lead' : ''}} {{!vote.canVote ? 'battle-option--readonly' : ''}}"
++          data-key="b"
++          bindtap="onVoteOption"
++        >
++          <view class="battle-option__head">
++            <view class="battle-option__badge battle-option__badge--b">B</view>
++            <text class="battle-option__text">{{vote.optionB.text}}</text>
++            <text class="battle-option__percent num">{{vote.optionB.percentText}}</text>
++          </view>
++          <view class="progress battle-option__progress">
++            <view class="progress-bar progress-bar--b" style="width: {{vote.optionB.barWidth}}%"></view>
++          </view>
++          <view class="battle-option__foot">
++            <text class="battle-option__votes">{{vote.optionB.votes}} 票</text>
++            <view class="battle-option__tags">
++              <text class="mini-tag" wx:if="{{vote.myVote === 'b'}}">我的选择</text>
++              <text class="mini-tag mini-tag--lead" wx:if="{{vote.leader === 'b'}}">领先</text>
++            </view>
++          </view>
++          <view class="battle-option__btn {{vote.myVote === 'b' ? 'battle-option__btn--done' : ''}}" wx:if="{{vote.canVote}}">
++            {{vote.myVote === 'b' ? '已投 B' : vote.myVote ? '改投 B' : '投 B'}}
++          </view>
++        </view>
++
++        <!-- 状态提示 -->
++        <view class="battle-banner" wx:if="{{vote.statusKey === 'active' && vote.isTie}}">当前平票，等你来投关键一票</view>
++        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey !== 'active' && vote.isTie}}">最终平票</view>
++        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey === 'ended'}}">投票已结束，结果已锁定</view>
++        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey === 'expired'}}">投票已过期，不能再投票或改票</view>
++        <view class="battle-banner battle-banner--muted" wx:elif="{{!vote.totalVotes}}">还没有人投票，快来投第一票</view>
++      </view>
++
++      <!-- 底部操作 -->
++      <view class="vote-detail__actions">
++        <text class="vote-detail__hint" wx:if="{{vote.canVote}}">每人 1 票，截止前可随时改票</text>
++        <view class="btn btn--ghost vote-detail__close" wx:if="{{vote.canClose}}" bindtap="onCloseVote">
++          {{closing ? '结束中…' : '提前结束投票'}}
++        </view>
++      </view>
++    </block>
++
++    <view class="card vote-detail__empty" wx:elif="{{!loading}}">
++      <empty-state text="投票不存在或已删除" hint="返回列表看看其他投票" mark="投" />
++    </view>
++
++    <view class="loading" wx:if="{{loading}}">加载中…</view>
++  </view>
++</view>
+diff --git a/miniprogram/pages/votes/detail.wxss b/miniprogram/pages/votes/detail.wxss
+new file mode 100644
+index 0000000..8a022a7
+--- /dev/null
++++ b/miniprogram/pages/votes/detail.wxss
+@@ -0,0 +1,247 @@
++.vote-detail {
++  padding-bottom: calc(72rpx + env(safe-area-inset-bottom));
++}
++
++.vote-detail__head {
++  padding: 26rpx;
++}
++
++.vote-detail__deadline {
++  font-size: 22rpx;
++}
++
++.vote-detail__title {
++  display: block;
++  margin-top: 18rpx;
++  font-size: 36rpx;
++  font-weight: 600;
++  color: #1F2329;
++  line-height: 1.45;
++  word-break: break-word;
++}
++
++.vote-detail__desc {
++  display: block;
++  margin-top: 14rpx;
++  font-size: 26rpx;
++  color: #5A6069;
++  line-height: 1.7;
++  white-space: pre-wrap;
++  word-break: break-word;
++}
++
++.vote-detail__meta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  margin-top: 20rpx;
++  padding-top: 18rpx;
++  border-top: 1rpx solid #EEF0F2;
++  font-size: 22rpx;
++  color: #8A9099;
++}
++
++/* 状态标签 */
++.vote-tag {
++  padding: 6rpx 14rpx;
++  border-radius: 12rpx;
++  font-size: 22rpx;
++  line-height: 1.3;
++}
++
++.vote-tag--active {
++  background: rgba(14, 116, 144, 0.1);
++  color: #0E7490;
++}
++
++.vote-tag--ended,
++.vote-tag--expired {
++  background: #F2F3F5;
++  color: #8A9099;
++}
++
++/* 对战区 */
++.vote-detail__battle {
++  padding: 26rpx;
++}
++
++.battle-head {
++  margin-bottom: 20rpx;
++}
++
++.battle-head__title {
++  font-size: 28rpx;
++  font-weight: 600;
++  color: #1F2329;
++}
++
++.battle-option {
++  padding: 24rpx;
++  border-radius: 20rpx;
++  border: 2rpx solid #EEF0F2;
++  background: #FFFFFF;
++  transition: border-color 200ms ease, background 200ms ease;
++}
++
++.battle-option--mine {
++  border-color: #0E7490;
++  background: rgba(14, 116, 144, 0.04);
++}
++
++.battle-option--lead:not(.battle-option--mine) {
++  border-color: rgba(14, 116, 144, 0.35);
++}
++
++.battle-option--readonly {
++  opacity: 0.92;
++}
++
++.battle-option__head {
++  display: flex;
++  align-items: center;
++}
++
++.battle-option__badge {
++  width: 44rpx;
++  height: 44rpx;
++  line-height: 44rpx;
++  text-align: center;
++  border-radius: 12rpx;
++  background: #0E7490;
++  color: #FFFFFF;
++  font-size: 24rpx;
++  font-weight: 600;
++  flex-shrink: 0;
++}
++
++.battle-option__badge--b {
++  background: #1F9AB7;
++}
++
++.battle-option__text {
++  flex: 1;
++  min-width: 0;
++  margin: 0 16rpx;
++  font-size: 29rpx;
++  font-weight: 600;
++  color: #1F2329;
++  line-height: 1.4;
++  word-break: break-word;
++}
++
++.battle-option__percent {
++  font-size: 28rpx;
++  font-weight: 600;
++  color: #0E7490;
++  flex-shrink: 0;
++}
++
++.battle-option__progress {
++  margin-top: 18rpx;
++  height: 14rpx;
++}
++
++.progress-bar--b {
++  background: #1F9AB7;
++}
++
++.battle-option__foot {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  margin-top: 14rpx;
++}
++
++.battle-option__votes {
++  font-size: 24rpx;
++  color: #5A6069;
++}
++
++.battle-option__tags {
++  display: flex;
++  align-items: center;
++}
++
++.mini-tag {
++  margin-left: 10rpx;
++  padding: 4rpx 12rpx;
++  border-radius: 10rpx;
++  background: rgba(14, 116, 144, 0.1);
++  color: #0E7490;
++  font-size: 20rpx;
++}
++
++.mini-tag--lead {
++  background: #F2F3F5;
++  color: #5A6069;
++}
++
++.battle-option__btn {
++  margin-top: 18rpx;
++  height: 66rpx;
++  line-height: 66rpx;
++  text-align: center;
++  border-radius: 16rpx;
++  background: #0E7490;
++  color: #FFFFFF;
++  font-size: 26rpx;
++  font-weight: 600;
++}
++
++.battle-option--b .battle-option__btn {
++  background: #1F9AB7;
++}
++
++.battle-option__btn--done {
++  background: rgba(14, 116, 144, 0.1) !important;
++  color: #0E7490;
++}
++
++.battle-option__btn--done.battle-option__btn {
++  color: #0E7490;
++}
++
++.battle-vs {
++  padding: 14rpx 0;
++  text-align: center;
++  font-size: 22rpx;
++  font-weight: 600;
++  color: #C4C9D0;
++}
++
++.battle-banner {
++  margin-top: 20rpx;
++  padding: 16rpx 20rpx;
++  border-radius: 14rpx;
++  background: rgba(14, 116, 144, 0.08);
++  color: #0E7490;
++  font-size: 24rpx;
++  text-align: center;
++}
++
++.battle-banner--muted {
++  background: #F7F8FA;
++  color: #8A9099;
++}
++
++.vote-detail__actions {
++  padding: 24rpx 4rpx 0;
++  text-align: center;
++}
++
++.vote-detail__hint {
++  display: block;
++  font-size: 23rpx;
++  color: #8A9099;
++}
++
++.vote-detail__close {
++  margin-top: 20rpx;
++  height: 84rpx;
++  line-height: 84rpx;
++  font-size: 27rpx;
++}
++
++.vote-detail__empty {
++  margin-top: 20rpx;
++}
+diff --git a/miniprogram/pages/votes/index.js b/miniprogram/pages/votes/index.js
+new file mode 100644
+index 0000000..d60110c
+--- /dev/null
++++ b/miniprogram/pages/votes/index.js
+@@ -0,0 +1,101 @@
++const { request, toastError } = require('../../utils/request')
++const { normalizeVote } = require('../../utils/votes')
++
++Page({
++  data: {
++    tabs: [
++      { key: 'active', label: '进行中' },
++      { key: 'finished', label: '已结束' },
++      { key: 'all', label: '全部' }
++    ],
++    tab: 'active',
++    allVotes: [],
++    votes: [],
++    loading: true,
++    emptyText: '还没有进行中的投票',
++    emptyHint: '发起一个 A/B 投票，让家人一起决定',
++    emptyMark: '投'
++  },
++
++  onLoad () {
++    this._version = -1
++  },
++
++  onShow () {
++    const app = getApp()
++    if (this._version !== app.globalData.dataVersion) {
++      this._version = app.globalData.dataVersion
++      this.load()
++    }
++  },
++
++  onPullDownRefresh () {
++    this.load(true)
++  },
++
++  load (fromPull) {
++    if (!fromPull) this.setData({ loading: true })
++    const app = getApp()
++    const ready = app.ensureReady ? app.ensureReady() : Promise.resolve()
++    ready
++      .then(function () {
++        return request('/votes', { data: { page: 1, page_size: 100 } })
++      })
++      .then((res) => {
++        const raw = (res && (res.list || res.items)) || []
++        const allVotes = raw.map(function (vote) {
++          return normalizeVote(vote)
++        })
++        this.setData({
++          allVotes: allVotes,
++          loading: false
++        })
++        this.applyTab(this.data.tab, allVotes)
++      })
++      .catch((err) => {
++        this.setData({ loading: false })
++        toastError(err)
++      })
++      .then(function () {
++        wx.stopPullDownRefresh()
++      })
++  },
++
++  applyTab (tab, allVotes) {
++    const all = allVotes || this.data.allVotes || []
++    let votes = all
++    let emptyText = '还没有投票'
++    let emptyHint = '发起一个 A/B 投票，让家人一起决定'
++    if (tab === 'active') {
++      votes = all.filter(function (vote) { return vote.statusKey === 'active' })
++      emptyText = '还没有进行中的投票'
++      emptyHint = '发起一个 A/B 投票，让家人一起决定'
++    } else if (tab === 'finished') {
++      votes = all.filter(function (vote) { return vote.statusKey !== 'active' })
++      emptyText = '还没有已结束的投票'
++      emptyHint = '投票结束或过期后会出现在这里'
++    }
++    this.setData({
++      tab: tab,
++      votes: votes,
++      emptyText: emptyText,
++      emptyHint: emptyHint
++    })
++  },
++
++  onTab (e) {
++    const tab = e.currentTarget.dataset.key
++    if (!tab || tab === this.data.tab) return
++    this.applyTab(tab)
++  },
++
++  goDetail (e) {
++    const id = e.currentTarget.dataset.id
++    if (!id) return
++    wx.navigateTo({ url: '/pages/votes/detail?id=' + id })
++  },
++
++  goCreate () {
++    wx.navigateTo({ url: '/pages/votes/create' })
++  }
++})
+diff --git a/miniprogram/pages/votes/index.json b/miniprogram/pages/votes/index.json
+new file mode 100644
+index 0000000..b5ab3e3
+--- /dev/null
++++ b/miniprogram/pages/votes/index.json
+@@ -0,0 +1,7 @@
++{
++  "navigationBarTitleText": "家庭投票",
++  "enablePullDownRefresh": true,
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
++}
+diff --git a/miniprogram/pages/votes/index.wxml b/miniprogram/pages/votes/index.wxml
+new file mode 100644
+index 0000000..3dd3e65
+--- /dev/null
++++ b/miniprogram/pages/votes/index.wxml
+@@ -0,0 +1,79 @@
++<view class="page page--fab votes-page">
++  <view class="container">
++    <view class="votes-head">
++      <view>
++        <text class="votes-head__title">家庭投票</text>
++        <text class="votes-head__sub">A / B 对战，一起做决定</text>
++      </view>
++    </view>
++
++    <!-- 状态筛选 -->
++    <view class="votes-tabs">
++      <view
++        class="votes-tab {{tab === item.key ? 'votes-tab--active' : ''}}"
++        wx:for="{{tabs}}"
++        wx:key="key"
++        data-key="{{item.key}}"
++        bindtap="onTab"
++      >{{item.label}}</view>
++    </view>
++
++    <!-- 投票列表 -->
++    <block wx:if="{{votes.length}}">
++      <view
++        class="card vote-card"
++        wx:for="{{votes}}"
++        wx:key="id"
++        data-id="{{item.id}}"
++        bindtap="goDetail"
++      >
++        <view class="vote-card__head">
++          <text class="vote-card__title ellipsis">{{item.title}}</text>
++          <view class="vote-card__tags">
++            <text class="vote-tag vote-tag--tie" wx:if="{{item.isTie}}">平票</text>
++            <text class="vote-tag vote-tag--{{item.statusKey}}">{{item.statusText}}</text>
++          </view>
++        </view>
++
++        <view class="vote-card__battle">
++          <view class="vote-side {{item.myVote === 'a' ? 'vote-side--mine' : ''}}">
++            <view class="vote-side__badge">A</view>
++            <text class="vote-side__text ellipsis">{{item.optionA.text}}</text>
++            <text class="vote-side__count">{{item.optionA.votes}} 票</text>
++          </view>
++          <text class="vote-card__vs">VS</text>
++          <view class="vote-side vote-side--right {{item.myVote === 'b' ? 'vote-side--mine' : ''}}">
++            <view class="vote-side__badge vote-side__badge--b">B</view>
++            <text class="vote-side__text ellipsis">{{item.optionB.text}}</text>
++            <text class="vote-side__count">{{item.optionB.votes}} 票</text>
++          </view>
++        </view>
++
++        <view class="battle-bar">
++          <view class="battle-bar__seg battle-bar__seg--a" style="width: {{item.optionA.barWidth}}%"></view>
++          <view class="battle-bar__seg battle-bar__seg--b" style="width: {{item.optionB.barWidth}}%"></view>
++        </view>
++
++        <view class="vote-card__foot">
++          <text class="muted">共 {{item.totalVotes}} 人投票</text>
++          <text class="vote-card__mine" wx:if="{{item.myVote}}">我投了 {{item.myVote === 'a' ? 'A' : 'B'}}</text>
++          <text class="vote-card__unvoted" wx:elif="{{item.statusKey === 'active'}}">我还没投</text>
++          <text class="muted" wx:else>{{item.deadlineText}}</text>
++        </view>
++
++        <view class="vote-card__meta">
++          <text class="ellipsis">{{item.creatorName}} 发起</text>
++          <text class="vote-card__deadline">{{item.deadlineText}}</text>
++        </view>
++      </view>
++    </block>
++
++    <view class="card votes-empty" wx:elif="{{!loading}}">
++      <empty-state text="{{emptyText}}" hint="{{emptyHint}}" mark="{{emptyMark}}" />
++    </view>
++
++    <view class="loading" wx:if="{{loading}}">加载中…</view>
++  </view>
++
++  <view class="votes-fab" hover-class="votes-fab--active" bindtap="goCreate">＋ 发起投票</view>
++</view>
+diff --git a/miniprogram/pages/votes/index.wxss b/miniprogram/pages/votes/index.wxss
+new file mode 100644
+index 0000000..bdde6ab
+--- /dev/null
++++ b/miniprogram/pages/votes/index.wxss
+@@ -0,0 +1,230 @@
++.votes-page {
++  padding-bottom: calc(280rpx + env(safe-area-inset-bottom));
++}
++
++.votes-head {
++  padding: 8rpx 8rpx 20rpx;
++}
++
++.votes-head__title {
++  display: block;
++  font-size: 40rpx;
++  font-weight: 600;
++  color: #1F2329;
++}
++
++.votes-head__sub {
++  display: block;
++  margin-top: 8rpx;
++  font-size: 24rpx;
++  color: #8A9099;
++}
++
++/* 状态标签 */
++.votes-tabs {
++  display: flex;
++  align-items: center;
++  padding: 8rpx;
++  margin-bottom: 20rpx;
++  border-radius: 20rpx;
++  background: #FFFFFF;
++}
++
++.votes-tab {
++  flex: 1;
++  height: 64rpx;
++  line-height: 64rpx;
++  text-align: center;
++  border-radius: 14rpx;
++  font-size: 26rpx;
++  color: #5A6069;
++}
++
++.votes-tab--active {
++  background: rgba(14, 116, 144, 0.1);
++  color: #0E7490;
++  font-weight: 600;
++}
++
++/* 投票卡片 */
++.vote-card {
++  padding: 26rpx 26rpx 22rpx;
++  margin-bottom: 20rpx;
++}
++
++.vote-card__head {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++}
++
++.vote-card__title {
++  flex: 1;
++  min-width: 0;
++  font-size: 30rpx;
++  font-weight: 600;
++  color: #1F2329;
++  line-height: 1.4;
++}
++
++.vote-card__tags {
++  display: flex;
++  align-items: center;
++  margin-left: 12rpx;
++  flex-shrink: 0;
++}
++
++.vote-tag {
++  padding: 4rpx 12rpx;
++  border-radius: 10rpx;
++  font-size: 20rpx;
++  line-height: 1.3;
++  margin-left: 8rpx;
++}
++
++.vote-tag--active {
++  background: rgba(14, 116, 144, 0.1);
++  color: #0E7490;
++}
++
++.vote-tag--ended,
++.vote-tag--expired {
++  background: #F2F3F5;
++  color: #8A9099;
++}
++
++.vote-tag--tie {
++  background: rgba(14, 116, 144, 0.14);
++  color: #0E7490;
++}
++
++.vote-card__battle {
++  display: flex;
++  align-items: center;
++  margin-top: 22rpx;
++}
++
++.vote-side {
++  flex: 1;
++  min-width: 0;
++  display: flex;
++  flex-direction: column;
++}
++
++.vote-side--right {
++  align-items: flex-end;
++}
++
++.vote-side__badge {
++  width: 40rpx;
++  height: 40rpx;
++  line-height: 40rpx;
++  text-align: center;
++  border-radius: 12rpx;
++  background: #0E7490;
++  color: #FFFFFF;
++  font-size: 22rpx;
++  font-weight: 600;
++}
++
++.vote-side__badge--b {
++  background: #1F9AB7;
++}
++
++.vote-side__text {
++  max-width: 100%;
++  margin-top: 10rpx;
++  font-size: 27rpx;
++  color: #1F2329;
++}
++
++.vote-side__count {
++  margin-top: 4rpx;
++  font-size: 23rpx;
++  color: #8A9099;
++}
++
++.vote-side--mine .vote-side__text {
++  color: #0E7490;
++  font-weight: 600;
++}
++
++.vote-card__vs {
++  margin: 0 18rpx;
++  font-size: 22rpx;
++  color: #C4C9D0;
++  font-weight: 600;
++}
++
++.battle-bar {
++  display: flex;
++  height: 12rpx;
++  margin-top: 18rpx;
++  border-radius: 6rpx;
++  overflow: hidden;
++  background: #EEF0F2;
++}
++
++.battle-bar__seg {
++  height: 100%;
++}
++
++.battle-bar__seg--a {
++  background: #0E7490;
++}
++
++.battle-bar__seg--b {
++  background: #1F9AB7;
++}
++
++.vote-card__foot {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  margin-top: 18rpx;
++  font-size: 22rpx;
++}
++
++.vote-card__mine {
++  color: #0E7490;
++}
++
++.vote-card__unvoted {
++  color: #0E7490;
++}
++
++.vote-card__meta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  margin-top: 10rpx;
++  font-size: 21rpx;
++  color: #8A9099;
++}
++
++.vote-card__deadline {
++  margin-left: 16rpx;
++  flex-shrink: 0;
++}
++
++.votes-empty {
++  margin-top: 8rpx;
++}
++
++.votes-fab {
++  position: fixed;
++  right: 32rpx;
++  bottom: calc(32rpx + env(safe-area-inset-bottom));
++  height: 88rpx;
++  padding: 0 34rpx;
++  border-radius: 44rpx;
++  background: #0E7490;
++  color: #FFFFFF;
++  font-size: 28rpx;
++  line-height: 88rpx;
++  box-shadow: 0 12rpx 28rpx rgba(14, 116, 144, 0.28);
++}
++
++.votes-fab--active {
++  opacity: 0.85;
++}
+diff --git a/miniprogram/utils/votes.js b/miniprogram/utils/votes.js
+new file mode 100644
+index 0000000..20c17bc
+--- /dev/null
++++ b/miniprogram/utils/votes.js
+@@ -0,0 +1,220 @@
++/**
++ * 家庭投票（A/B 对战）视图模型归一化
++ * 兼容后端可能返回的不同字段别名，页面只消费归一化后的数据。
++ */
++
++const { percentText } = require('./format')
++
++function pad2 (n) {
++  return n < 10 ? '0' + n : '' + n
++}
++
++function parseTime (value) {
++  if (value == null || value === '') return null
++  if (value instanceof Date) {
++    const t = value.getTime()
++    return isNaN(t) ? null : t
++  }
++  if (typeof value === 'number') return isFinite(value) ? value : null
++  const str = String(value).trim()
++  if (!str) return null
++  let ts = new Date(str.replace(' ', 'T')).getTime()
++  if (isNaN(ts)) {
++    // 兜底处理 YYYY-MM-DD HH:mm 在部分环境下的解析差异
++    const m = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/)
++    if (m) {
++      ts = new Date(
++        Number(m[1]), Number(m[2]) - 1, Number(m[3]),
++        Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)
++      ).getTime()
++    }
++  }
++  return isNaN(ts) ? null : ts
++}
++
++function formatDateTime (value) {
++  const ts = parseTime(value)
++  if (ts == null) return ''
++  const d = new Date(ts)
++  return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes())
++}
++
++function formatDeadline (value) {
++  const ts = parseTime(value)
++  if (ts == null) return '不设截止'
++  return formatDateTime(value) + ' 截止'
++}
++
++function normalizedStatus (raw) {
++  const value = String((raw && raw.status) || '').toLowerCase()
++  if (['ended', 'closed', 'finished', 'complete', 'completed'].indexOf(value) >= 0) return 'ended'
++  if (value === 'expired') return 'expired'
++  const deadlineTs = parseTime(raw && (raw.deadline || raw.ends_at || raw.end_at || raw.expire_at))
++  if (deadlineTs != null && deadlineTs <= Date.now()) return 'expired'
++  return 'active'
++}
++
++function optionText (raw, key) {
++  const upper = key.toUpperCase()
++  const direct = raw['option_' + key] != null
++    ? raw['option_' + key]
++    : raw['option' + upper] != null
++      ? raw['option' + upper]
++      : raw[key + '_text'] != null
++        ? raw[key + '_text']
++        : raw[key] != null && typeof raw[key] === 'string'
++          ? raw[key]
++          : ''
++  if (direct) return String(direct)
++  const options = raw.options
++  if (Array.isArray(options)) {
++    const matched = options.filter(function (item) {
++      if (!item) return false
++      const k = String(item.key || item.side || item.value || item.id || '').toLowerCase()
++      return k === key || k === 'option_' + key || k === upper
++    })[0]
++    const fallback = matched || options[key === 'a' ? 0 : 1]
++    if (fallback) {
++      const text = fallback.text != null
++        ? fallback.text
++        : fallback.label != null
++          ? fallback.label
++          : fallback.name != null
++            ? fallback.name
++            : fallback.title != null
++              ? fallback.title
++              : fallback.content
++      if (text != null) return String(text)
++    }
++  }
++  return key === 'a' ? '选项 A' : '选项 B'
++}
++
++function optionCount (raw, key) {
++  const upper = key.toUpperCase()
++  const candidates = [
++    raw['votes_' + key],
++    raw['count_' + key],
++    raw[key + '_votes'],
++    raw.counts && raw.counts[key],
++    raw.votes && raw.votes[key],
++    raw.option_counts && raw.option_counts[key]
++  ]
++  for (let i = 0; i < candidates.length; i++) {
++    if (candidates[i] != null && !isNaN(Number(candidates[i]))) return Math.max(0, Number(candidates[i]))
++  }
++  const options = raw.options
++  if (Array.isArray(options)) {
++    const matched = options.filter(function (item) {
++      if (!item) return false
++      const k = String(item.key || item.side || item.value || item.id || '').toLowerCase()
++      return k === key || k === 'option_' + key || k === upper
++    })[0]
++    const fallback = matched || options[key === 'a' ? 0 : 1]
++    if (fallback) {
++      const count = fallback.votes != null ? fallback.votes : fallback.count
++      if (count != null && !isNaN(Number(count))) return Math.max(0, Number(count))
++    }
++  }
++  return 0
++}
++
++function normalizeMyVote (raw) {
++  const direct = raw.my_vote != null
++    ? raw.my_vote
++    : raw.my_choice != null
++      ? raw.my_choice
++      : raw.my_option != null
++        ? raw.my_option
++        : raw.voted_option != null
++          ? raw.voted_option
++          : raw.vote != null
++            ? raw.vote
++            : ''
++  const value = String(direct || '').toLowerCase()
++  if (value === 'a' || value === 'option_a' || value === '1') return 'a'
++  if (value === 'b' || value === 'option_b' || value === '2') return 'b'
++  const options = raw.options
++  if (Array.isArray(options)) {
++    const picked = options.filter(function (item) {
++      return item && (item.voted || item.selected || item.checked)
++    })[0]
++    if (picked) {
++      const k = String(picked.key || picked.side || picked.id || '').toLowerCase()
++      if (k === 'a' || k === 'option_a') return 'a'
++      if (k === 'b' || k === 'option_b') return 'b'
++    }
++  }
++  return ''
++}
++
++function normalizeVote (raw, options) {
++  const source = raw || {}
++  const opts = options || {}
++  const statusKey = normalizedStatus(source)
++  const votesA = optionCount(source, 'a')
++  const votesB = optionCount(source, 'b')
++  const counted = votesA + votesB
++  const providedTotal = source.total_votes != null
++    ? Number(source.total_votes)
++    : source.total != null
++      ? Number(source.total)
++      : NaN
++  const total = counted > 0
++    ? counted
++    : (isFinite(providedTotal) ? Math.max(0, providedTotal) : 0)
++  const percentA = total > 0 ? (votesA / total) * 100 : 0
++  const percentB = total > 0 ? (votesB / total) * 100 : 0
++  const myVote = normalizeMyVote(source)
++  const isCreator = !!(source.is_creator || source.is_owner || source.can_close)
++  const canClose = statusKey === 'active' && isCreator
++  const leader = total > 0 ? (votesA > votesB ? 'a' : votesB > votesA ? 'b' : 'tie') : ''
++  const statusText = statusKey === 'active' ? '进行中' : statusKey === 'ended' ? '已结束' : '已过期'
++  const deadline = source.deadline || source.ends_at || source.end_at || source.expire_at || ''
++
++  return {
++    id: source.id || source.vote_id || '',
++    title: String(source.title || source.name || '未命名投票'),
++    description: String(source.description || source.desc || ''),
++    optionA: {
++      key: 'a',
++      label: 'A',
++      text: optionText(source, 'a'),
++      votes: votesA,
++      percent: Math.round(percentA * 10) / 10,
++      percentText: percentText(votesA, total),
++      barWidth: total > 0 ? Math.round(percentA) : 0
++    },
++    optionB: {
++      key: 'b',
++      label: 'B',
++      text: optionText(source, 'b'),
++      votes: votesB,
++      percent: Math.round(percentB * 10) / 10,
++      percentText: percentText(votesB, total),
++      barWidth: total > 0 ? Math.round(percentB) : 0
++    },
++    totalVotes: total,
++    myVote: myVote,
++    statusKey: statusKey,
++    statusText: statusText,
++    canVote: statusKey === 'active' && !opts.readonly,
++    canClose: canClose,
++    isCreator: isCreator,
++    isTie: total > 0 && votesA === votesB,
++    leader: leader,
++    deadline: deadline,
++    deadlineText: formatDeadline(deadline),
++    createdText: formatDateTime(source.created_at || source.createdAt),
++    creatorName: String(source.creator_name || source.created_by_name || source.creator || '家庭成员'),
++    raw: source
++  }
++}
++
++module.exports = {
++  normalizeVote,
++  normalizedStatus,
++  parseTime,
++  formatDateTime,
++  formatDeadline
++}

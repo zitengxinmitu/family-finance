@@ -1,0 +1,92 @@
+<view class="page vote-create">
+  <view class="container">
+    <view class="card vote-form">
+      <view class="vote-form__preview">
+        <view class="vote-form__preview-side">
+          <text class="vote-form__preview-label">A</text>
+          <text class="vote-form__preview-text ellipsis">{{form.option_a || '选项 A'}}</text>
+        </view>
+        <text class="vote-form__vs">VS</text>
+        <view class="vote-form__preview-side vote-form__preview-side--right">
+          <text class="vote-form__preview-label vote-form__preview-label--b">B</text>
+          <text class="vote-form__preview-text ellipsis">{{form.option_b || '选项 B'}}</text>
+        </view>
+      </view>
+
+      <view class="vote-field">
+        <text class="vote-field__label">投票标题</text>
+        <input
+          class="vote-field__input {{errors.title ? 'vote-field__input--error' : ''}}"
+          value="{{form.title}}"
+          data-field="title"
+          maxlength="50"
+          placeholder="例如：周末家庭聚餐去哪吃？"
+          placeholder-class="vote-field__ph"
+          bindinput="onInput"
+        />
+        <text class="vote-field__error" wx:if="{{errors.title}}">{{errors.title}}</text>
+      </view>
+
+      <view class="vote-field">
+        <text class="vote-field__label">说明（选填）</text>
+        <textarea
+          class="vote-field__textarea"
+          value="{{form.description}}"
+          data-field="description"
+          maxlength="200"
+          placeholder="补充一点背景，方便家人判断"
+          placeholder-class="vote-field__ph"
+          bindinput="onInput"
+        />
+      </view>
+
+      <view class="vote-field">
+        <text class="vote-field__label">选项 A</text>
+        <input
+          class="vote-field__input {{errors.option_a ? 'vote-field__input--error' : ''}}"
+          value="{{form.option_a}}"
+          data-field="option_a"
+          maxlength="30"
+          placeholder="填写 A 选项内容"
+          placeholder-class="vote-field__ph"
+          bindinput="onInput"
+        />
+        <text class="vote-field__error" wx:if="{{errors.option_a}}">{{errors.option_a}}</text>
+      </view>
+
+      <view class="vote-field">
+        <text class="vote-field__label">选项 B</text>
+        <input
+          class="vote-field__input {{errors.option_b ? 'vote-field__input--error' : ''}}"
+          value="{{form.option_b}}"
+          data-field="option_b"
+          maxlength="30"
+          placeholder="填写 B 选项内容"
+          placeholder-class="vote-field__ph"
+          bindinput="onInput"
+        />
+        <text class="vote-field__error" wx:if="{{errors.option_b}}">{{errors.option_b}}</text>
+      </view>
+
+      <view class="vote-field">
+        <text class="vote-field__label">截止时间</text>
+        <view class="vote-field__deadline">
+          <picker class="vote-field__picker" mode="date" value="{{form.deadlineDate}}" start="{{minDate}}" bindchange="onDateChange">
+            <view class="vote-field__picker-box">{{form.deadlineDate || '选择日期'}}</view>
+          </picker>
+          <picker class="vote-field__picker" mode="time" value="{{form.deadlineTime}}" bindchange="onTimeChange">
+            <view class="vote-field__picker-box">{{form.deadlineTime || '20:00'}}</view>
+          </picker>
+        </view>
+        <text class="vote-field__hint">截止前成员可以随时改票，过期后自动结束。</text>
+        <text class="vote-field__error" wx:if="{{errors.deadline}}">{{errors.deadline}}</text>
+      </view>
+    </view>
+
+    <view class="vote-create__submit-wrap">
+      <view class="btn btn--primary vote-create__submit {{submitting ? 'vote-create__submit--disabled' : ''}}" bindtap="onSubmit">
+        {{submitting ? '发起中…' : '发起投票'}}
+      </view>
+    </view>
+  </view>
+</view>

@@ -4,7 +4,7 @@
  * 数据保存在 Storage（ff_mock_db_v1），重启小程序后新增/删除的流水仍会保留。
  */
 
-const { buildDb, defaultAnnouncements } = require('./data')
+const { buildDb, defaultAnnouncements, defaultVotes } = require('./data')
 const { monthKey, shiftMonth } = require('../utils/format')
 
 const DB_KEY = 'ff_mock_db_v1'
@@ -31,6 +31,13 @@ function getDb () {
         migrated[key.indexOf(':') >= 0 ? key : 'fam_home:' + key] = cached.budgets[key]
       })
       cached.budgets = migrated
+    }
+    if (!Array.isArray(cached.votes)) {
+      const voteData = defaultVotes()
+      cached.votes = voteData.votes
+      cached.vote_records = voteData.vote_records
+    } else if (!Array.isArray(cached.vote_records)) {
+      cached.vote_records = []
     }
     db = cached
   } else {
@@ -296,6 +303,112 @@ function validatePayload (payload) {
   return ''
 }
 
+/* ---------- 家庭投票（A/B 对战） ---------- */
+
+function currentMember () {
+  const data = getDb()
+  const list = data.members[data.current_family_id] || []
+  const user = data.user || {}
+  const matched = list.filter(function (m) {
+    return m.name === user.nickname || m.id === user.id
+  })[0]
+  return matched || list[0] || { id: user.id || 'u_1', name: user.nickname || '我' }
+}
+
+function parseVoteTime (value) {
+  if (value == null || value === '') return null
+  const ts = new Date(String(value).trim().replace(' ', 'T')).getTime()
+  if (!isNaN(ts)) return ts
+  const m = String(value).match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[ T](\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?/)
+  if (!m) return null
+  const parsed = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0)).getTime()
+  return isNaN(parsed) ? null : parsed
+}
+
+function voteStatusOf (vote) {
+  const raw = String(vote.status || 'active').toLowerCase()
+  if (['ended', 'closed', 'finished', 'complete', 'completed'].indexOf(raw) >= 0) return 'ended'
+  if (raw === 'expired') return 'expired'
+  const deadlineTs = parseVoteTime(vote.deadline)
+  if (deadlineTs != null && deadlineTs <= Date.now()) return 'expired'
+  return 'active'
+}
+
+function voteRecordsOf (vote) {
+  return (getDb().vote_records || []).filter(function (record) {
+    return record.vote_id === vote.id && (!record.family_id || record.family_id === vote.family_id)
+  })
+}
+
+function decorateVote (vote) {
+  if (!vote) return null
+  const records = voteRecordsOf(vote)
+  const me = currentMember()
+  const votesA = records.filter(function (r) { return r.option === 'a' }).length
+  const votesB = records.filter(function (r) { return r.option === 'b' }).length
+  const total = votesA + votesB
+  const percentA = total ? Math.round((votesA / total) * 1000) / 10 : 0
+  const percentB = total ? Math.round((votesB / total) * 1000) / 10 : 0
+  const mine = records.filter(function (r) { return r.member_id === me.id })[0]
+  const myVote = mine ? mine.option : ''
+  const status = voteStatusOf(vote)
+  const isCreator = vote.creator_id === me.id
+  const deadline = vote.deadline || ''
+  const optionA = vote.option_a != null ? vote.option_a : (vote.optionA || '')
+  const optionB = vote.option_b != null ? vote.option_b : (vote.optionB || '')
+  return Object.assign({}, vote, {
+    option_a: optionA,
+    option_b: optionB,
+    deadline: deadline,
+    ends_at: deadline,
+    status: status,
+    status_text: status === 'active' ? '进行中' : status === 'ended' ? '已结束' : '已过期',
+    options: [
+      { key: 'a', label: 'A', text: optionA, votes: votesA, count: votesA, percent: percentA },
+      { key: 'b', label: 'B', text: optionB, votes: votesB, count: votesB, percent: percentB }
+    ],
+    votes_a: votesA,
+    votes_b: votesB,
+    counts: { a: votesA, b: votesB },
+    total_votes: total,
+    total: total,
+    percent_a: percentA,
+    percent_b: percentB,
+    my_vote: myVote,
+    my_choice: myVote,
+    is_creator: isCreator,
+    can_close: status === 'active' && isCreator,
+    is_tie: total > 0 && votesA === votesB
+  })
+}
+
+function voteOptionText (payload, key) {
+  const upper = key.toUpperCase()
+  const direct = payload['option_' + key] != null
+    ? payload['option_' + key]
+    : payload['option' + upper] != null
+      ? payload['option' + upper]
+      : payload[key]
+  if (direct != null) return String(direct).trim()
+  if (Array.isArray(payload.options)) {
+    const item = payload.options[key === 'a' ? 0 : 1]
+    if (item == null) return ''
+    if (typeof item === 'string') return item.trim()
+    const text = item.text != null ? item.text : item.label != null ? item.label : item.name != null ? item.name : ''
+    return String(text).trim()
+  }
+  return ''
+}
+
+function normalizeVoteDeadline (value) {
+  if (value == null || value === '') return ''
+  const ts = parseVoteTime(value)
+  if (ts == null) throw new Error('截止时间格式不正确')
+  const d = new Date(ts)
+  function p (n) { return n < 10 ? '0' + n : '' + n }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes())
+}
+
 function normalize (payload) {
   const data = getDb()
   return {
@@ -536,6 +649,168 @@ const routes = [
       found.read = true
       save()
       return { announcement: found }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/votes$/,
+    handler: function (m, query) {
+      const data = getDb()
+      let list = (data.votes || [])
+        .filter(function (vote) { return vote.family_id === data.current_family_id })
+        .map(decorateVote)
+      const status = String(query.status || '').toLowerCase()
+      if (status === 'active') {
+        list = list.filter(function (vote) { return vote.status === 'active' })
+      } else if (status === 'ended' || status === 'expired') {
+        list = list.filter(function (vote) { return vote.status === status })
+      } else if (status === 'closed' || status === 'finished' || status === 'done') {
+        list = list.filter(function (vote) { return vote.status !== 'active' })
+      }
+      list.sort(function (a, b) {
+        return (parseVoteTime(b.created_at) || 0) - (parseVoteTime(a.created_at) || 0)
+      })
+      const page = Math.max(1, Number(query.page) || 1)
+      const pageSize = Math.max(1, Number(query.page_size) || 20)
+      const start = (page - 1) * pageSize
+      const slice = list.slice(start, start + pageSize)
+      return {
+        list: slice,
+        page: page,
+        page_size: pageSize,
+        total: list.length,
+        has_more: start + slice.length < list.length
+      }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes$/,
+    handler: function (m, body) {
+      const data = getDb()
+      const title = String(body.title || '').trim()
+      if (!title) throw new Error('请填写投票标题')
+      if (title.length > 50) throw new Error('标题最多 50 个字')
+      const optionA = voteOptionText(body, 'a')
+      const optionB = voteOptionText(body, 'b')
+      if (!optionA) throw new Error('请填写选项 A')
+      if (!optionB) throw new Error('请填写选项 B')
+      if (optionA.length > 30) throw new Error('选项 A 最多 30 个字')
+      if (optionB.length > 30) throw new Error('选项 B 最多 30 个字')
+      if (optionA === optionB) throw new Error('选项 A 和选项 B 不能相同')
+      const rawDeadline = body.deadline != null
+        ? body.deadline
+        : body.ends_at != null
+          ? body.ends_at
+          : body.end_at
+      const deadline = normalizeVoteDeadline(rawDeadline)
+      if (deadline && parseVoteTime(deadline) <= Date.now()) {
+        throw new Error('截止时间需晚于当前时间')
+      }
+      const me = currentMember()
+      const vote = {
+        id: nextId('vote'),
+        family_id: data.current_family_id,
+        title: title,
+        description: String(body.description != null ? body.description : (body.desc || '')).trim(),
+        option_a: optionA,
+        option_b: optionB,
+        deadline: deadline,
+        status: 'active',
+        creator_id: me.id,
+        creator_name: me.name,
+        created_at: nowStamp(),
+        ended_at: ''
+      }
+      data.votes.unshift(vote)
+      save()
+      return { vote: decorateVote(vote) }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/votes\/([^/]+)$/,
+    handler: function (m) {
+      const data = getDb()
+      const found = (data.votes || []).filter(function (vote) {
+        return vote.id === m[1] && vote.family_id === data.current_family_id
+      })[0]
+      if (!found) throw new Error('投票不存在')
+      return { vote: decorateVote(found) }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes\/([^/]+)\/vote$/,
+    handler: function (m, body) {
+      const data = getDb()
+      const vote = (data.votes || []).filter(function (v) {
+        return v.id === m[1] && v.family_id === data.current_family_id
+      })[0]
+      if (!vote) throw new Error('投票不存在')
+      const status = voteStatusOf(vote)
+      if (status === 'ended') throw new Error('投票已结束')
+      if (status === 'expired') throw new Error('投票已过期')
+      const rawOption = body.option != null
+        ? body.option
+        : body.choice != null
+          ? body.choice
+          : body.option_key != null
+            ? body.option_key
+            : body.side != null
+              ? body.side
+              : body.option_id
+      let option = String(rawOption || '').toLowerCase()
+      if (option === 'a' || option === 'option_a' || option === '1') option = 'a'
+      else if (option === 'b' || option === 'option_b' || option === '2') option = 'b'
+      else throw new Error('请选择投票选项')
+      const me = currentMember()
+      if (!Array.isArray(data.vote_records)) data.vote_records = []
+      const existing = data.vote_records.filter(function (record) {
+        return record.vote_id === vote.id && record.member_id === me.id
+      })[0]
+      const now = nowStamp()
+      let changed = false
+      if (existing) {
+        if (existing.option !== option) {
+          existing.option = option
+          existing.updated_at = now
+          changed = true
+        }
+      } else {
+        data.vote_records.push({
+          id: nextId('vr'),
+          vote_id: vote.id,
+          family_id: vote.family_id,
+          member_id: me.id,
+          option: option,
+          created_at: now,
+          updated_at: now
+        })
+        changed = true
+      }
+      if (changed) save()
+      return { vote: decorateVote(vote), changed: changed }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes\/([^/]+)\/(?:close|finish|end)$/,
+    handler: function (m) {
+      const data = getDb()
+      const vote = (data.votes || []).filter(function (v) {
+        return v.id === m[1] && v.family_id === data.current_family_id
+      })[0]
+      if (!vote) throw new Error('投票不存在')
+      const status = voteStatusOf(vote)
+      if (status === 'ended') throw new Error('投票已结束')
+      if (status === 'expired') throw new Error('投票已过期')
+      const me = currentMember()
+      if (vote.creator_id !== me.id) throw new Error('只有发起人可以结束投票')
+      vote.status = 'ended'
+      vote.ended_at = nowStamp()
+      save()
+      return { vote: decorateVote(vote) }
     }
   }
 ]

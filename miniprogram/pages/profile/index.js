@@ -11,6 +11,7 @@ Page({
     accountCount: 0,
     categoryCount: 0,
     budgetText: '未设置',
+    voteExtra: '发起 / 参与',
     dataSource: '仅本机保存',
     appName: config.appName
   },
@@ -44,7 +45,8 @@ Page({
           request('/budgets', { data: { month: month } }),
           familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] }),
           request('/families').catch(function () { return { list: [] } }),
-          request('/categories').catch(function () { return { list: [] } })
+          request('/categories').catch(function () { return { list: [] } }),
+          request('/votes', { data: { status: 'active', page: 1, page_size: 1 } }).catch(function () { return { list: [], total: 0 } })
         ])
       })
       .then((res) => {
@@ -53,6 +55,8 @@ Page({
         const budget = res[2] || {}
         const families = (res[4] && res[4].list) || []
         const categories = (res[5] && res[5].list) || []
+        const voteRes = res[6] || {}
+        const activeVotes = voteRes.total != null ? Number(voteRes.total) : ((voteRes.list || []).length)
         const totalAmount = (budget.total && Number(budget.total.amount)) || 0
         const family = me.family || {}
         this.setData({
@@ -63,6 +67,7 @@ Page({
           accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
           categoryCount: categories.length,
           budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
+          voteExtra: activeVotes > 0 ? activeVotes + ' 项进行中' : '发起 / 参与',
           dataSource: useMock() ? '仅本机保存' : '云端同步'
         })
       })
@@ -87,6 +92,10 @@ Page({
 
   goBudgets () {
     wx.navigateTo({ url: '/pages/budgets/index' })
+  },
+
+  goVotes () {
+    wx.navigateTo({ url: '/pages/votes/index' })
   },
 
   goExport () {

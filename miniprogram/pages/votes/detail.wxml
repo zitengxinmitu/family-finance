@@ -1,0 +1,102 @@
+<view class="page vote-detail">
+  <view class="container">
+    <block wx:if="{{vote}}">
+      <!-- 标题信息 -->
+      <view class="card vote-detail__head">
+        <view class="row-between">
+          <text class="vote-tag vote-tag--{{vote.statusKey}}">{{vote.statusText}}</text>
+          <text class="muted vote-detail__deadline">{{vote.deadlineText}}</text>
+        </view>
+        <text class="vote-detail__title">{{vote.title}}</text>
+        <text class="vote-detail__desc" wx:if="{{vote.description}}">{{vote.description}}</text>
+        <view class="vote-detail__meta">
+          <text>{{vote.creatorName}} 发起</text>
+          <text wx:if="{{vote.createdText}}">{{vote.createdText}}</text>
+        </view>
+      </view>
+
+      <!-- A/B 对战 -->
+      <view class="card vote-detail__battle">
+        <view class="row-between battle-head">
+          <text class="battle-head__title">A / B 对战</text>
+          <text class="muted">共 {{vote.totalVotes}} 票</text>
+        </view>
+
+        <!-- 选项 A -->
+        <view
+          class="battle-option {{vote.myVote === 'a' ? 'battle-option--mine' : ''}} {{vote.leader === 'a' ? 'battle-option--lead' : ''}} {{!vote.canVote ? 'battle-option--readonly' : ''}}"
+          data-key="a"
+          bindtap="onVoteOption"
+        >
+          <view class="battle-option__head">
+            <view class="battle-option__badge">A</view>
+            <text class="battle-option__text">{{vote.optionA.text}}</text>
+            <text class="battle-option__percent num">{{vote.optionA.percentText}}</text>
+          </view>
+          <view class="progress battle-option__progress">
+            <view class="progress-bar" style="width: {{vote.optionA.barWidth}}%"></view>
+          </view>
+          <view class="battle-option__foot">
+            <text class="battle-option__votes">{{vote.optionA.votes}} 票</text>
+            <view class="battle-option__tags">
+              <text class="mini-tag" wx:if="{{vote.myVote === 'a'}}">我的选择</text>
+              <text class="mini-tag mini-tag--lead" wx:if="{{vote.leader === 'a'}}">领先</text>
+            </view>
+          </view>
+          <view class="battle-option__btn {{vote.myVote === 'a' ? 'battle-option__btn--done' : ''}}" wx:if="{{vote.canVote}}">
+            {{vote.myVote === 'a' ? '已投 A' : vote.myVote ? '改投 A' : '投 A'}}
+          </view>
+        </view>
+
+        <view class="battle-vs"><text>VS</text></view>
+
+        <!-- 选项 B -->
+        <view
+          class="battle-option battle-option--b {{vote.myVote === 'b' ? 'battle-option--mine' : ''}} {{vote.leader === 'b' ? 'battle-option--lead' : ''}} {{!vote.canVote ? 'battle-option--readonly' : ''}}"
+          data-key="b"
+          bindtap="onVoteOption"
+        >
+          <view class="battle-option__head">
+            <view class="battle-option__badge battle-option__badge--b">B</view>
+            <text class="battle-option__text">{{vote.optionB.text}}</text>
+            <text class="battle-option__percent num">{{vote.optionB.percentText}}</text>
+          </view>
+          <view class="progress battle-option__progress">
+            <view class="progress-bar progress-bar--b" style="width: {{vote.optionB.barWidth}}%"></view>
+          </view>
+          <view class="battle-option__foot">
+            <text class="battle-option__votes">{{vote.optionB.votes}} 票</text>
+            <view class="battle-option__tags">
+              <text class="mini-tag" wx:if="{{vote.myVote === 'b'}}">我的选择</text>
+              <text class="mini-tag mini-tag--lead" wx:if="{{vote.leader === 'b'}}">领先</text>
+            </view>
+          </view>
+          <view class="battle-option__btn {{vote.myVote === 'b' ? 'battle-option__btn--done' : ''}}" wx:if="{{vote.canVote}}">
+            {{vote.myVote === 'b' ? '已投 B' : vote.myVote ? '改投 B' : '投 B'}}
+          </view>
+        </view>
+
+        <!-- 状态提示 -->
+        <view class="battle-banner" wx:if="{{vote.statusKey === 'active' && vote.isTie}}">当前平票，等你来投关键一票</view>
+        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey !== 'active' && vote.isTie}}">最终平票</view>
+        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey === 'ended'}}">投票已结束，结果已锁定</view>
+        <view class="battle-banner battle-banner--muted" wx:elif="{{vote.statusKey === 'expired'}}">投票已过期，不能再投票或改票</view>
+        <view class="battle-banner battle-banner--muted" wx:elif="{{!vote.totalVotes}}">还没有人投票，快来投第一票</view>
+      </view>
+
+      <!-- 底部操作 -->
+      <view class="vote-detail__actions">
+        <text class="vote-detail__hint" wx:if="{{vote.canVote}}">每人 1 票，截止前可随时改票</text>
+        <view class="btn btn--ghost vote-detail__close" wx:if="{{vote.canClose}}" bindtap="onCloseVote">
+          {{closing ? '结束中…' : '提前结束投票'}}
+        </view>
+      </view>
+    </block>
+
+    <view class="card vote-detail__empty" wx:elif="{{!loading}}">
+      <empty-state text="投票不存在或已删除" hint="返回列表看看其他投票" mark="投" />
+    </view>
+
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+  </view>
+</view>

@@ -1,0 +1,230 @@
+.votes-page {
+  padding-bottom: calc(280rpx + env(safe-area-inset-bottom));
+}
+
+.votes-head {
+  padding: 8rpx 8rpx 20rpx;
+}
+
+.votes-head__title {
+  display: block;
+  font-size: 40rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.votes-head__sub {
+  display: block;
+  margin-top: 8rpx;
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
+/* 状态标签 */
+.votes-tabs {
+  display: flex;
+  align-items: center;
+  padding: 8rpx;
+  margin-bottom: 20rpx;
+  border-radius: 20rpx;
+  background: #FFFFFF;
+}
+
+.votes-tab {
+  flex: 1;
+  height: 64rpx;
+  line-height: 64rpx;
+  text-align: center;
+  border-radius: 14rpx;
+  font-size: 26rpx;
+  color: #5A6069;
+}
+
+.votes-tab--active {
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+  font-weight: 600;
+}
+
+/* 投票卡片 */
+.vote-card {
+  padding: 26rpx 26rpx 22rpx;
+  margin-bottom: 20rpx;
+}
+
+.vote-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.vote-card__title {
+  flex: 1;
+  min-width: 0;
+  font-size: 30rpx;
+  font-weight: 600;
+  color: #1F2329;
+  line-height: 1.4;
+}
+
+.vote-card__tags {
+  display: flex;
+  align-items: center;
+  margin-left: 12rpx;
+  flex-shrink: 0;
+}
+
+.vote-tag {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  font-size: 20rpx;
+  line-height: 1.3;
+  margin-left: 8rpx;
+}
+
+.vote-tag--active {
+  background: rgba(14, 116, 144, 0.1);
+  color: #0E7490;
+}
+
+.vote-tag--ended,
+.vote-tag--expired {
+  background: #F2F3F5;
+  color: #8A9099;
+}
+
+.vote-tag--tie {
+  background: rgba(14, 116, 144, 0.14);
+  color: #0E7490;
+}
+
+.vote-card__battle {
+  display: flex;
+  align-items: center;
+  margin-top: 22rpx;
+}
+
+.vote-side {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.vote-side--right {
+  align-items: flex-end;
+}
+
+.vote-side__badge {
+  width: 40rpx;
+  height: 40rpx;
+  line-height: 40rpx;
+  text-align: center;
+  border-radius: 12rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.vote-side__badge--b {
+  background: #1F9AB7;
+}
+
+.vote-side__text {
+  max-width: 100%;
+  margin-top: 10rpx;
+  font-size: 27rpx;
+  color: #1F2329;
+}
+
+.vote-side__count {
+  margin-top: 4rpx;
+  font-size: 23rpx;
+  color: #8A9099;
+}
+
+.vote-side--mine .vote-side__text {
+  color: #0E7490;
+  font-weight: 600;
+}
+
+.vote-card__vs {
+  margin: 0 18rpx;
+  font-size: 22rpx;
+  color: #C4C9D0;
+  font-weight: 600;
+}
+
+.battle-bar {
+  display: flex;
+  height: 12rpx;
+  margin-top: 18rpx;
+  border-radius: 6rpx;
+  overflow: hidden;
+  background: #EEF0F2;
+}
+
+.battle-bar__seg {
+  height: 100%;
+}
+
+.battle-bar__seg--a {
+  background: #0E7490;
+}
+
+.battle-bar__seg--b {
+  background: #1F9AB7;
+}
+
+.vote-card__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 18rpx;
+  font-size: 22rpx;
+}
+
+.vote-card__mine {
+  color: #0E7490;
+}
+
+.vote-card__unvoted {
+  color: #0E7490;
+}
+
+.vote-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 10rpx;
+  font-size: 21rpx;
+  color: #8A9099;
+}
+
+.vote-card__deadline {
+  margin-left: 16rpx;
+  flex-shrink: 0;
+}
+
+.votes-empty {
+  margin-top: 8rpx;
+}
+
+.votes-fab {
+  position: fixed;
+  right: 32rpx;
+  bottom: calc(32rpx + env(safe-area-inset-bottom));
+  height: 88rpx;
+  padding: 0 34rpx;
+  border-radius: 44rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 28rpx;
+  line-height: 88rpx;
+  box-shadow: 0 12rpx 28rpx rgba(14, 116, 144, 0.28);
+}
+
+.votes-fab--active {
+  opacity: 0.85;
+}
