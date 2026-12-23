@@ -1,0 +1,149 @@
+.field {
+  padding-bottom: 26rpx;
+  margin-bottom: 26rpx;
+  border-bottom: 1rpx solid #EEF0F2;
+}
+
+.field--last {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+
+.field__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16rpx;
+}
+
+.field__label {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.field__required {
+  margin-left: 4rpx;
+  color: #F04438;
+}
+
+.field__optional {
+  font-size: 22rpx;
+  font-weight: 400;
+  color: #8A9099;
+}
+
+.field__count {
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.field__input {
+  height: 84rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #F7F8FA;
+  font-size: 28rpx;
+  color: #1F2329;
+}
+
+.field__textarea {
+  width: 100%;
+  min-height: 140rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 14rpx;
+  background: #F7F8FA;
+  font-size: 28rpx;
+  color: #1F2329;
+  line-height: 1.5;
+}
+
+.field__ph {
+  color: #B4B9C0;
+}
+
+.option-input {
+  display: flex;
+  align-items: center;
+  height: 84rpx;
+  padding: 0 20rpx;
+  border-radius: 14rpx;
+  background: #F7F8FA;
+}
+
+.option-input__badge {
+  width: 44rpx;
+  height: 44rpx;
+  border-radius: 12rpx;
+  color: #FFFFFF;
+  font-size: 24rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.option-input__field {
+  flex: 1;
+  min-width: 0;
+  margin-left: 16rpx;
+  font-size: 28rpx;
+  color: #1F2329;
+}
+
+.deadline-card {
+  padding: 24rpx;
+}
+
+.deadline-list {
+  display: flex;
+  align-items: center;
+}
+
+.deadline-item {
+  flex: 1;
+  height: 68rpx;
+  line-height: 68rpx;
+  text-align: center;
+  font-size: 26rpx;
+  color: #1F2329;
+  background: #F7F8FA;
+  border-radius: 14rpx;
+  border: 2rpx solid transparent;
+  transition: all 200ms ease;
+}
+
+.deadline-item + .deadline-item {
+  margin-left: 12rpx;
+}
+
+.deadline-item--active {
+  background: rgba(14, 116, 144, 0.08);
+  border-color: #0E7490;
+  color: #0E7490;
+  font-weight: 600;
+}
+
+.deadline-card__hint {
+  display: block;
+  margin-top: 18rpx;
+  font-size: 22rpx;
+  color: #8A9099;
+}
+
+.vote-create__submit {
+  margin-top: 36rpx;
+}
+
+.vote-create__submit--disabled {
+  opacity: 0.5;
+}
+
+.vote-create__tip {
+  margin-top: 20rpx;
+  text-align: center;
+  font-size: 22rpx;
+  color: #B4B9C0;
+}

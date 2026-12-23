@@ -45,6 +45,12 @@
         <text class="cell__extra">{{budgetText}}</text>
         <text class="cell__arrow">›</text>
       </view>
+      <view class="cell" bindtap="goVotes">
+        <view class="cell__icon">投</view>
+        <text class="cell__label">家庭投票</text>
+        <text class="cell__extra">{{voteOpenCount}} 个进行中</text>
+        <text class="cell__arrow">›</text>
+      </view>
       <view class="cell" bindtap="goExport">
         <view class="cell__icon">备</view>
         <text class="cell__label">数据导出与备份</text>

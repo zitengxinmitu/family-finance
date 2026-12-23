@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "投票详情",
+  "usingComponents": {
+    "empty-state": "../../components/empty-state/index"
+  }
+}

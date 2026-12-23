@@ -4,7 +4,7 @@
  * 数据保存在 Storage（ff_mock_db_v1），重启小程序后新增/删除的流水仍会保留。
  */
 
-const { buildDb, defaultAnnouncements } = require('./data')
+const { buildDb, defaultAnnouncements, defaultVotes } = require('./data')
 const { monthKey, shiftMonth } = require('../utils/format')
 
 const DB_KEY = 'ff_mock_db_v1'
@@ -24,6 +24,9 @@ function getDb () {
   if (cached && cached.version === 1 && cached.transactions) {
     if (!Array.isArray(cached.announcements)) {
       cached.announcements = defaultAnnouncements(cached.current_family_id)
+    }
+    if (!Array.isArray(cached.votes)) {
+      cached.votes = defaultVotes('fam_home', (cached.members || {}).fam_home || [])
     }
     if (cached.budgets) {
       const migrated = {}
@@ -314,6 +317,86 @@ function normalize (payload) {
   }
 }
 
+function currentMember () {
+  const data = getDb()
+  const members = data.members[data.current_family_id] || []
+  const nickname = data.user && data.user.nickname
+  const hit = members.filter(function (m) { return m.name === nickname })[0]
+  if (hit) return hit
+  if (members.length) return members[0]
+  return { id: 'u_1', name: nickname || '我', role: 'member' }
+}
+
+function voteIsExpired (vote) {
+  if (!vote || !vote.ends_at) return false
+  const ts = new Date(String(vote.ends_at).replace(' ', 'T')).getTime()
+  return !isNaN(ts) && ts <= Date.now()
+}
+
+/** 已结束或已过 ends_at 统一按 closed 处理 */
+function voteStatus (vote) {
+  if (!vote) return 'closed'
+  if (vote.status === 'closed') return 'closed'
+  return voteIsExpired(vote) ? 'closed' : 'open'
+}
+
+function voteCounts (vote) {
+  const counts = { a: 0, b: 0 }
+  const ballots = (vote && vote.ballots) || {}
+  Object.keys(ballots).forEach(function (memberId) {
+    const choice = ballots[memberId]
+    if (choice === 'a' || choice === 'b') counts[choice] += 1
+  })
+  return counts
+}
+
+function voteBase (vote) {
+  const me = currentMember()
+  const counts = voteCounts(vote)
+  const ballots = vote.ballots || {}
+  const myChoice = ballots[me.id] === 'a' || ballots[me.id] === 'b' ? ballots[me.id] : null
+  return {
+    id: vote.id,
+    question: vote.question,
+    description: vote.description || '',
+    option_a: { label: vote.option_a, count: counts.a },
+    option_b: { label: vote.option_b, count: counts.b },
+    total: counts.a + counts.b,
+    my_choice: myChoice,
+    status: voteStatus(vote),
+    created_by: vote.created_by || { id: '', name: '' },
+    ends_at: vote.ends_at || null,
+    created_at: vote.created_at || ''
+  }
+}
+
+function voteDetail (vote) {
+  const me = currentMember()
+  const members = memberMap()
+  const voters = { a: [], b: [] }
+  const ballots = vote.ballots || {}
+  Object.keys(ballots).forEach(function (memberId) {
+    const choice = ballots[memberId]
+    if (choice !== 'a' && choice !== 'b') return
+    const member = members[memberId] || {}
+    voters[choice].push({ member_id: memberId, name: member.name || '未知成员' })
+  })
+  const base = voteBase(vote)
+  const creatorId = vote.created_by && vote.created_by.id
+  const canCloseByRole = me.role === 'owner' || me.role === 'admin'
+  return Object.assign(base, {
+    voters: voters,
+    can_close: base.status === 'open' && (creatorId === me.id || canCloseByRole)
+  })
+}
+
+function findVote (id) {
+  const data = getDb()
+  return (data.votes || []).filter(function (v) {
+    return v.id === id && (v.family_id || data.current_family_id) === data.current_family_id
+  })[0]
+}
+
 const routes = [
   {
     method: 'POST',
@@ -536,6 +619,120 @@ const routes = [
       found.read = true
       save()
       return { announcement: found }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/votes$/,
+    handler: function (m, query) {
+      const data = getDb()
+      const status = query.status
+      let list = (data.votes || []).filter(function (v) {
+        return (v.family_id || data.current_family_id) === data.current_family_id
+      })
+      if (status === 'open' || status === 'closed') {
+        list = list.filter(function (v) { return voteStatus(v) === status })
+      }
+      list = list.slice().sort(function (a, b) {
+        const sa = voteStatus(a) === 'open' ? 0 : 1
+        const sb = voteStatus(b) === 'open' ? 0 : 1
+        if (sa !== sb) return sa - sb
+        const ca = a.created_at || ''
+        const cb = b.created_at || ''
+        if (ca === cb) return 0
+        return ca < cb ? 1 : -1
+      })
+      const page = Math.max(1, Number(query.page) || 1)
+      const pageSize = Math.max(1, Number(query.page_size) || 20)
+      const paged = paginate(list, page, pageSize)
+      return {
+        list: paged.list.map(voteBase),
+        pagination: { page: page, page_size: pageSize, total: list.length }
+      }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/votes\/([^/]+)$/,
+    handler: function (m) {
+      const found = findVote(m[1])
+      if (!found) throw new Error('投票不存在')
+      return { vote: voteDetail(found) }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes$/,
+    handler: function (m, query, body) {
+      const data = getDb()
+      const question = String(body.question == null ? '' : body.question).trim()
+      const description = String(body.description == null ? '' : body.description).trim()
+      const optionA = String(body.option_a == null ? '' : body.option_a).trim()
+      const optionB = String(body.option_b == null ? '' : body.option_b).trim()
+      if (!question) throw new Error('请填写投票问题')
+      if (question.length > 30) throw new Error('问题不能超过 30 个字')
+      if (!optionA) throw new Error('请填写选项 A')
+      if (!optionB) throw new Error('请填写选项 B')
+      if (optionA.length > 15) throw new Error('选项 A 不能超过 15 个字')
+      if (optionB.length > 15) throw new Error('选项 B 不能超过 15 个字')
+      if (optionA === optionB) throw new Error('两个选项不能相同')
+      let endsAt = null
+      if (body.ends_at) {
+        const ts = new Date(String(body.ends_at).replace(' ', 'T')).getTime()
+        if (isNaN(ts)) throw new Error('截止时间格式有误')
+        endsAt = String(body.ends_at)
+      }
+      const me = currentMember()
+      const vote = {
+        id: nextId('v'),
+        family_id: data.current_family_id,
+        question: question,
+        description: description,
+        option_a: optionA,
+        option_b: optionB,
+        ballots: {},
+        created_by: { id: me.id, name: me.name },
+        ends_at: endsAt,
+        created_at: nowStamp(),
+        status: 'open'
+      }
+      if (!Array.isArray(data.votes)) data.votes = []
+      data.votes.unshift(vote)
+      save()
+      return { vote: voteDetail(vote) }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes\/([^/]+)\/ballot$/,
+    handler: function (m, query, body) {
+      const found = findVote(m[1])
+      if (!found) throw new Error('投票不存在')
+      if (voteStatus(found) !== 'open') throw new Error('投票已结束')
+      const choice = body.choice
+      if (choice !== 'a' && choice !== 'b') throw new Error('请选择投票选项')
+      const me = currentMember()
+      if (!found.ballots) found.ballots = {}
+      // 一人一票：改票直接覆盖，票数不翻倍
+      found.ballots[me.id] = choice
+      save()
+      return { vote: voteDetail(found) }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/votes\/([^/]+)\/close$/,
+    handler: function (m) {
+      const found = findVote(m[1])
+      if (!found) throw new Error('投票不存在')
+      if (voteStatus(found) !== 'open') throw new Error('投票已结束')
+      const me = currentMember()
+      const creatorId = found.created_by && found.created_by.id
+      const canClose = creatorId === me.id || me.role === 'owner' || me.role === 'admin'
+      if (!canClose) throw new Error('只有发起人或管理员可以结束投票')
+      found.status = 'closed'
+      save()
+      return { vote: voteDetail(found) }
     }
   }
 ]
