@@ -1,4 +1,5 @@
 const { request, toastError } = require('../../utils/request')
+const { tintClass } = require('../../utils/tint')
 
 Page({
   data: {
@@ -15,7 +16,12 @@ Page({
   load () {
     request('/categories')
       .then((res) => {
-        this.setData({ all: res.list || [], loading: false })
+        const all = (res.list || []).map(function (item) {
+          return Object.assign({}, item, {
+            tintClass: tintClass(item.id || item.name)
+          })
+        })
+        this.setData({ all: all, loading: false })
         this.filterList(this.data.type)
       })
       .catch((err) => {

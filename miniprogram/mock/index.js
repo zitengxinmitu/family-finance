@@ -4,7 +4,7 @@
  * 数据保存在 Storage（ff_mock_db_v1），重启小程序后新增/删除的流水仍会保留。
  */
 
-const { buildDb } = require('./data')
+const { buildDb, defaultAnnouncements } = require('./data')
 const { monthKey, shiftMonth } = require('../utils/format')
 
 const DB_KEY = 'ff_mock_db_v1'
@@ -22,6 +22,16 @@ function getDb () {
   if (db) return db
   const cached = wx.getStorageSync(DB_KEY)
   if (cached && cached.version === 1 && cached.transactions) {
+    if (!Array.isArray(cached.announcements)) {
+      cached.announcements = defaultAnnouncements(cached.current_family_id)
+    }
+    if (cached.budgets) {
+      const migrated = {}
+      Object.keys(cached.budgets).forEach(function (key) {
+        migrated[key.indexOf(':') >= 0 ? key : 'fam_home:' + key] = cached.budgets[key]
+      })
+      cached.budgets = migrated
+    }
     db = cached
   } else {
     db = buildDb()
@@ -81,10 +91,13 @@ function decorate (t) {
   const member = memberMap()[t.member_id] || {}
   const account = accountMap()[t.account_id] || {}
   const toAccount = accountMap()[t.to_account_id] || {}
+  const isTransfer = t.type === 'transfer'
+  const missingCategory = !isTransfer && !cat.id
   return Object.assign({}, t, {
-    category_name: cat.name || (t.type === 'transfer' ? '转账' : '未分类'),
-    category_icon: cat.icon || '转',
+    category_name: cat.name || (isTransfer ? '转账' : '未分类'),
+    category_icon: cat.icon || (isTransfer ? '转' : '类'),
     category_color: cat.color || '#8A9099',
+    category_missing: missingCategory,
     member_name: member.name || '未知成员',
     member_color: member.color || '#8A9099',
     member_initial: member.initial || '?',
@@ -101,12 +114,13 @@ function monthTransactions (month) {
 
 function budgetOf (month) {
   const data = getDb()
-  if (!data.budgets[month]) {
-    const base = data.budgets[monthKey(new Date())] || { total: 12000, items: [] }
-    data.budgets[month] = JSON.parse(JSON.stringify(base))
+  const key = data.current_family_id + ':' + month
+  if (!data.budgets[key]) {
+    // 未设置预算的月份 / 新家庭返回空预算，由页面展示「未设置」空态
+    data.budgets[key] = { total: 0, items: [] }
     save()
   }
-  return data.budgets[month]
+  return data.budgets[key]
 }
 
 /** 某月各分类实际支出 */
@@ -124,29 +138,33 @@ function buildBudgetPayload (month) {
   const used = usedByCategory(month)
   const cats = categoryMap()
   const totalUsed = round2(Object.keys(used).reduce(function (acc, id) { return acc + used[id] }, 0))
+  const totalAmount = round2(Number(budget.total) || 0)
+  const totalPercent = totalAmount ? Math.round((totalUsed / totalAmount) * 1000) / 10 : 0
   const items = (budget.items || []).map(function (item) {
     const cat = cats[item.category_id] || {}
     const realUsed = used[item.category_id] || 0
-    const percent = item.amount ? Math.round((realUsed / item.amount) * 100) : 0
+    const amount = round2(Number(item.amount) || 0)
+    const percent = amount ? Math.round((realUsed / amount) * 1000) / 10 : 0
     return {
       category_id: item.category_id,
       category_name: cat.name || '未分类',
-      category_icon: cat.icon || '?',
+      category_icon: cat.icon || '类',
+      category_missing: !cat.id,
       color: cat.color || '#8A9099',
-      amount: item.amount,
+      amount: amount,
       used: realUsed,
       percent: percent,
-      status: percent > 100 ? 'over' : percent >= 80 ? 'warn' : 'normal'
+      status: amount > 0 && realUsed > amount ? 'over' : percent >= 80 ? 'warn' : 'normal'
     }
   })
   return {
     month: month,
     total: {
-      amount: budget.total,
+      amount: totalAmount,
       used: totalUsed,
-      percent: budget.total ? Math.round((totalUsed / budget.total) * 100) : 0,
-      remaining: round2(budget.total - totalUsed),
-      status: totalUsed > budget.total ? 'over' : totalUsed / budget.total >= 0.8 ? 'warn' : 'normal'
+      percent: totalPercent,
+      remaining: totalAmount > 0 ? round2(totalAmount - totalUsed) : 0,
+      status: totalAmount > 0 && totalUsed > totalAmount ? 'over' : totalPercent >= 80 ? 'warn' : 'normal'
     },
     items: items
   }
@@ -168,10 +186,11 @@ function buildMonthlyReport (month) {
       return {
         category_id: id,
         name: cat.name || '未分类',
-        icon: cat.icon || '?',
+        icon: cat.icon || '类',
+        category_missing: !cat.id,
         color: cat.color || '#8A9099',
         amount: catTotals[id],
-        percent: expense ? Math.round((catTotals[id] / expense) * 100) : 0
+        percent: expense ? Math.round((catTotals[id] / expense) * 1000) / 10 : 0
       }
     })
     .sort(function (a, b) { return b.amount - a.amount })
@@ -184,13 +203,14 @@ function buildMonthlyReport (month) {
   })
   const byMember = members
     .map(function (m) {
+      const amount = memberTotals[m.id] || 0
       return {
         member_id: m.id,
         name: m.name,
         initial: m.initial,
         color: m.color,
-        amount: memberTotals[m.id] || 0,
-        percent: expense ? Math.round(((memberTotals[m.id] || 0) / expense) * 100) : 0
+        amount: amount,
+        percent: expense ? Math.round((amount / expense) * 1000) / 10 : 0
       }
     })
     .sort(function (a, b) { return b.amount - a.amount })
@@ -340,7 +360,12 @@ const routes = [
     method: 'GET',
     pattern: /^\/accounts$/,
     handler: function () {
-      return { list: getDb().accounts }
+      const data = getDb()
+      return {
+        list: (data.accounts || []).filter(function (a) {
+          return !a.family_id || a.family_id === data.current_family_id
+        })
+      }
     }
   },
   {
@@ -370,7 +395,12 @@ const routes = [
         list = list.filter(function (t) { return String(t.note || '').indexOf(kw) >= 0 })
       }
       list = list.slice().sort(function (a, b) {
-        if (a.date === b.date) return a.created_at < b.created_at ? 1 : -1
+        if (a.date === b.date) {
+          const ta = a.occurred_at || a.created_at || ''
+          const tb = b.occurred_at || b.created_at || ''
+          if (ta === tb) return 0
+          return ta < tb ? 1 : -1
+        }
         return a.date < b.date ? 1 : -1
       })
       const page = Number(query.page || 1)
@@ -450,7 +480,7 @@ const routes = [
       if (body.items) budget.items = body.items.map(function (i) {
         return { category_id: i.category_id, amount: round2(Number(i.amount)) }
       })
-      data.budgets[month] = budget
+      data.budgets[data.current_family_id + ':' + month] = budget
       save()
       return buildBudgetPayload(month)
     }
@@ -474,6 +504,38 @@ const routes = [
     pattern: /^\/uploads$/,
     handler: function () {
       return { url: 'https://mock.local/uploads/' + Date.now() + '.jpg' }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/announcements$/,
+    handler: function () {
+      const data = getDb()
+      const list = (data.announcements || []).filter(function (item) {
+        return !item.family_id || item.family_id === data.current_family_id
+      })
+      return { list: list }
+    }
+  },
+  {
+    method: 'GET',
+    pattern: /^\/announcements\/([^/]+)$/,
+    handler: function (m) {
+      const found = (getDb().announcements || []).filter(function (item) { return item.id === m[1] })[0]
+      if (!found) throw new Error('公告不存在')
+      return { announcement: found }
+    }
+  },
+  {
+    method: 'POST',
+    pattern: /^\/announcements\/([^/]+)\/read$/,
+    handler: function (m) {
+      const data = getDb()
+      const found = (data.announcements || []).filter(function (item) { return item.id === m[1] })[0]
+      if (!found) throw new Error('公告不存在')
+      found.read = true
+      save()
+      return { announcement: found }
     }
   }
 ]

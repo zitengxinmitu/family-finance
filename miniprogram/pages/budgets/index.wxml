@@ -1,7 +1,7 @@
 <view class="page budgets">
   <view class="container">
     <view class="budgets__head">
-      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
+      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
         <view class="budgets__month">
           <text class="budgets__month-text">{{monthLabel}}</text>
           <text class="budgets__caret">▾</text>
@@ -13,20 +13,26 @@
     <!-- 总预算 -->
     <view class="card">
       <view class="row-between">
-        <text class="card-title">总预算</text>
-        <text class="budgets__edit" bindtap="editTotal">修改</text>
+        <text class="card-title">月预算</text>
+        <text class="budgets__edit" wx:if="{{hasBudget}}" bindtap="editTotal">修改</text>
       </view>
-      <view class="budgets__numbers">
-        <text class="budgets__used num">¥{{usedText}}</text>
-        <text class="budgets__amount">/ ¥{{totalText}}</text>
-      </view>
-      <view class="progress">
-        <view class="progress-bar {{barClass}}" style="width: {{barWidth}}%"></view>
-      </view>
-      <view class="row-between budgets__foot">
-        <text class="{{totalStatus === 'over' ? 'text-danger' : 'muted'}}">{{tip}}</text>
-        <text class="muted">剩余 ¥{{remainingText}}</text>
-      </view>
+      <block wx:if="{{hasBudget}}">
+        <view class="budgets__numbers">
+          <text class="budgets__used num">¥{{usedText}}</text>
+          <text class="budgets__amount">/ ¥{{totalText}}</text>
+        </view>
+        <view class="progress">
+          <view class="progress-bar {{barClass}}" style="width: {{barWidth}}%"></view>
+        </view>
+        <view class="row-between budgets__foot">
+          <text class="{{totalStatus === 'over' ? 'text-danger' : 'muted'}}">{{tip}}</text>
+          <text class="muted" wx:if="{{totalStatus !== 'over'}}">剩余 {{remainingText}}</text>
+        </view>
+      </block>
+      <block wx:else>
+        <text class="budgets__unset">本月还没有设置预算</text>
+        <view class="btn btn--primary budgets__set" bindtap="editTotal">设置月预算</view>
+      </block>
     </view>
 
     <!-- 分类预算 -->
@@ -42,7 +48,7 @@
         data-id="{{item.category_id}}"
         bindtap="editItem"
       >
-        <view class="cat-icon" style="background: {{item.color}}">{{item.category_icon}}</view>
+        <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
         <view class="budget-item__main">
           <view class="row-between">
             <text class="budget-item__name">{{item.category_name}}</text>
@@ -53,7 +59,8 @@
           </view>
         </view>
       </view>
-      <view class="loading" wx:if="{{!items.length && !loading}}">还没有分类预算，可直接修改总预算</view>
+      <view class="loading" wx:if="{{!items.length && !loading}}">还没有分类预算，可直接设置月预算</view>
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
     </view>
 
     <!-- 预算 vs 实际 -->
@@ -69,10 +76,10 @@
       </view>
       <view class="budgets__vs-row">
         <text class="muted">差额</text>
-        <text class="num {{vs.diff < 0 ? 'text-danger' : 'text-income'}}">{{vs.diffText}}</text>
+        <text class="num {{vs.diff < 0 ? 'text-danger' : 'text-primary'}}">{{vs.diffText}}</text>
       </view>
     </view>
 
-    <view class="budgets__tip">修改预算会通过 PUT /budgets 提交到后端（mock 模式下保存在本地）。</view>
+    <view class="budgets__tip">预算按月生效，修改后首页与报表会同步更新。</view>
   </view>
 </view>

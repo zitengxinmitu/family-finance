@@ -33,7 +33,7 @@ Page({
     getApp().markDirty()
     this.refresh()
     wx.showToast({
-      title: value ? '已切换为 Mock 数据' : '已切换为线上接口',
+      title: value ? '已切换为本机演示数据' : '已切换为线上数据',
       icon: 'none'
     })
     getApp().ensureReady().catch(function () {})
@@ -64,7 +64,7 @@ Page({
 
   resetMock () {
     wx.showModal({
-      title: '重置 Mock 数据',
+      title: '重置演示数据',
       content: '将恢复演示数据，期间新增的流水会丢失。',
       confirmText: '重置',
       success: (res) => {

@@ -1,11 +1,21 @@
 const { request, toastError } = require('../../utils/request')
-const { money, monthKey, monthLabel, shortMonth } = require('../../utils/format')
+const {
+  money,
+  yuan,
+  monthKey,
+  monthLabel,
+  shortMonth,
+  percentText,
+  ratioText
+} = require('../../utils/format')
+const { TINT_COLORS, tintClass, tintColor } = require('../../utils/tint')
 
 const COLORS = {
   income: '#12B76A',
   expense: '#0E7490',
   grid: '#EEF0F2',
-  axis: '#C4C9D0'
+  axis: '#C4C9D0',
+  muted: '#C4C9D0'
 }
 
 function windowInfo () {
@@ -22,10 +32,11 @@ Page({
     incomeText: '0.00',
     expenseText: '0.00',
     balance: 0,
-    balanceText: '0.00',
+    balanceText: '¥0.00',
     byCategory: [],
     trend: [],
     members: [],
+    hasMemberExpense: false,
     categoryConclusion: '',
     trendConclusion: '',
     memberConclusion: '',
@@ -62,34 +73,63 @@ Page({
     if (!fromPullDown) this.setData({ loading: true })
     request('/reports/monthly', { data: { month: this.data.month } })
       .then((report) => {
-        const byCategory = (report.by_category || []).map(function (item) {
-          return Object.assign({}, item, { amountText: money(item.amount) })
-        })
+        const expenseTotal = Number(report.expense) || 0
+        const byCategory = (report.by_category || [])
+          .filter(function (item) { return item.type !== 'income' })
+          .slice()
+          .sort(function (a, b) { return Number(b.amount) - Number(a.amount) })
+          .map(function (item) {
+            const key = item.category_id || item.name
+            const missing = item.category_missing || !item.category_id
+            return Object.assign({}, item, {
+              amountText: money(item.amount),
+              percentText: percentText(item.amount, expenseTotal),
+              tintClass: tintClass(key, missing),
+              tintColor: missing ? COLORS.muted : tintColor(key)
+            })
+          })
         const trend = (report.trend || []).map(function (item) {
-          return Object.assign({}, item, { label: shortMonth(item.month) })
-        })
-        const maxMember = (report.by_member || []).reduce(function (acc, item) {
-          return Math.max(acc, item.amount || 0)
-        }, 0)
-        const members = (report.by_member || []).map(function (item) {
           return Object.assign({}, item, {
-            amountText: money(item.amount),
-            barWidth: maxMember ? Math.max(2, Math.round((item.amount / maxMember) * 100)) : 0
+            label: shortMonth(item.month),
+            income: Number(item.income) || 0,
+            expense: Number(item.expense) || 0
           })
         })
+        const rawMembers = (report.by_member || []).slice().sort(function (a, b) {
+          return Number(b.amount) - Number(a.amount)
+        })
+        const maxMember = rawMembers.reduce(function (acc, item) {
+          return Math.max(acc, Number(item.amount) || 0)
+        }, 0)
+        const members = rawMembers.map(function (item) {
+          const amount = Number(item.amount) || 0
+          const key = item.member_id || item.name
+          return Object.assign({}, item, {
+            amount: amount,
+            amountText: money(amount),
+            percentText: percentText(amount, expenseTotal),
+            barWidth: maxMember && amount > 0 ? Math.max(2, Math.round((amount / maxMember) * 100)) : 0,
+            tintClass: tintClass(key)
+          })
+        })
+        const hasMemberExpense = expenseTotal > 0 && members.some(function (item) {
+          return item.amount > 0
+        })
+        const balance = Number(report.balance) || 0
 
         this.setData({
           count: report.count || 0,
           incomeText: money(report.income),
           expenseText: money(report.expense),
-          balance: report.balance || 0,
-          balanceText: money(report.balance),
+          balance: balance,
+          balanceText: yuan(balance),
           byCategory: byCategory,
           trend: trend,
           members: members,
-          categoryConclusion: this.buildCategoryConclusion(byCategory, report.expense),
+          hasMemberExpense: hasMemberExpense,
+          categoryConclusion: this.buildCategoryConclusion(byCategory, expenseTotal),
           trendConclusion: this.buildTrendConclusion(trend),
-          memberConclusion: this.buildMemberConclusion(members),
+          memberConclusion: this.buildMemberConclusion(members, hasMemberExpense),
           loading: false
         }, () => {
           this.drawRing()
@@ -105,19 +145,20 @@ Page({
       })
   },
 
-  /* ---------- 结论文案 ---------- */
+  /* ---------- 结论文案（完整展示，不截断） ---------- */
   buildCategoryConclusion (list, expense) {
     if (!list.length || !expense) return ''
     const top = list[0]
     const second = list[1]
-    let text = top.name + '花得最多，占本月支出的 ' + top.percent + '%（¥' + money(top.amount) + '）'
-    if (second) text += '，其次是' + second.name + ' ' + second.percent + '%'
+    let text = top.name + '花得最多，占本月支出的 ' + top.percentText + '（¥' + top.amountText + '）'
+    if (second) text += '，其次是' + second.name + ' ' + second.percentText
     return text + '。'
   },
 
   buildTrendConclusion (trend) {
     if (!trend.length) return ''
     const total = trend.reduce(function (acc, item) { return acc + item.expense }, 0)
+    if (total <= 0) return '近 6 个月还没有支出记录。'
     const avg = total / trend.length
     const current = trend[trend.length - 1].expense
     const prev = trend[trend.length - 2] ? trend[trend.length - 2].expense : 0
@@ -126,19 +167,32 @@ Page({
         ? '本月支出 ¥' + money(current) + '，后续可对比每月变化。'
         : '近 6 个月还没有支出记录。'
     }
-    const delta = Math.round(((current - prev) / prev) * 100)
+    const delta = ((current - prev) / prev) * 100
     const direction = delta >= 0 ? '增加' : '减少'
-    return '近 6 个月月均支出 ¥' + money(avg) + '，本月比上月' + direction + ' ' + Math.abs(delta) + '%。'
+    return '近 6 个月月均支出 ¥' + money(avg) + '，本月比上月' + direction + ' ' + ratioText(delta) + '。'
   },
 
-  buildMemberConclusion (members) {
-    if (!members.length) return ''
+  buildMemberConclusion (members, hasExpense) {
+    if (!members.length || !hasExpense) return ''
     const top = members[0]
-    if (!top.amount) return '本月还没有成员支出记录。'
-    return top.name + '支出最高，占家庭支出的 ' + top.percent + '%。'
+    if (!top.amount) return ''
+    return top.name + '支出最高，占家庭支出的 ' + top.percentText + '。'
   },
 
-  /* ---------- 环形图 ---------- */
+  showFullAnalysis () {
+    const parts = []
+    if (this.data.categoryConclusion) parts.push('支出构成：' + this.data.categoryConclusion)
+    if (this.data.trendConclusion) parts.push('趋势：' + this.data.trendConclusion)
+    if (this.data.memberConclusion) parts.push('成员：' + this.data.memberConclusion)
+    wx.showModal({
+      title: '本月完整分析',
+      content: parts.length ? parts.join('\n\n') : '本月还没有足够的支出数据。',
+      showCancel: false,
+      confirmText: '知道了'
+    })
+  },
+
+  /* ---------- 环形图：单一主色深浅阶 ---------- */
   drawRing () {
     const items = this.data.byCategory
     if (!items.length) return
@@ -174,16 +228,16 @@ Page({
         if (!total) return
         const gap = items.length > 1 ? 0.04 : 0
         let start = -Math.PI / 2
-        items.forEach(function (item) {
+        items.forEach(function (item, index) {
           const angle = (Number(item.amount) / total) * Math.PI * 2
           const from = start + gap / 2
           const to = start + angle - gap / 2
           if (to > from) {
             ctx.beginPath()
             ctx.arc(cx, cy, radius, from, to)
-            ctx.strokeStyle = item.color || COLORS.expense
+            ctx.strokeStyle = item.tintColor || TINT_COLORS[index % TINT_COLORS.length]
             ctx.lineWidth = lineWidth
-            ctx.lineCap = 'round'
+            ctx.lineCap = items.length > 1 ? 'butt' : 'round'
             ctx.stroke()
           }
           start += angle

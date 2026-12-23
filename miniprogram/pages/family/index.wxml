@@ -1,6 +1,6 @@
 <view class="page family">
   <view class="container">
-    <text class="family__hint">切换家庭后，首页、流水、报表都会按新家庭重新统计。</text>
+    <text class="family__hint">{{families.length > 1 ? '切换家庭后，首页、流水、报表都会按新家庭重新统计。' : '当前只有一个家庭，无需切换。'}}</text>
 
     <view
       class="card family__item {{item.id === currentId ? 'family__item--active' : ''}}"
@@ -10,7 +10,7 @@
       bindtap="onSwitch"
     >
       <view class="family__row">
-        <view class="family__badge" style="background: {{item.color}}">{{item.initial}}</view>
+        <view class="family__badge {{item.tintClass}}">{{item.initial}}</view>
         <view class="family__main">
           <view class="family__name-row">
             <text class="family__name ellipsis">{{item.name}}</text>
@@ -23,9 +23,10 @@
       </view>
     </view>
 
+    <empty-state wx:if="{{!families.length && !loading}}" text="还没有加入家庭" hint="创建或加入家庭后即可开始记账" mark="家" />
     <view class="loading" wx:if="{{loading}}">加载中…</view>
 
-    <view class="family__tip">
+    <view class="family__tip" wx:if="{{families.length}}">
       创建家庭、邀请成员由后端接口负责，MVP 仅支持在已有家庭之间切换。
     </view>
   </view>

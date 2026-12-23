@@ -1,5 +1,5 @@
 .profile {
-  padding-bottom: 48rpx;
+  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
 }
 
 .profile__user {

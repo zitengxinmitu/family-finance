@@ -7,7 +7,7 @@
     data-id="{{item.id}}"
     bindtap="onTap"
   >
-    <view class="grid__icon" style="background: {{item.color}}">
+    <view class="grid__icon {{item.tintClass || 'tint-4'}}">
       <text>{{item.icon}}</text>
     </view>
     <text class="grid__name">{{item.name}}</text>

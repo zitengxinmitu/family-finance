@@ -2,7 +2,7 @@
   <view class="container">
     <!-- 用户信息 -->
     <view class="card profile__user">
-      <view class="profile__avatar" style="background: {{user.color}}">{{user.initial}}</view>
+      <view class="profile__avatar tint-4">{{user.initial}}</view>
       <view class="profile__info">
         <text class="profile__name">{{user.nickname || '微信用户'}}</text>
         <view class="profile__meta">
@@ -10,7 +10,7 @@
           <text class="muted profile__family">{{family.name || '未加入家庭'}}</text>
         </view>
       </view>
-      <view class="profile__switch" bindtap="goFamily">切换 ›</view>
+      <view class="profile__switch" wx:if="{{familyCount > 1}}" bindtap="goFamily">切换 ›</view>
     </view>
 
     <!-- 入口 -->
@@ -35,14 +35,20 @@
       </view>
       <view class="cell" bindtap="goCategories">
         <view class="cell__icon">类</view>
-        <text class="cell__label">分类</text>
-        <text class="cell__extra">支出 / 收入</text>
+        <text class="cell__label">收支分类</text>
+        <text class="cell__extra">{{categoryCount}} 个</text>
         <text class="cell__arrow">›</text>
       </view>
       <view class="cell" bindtap="goBudgets">
         <view class="cell__icon">预</view>
-        <text class="cell__label">预算</text>
+        <text class="cell__label">月预算</text>
         <text class="cell__extra">{{budgetText}}</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goExport">
+        <view class="cell__icon">备</view>
+        <text class="cell__label">数据导出与备份</text>
+        <text class="cell__extra">待接入</text>
         <text class="cell__arrow">›</text>
       </view>
       <view class="cell cell--last" bindtap="goSettings">

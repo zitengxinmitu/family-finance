@@ -19,7 +19,7 @@
   <!-- 金额区 -->
   <view class="amount">
     <view class="amount__cat">
-      <view class="cat-icon amount__icon" style="background: {{currentCategory.color || '#C4C9D0'}}">
+      <view class="cat-icon amount__icon {{currentCategory.tintClass || 'tint-muted'}}">
         <text>{{currentCategory.icon || (type === 'transfer' ? '转' : '?')}}</text>
       </view>
       <view class="amount__cattext">
@@ -47,7 +47,7 @@
             data-id="{{item.id}}"
             bindtap="onRecentTap"
           >
-            <view class="recent__dot" style="background: {{item.color}}"></view>
+            <view class="recent__dot {{item.tintClass}}"></view>
             <text>{{item.name}}</text>
           </view>
         </view>

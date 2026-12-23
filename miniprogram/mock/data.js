@@ -74,6 +74,10 @@ const BUDGET_ITEMS = [
   { category_id: 'c_fun', amount: 600 }
 ]
 
+function pad2 (n) {
+  return n < 10 ? '0' + n : '' + n
+}
+
 function buildTransactions (familyId, members) {
   const rand = seeded(20261221)
   const list = []
@@ -114,6 +118,9 @@ function buildTransactions (familyId, members) {
       const cat = pick(rand, CATEGORIES.filter(function (c) { return c.type === 'expense' }))
       const day = Math.max(1, Math.min(maxDay, Math.floor(rand() * maxDay) + 1))
       const amount = Math.round((cat.min + rand() * (cat.max - cat.min)) * 10) / 10
+      const date = year + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day)
+      const hour = 8 + ((k * 3 + day) % 13)
+      const minute = (k * 17 + day * 7) % 60
       seq += 1
       list.push({
         id: 'tx_' + seq,
@@ -123,10 +130,10 @@ function buildTransactions (familyId, members) {
         category_id: cat.id,
         account_id: pick(rand, ACCOUNTS).id,
         member_id: pick(rand, members).id,
-        date: year + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day),
+        date: date,
         note: pick(rand, NOTES[cat.id] || ['']),
         attachments: [],
-        created_at: ''
+        created_at: date + ' ' + pad2(hour) + ':' + pad2(minute) + ':00'
       })
     }
   }
@@ -146,21 +153,61 @@ function buildTransactions (familyId, members) {
       date: mk + '-05',
       note: '长辈红包',
       attachments: [],
-      created_at: ''
+      created_at: mk + '-05 12:30:00'
     })
   }
 
   list.sort(function (a, b) {
-    if (a.date === b.date) return a.id < b.id ? 1 : -1
+    if (a.date === b.date) {
+      if (a.created_at === b.created_at) return a.id < b.id ? 1 : -1
+      return a.created_at < b.created_at ? 1 : -1
+    }
     return a.date < b.date ? 1 : -1
   })
   return list
+}
+
+function defaultAnnouncements (familyId) {
+  const current = monthKey(new Date())
+  return [
+    {
+      id: 'n_budget',
+      family_id: familyId || 'fam_home',
+      title: '本月家庭预算已同步',
+      content: '本月总预算已设置，首页会实时显示预算执行进度。\n\n如遇超支，首页与预算页会以红色提示；也可以在预算页调整分类预算。',
+      created_at: current + '-20 10:00',
+      read: false
+    },
+    {
+      id: 'n_report',
+      family_id: familyId || 'fam_home',
+      title: '报表支持查看近 6 个月趋势',
+      content: '报表页可以切换月份查看分类占比、成员支出对比与近 6 个月收支趋势。',
+      created_at: current + '-12 09:30',
+      read: true
+    },
+    {
+      id: 'n_backup',
+      family_id: familyId || 'fam_home',
+      title: '记账小提示：补记上月账单',
+      content: '在「记一笔」里选择日期即可补记上月流水；切到对应月份后，首页、流水和报表会同步更新。',
+      created_at: current + '-05 08:00',
+      read: true
+    }
+  ]
 }
 
 function buildDb () {
   const now = new Date()
   const current = monthKey(now)
   const transactions = buildTransactions('fam_home', MEMBERS)
+  function pastDay (days) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days)
+    return dateStr(d)
+  }
+  const day1 = pastDay(1)
+  const day3 = pastDay(3)
+  const day4 = pastDay(4)
   return {
     version: 1,
     user: {
@@ -182,7 +229,9 @@ function buildDb () {
         { id: 'm_gp2', name: '王秀兰', role: 'admin', role_label: '管理员', color: '#EE46BC', initial: '秀' }
       ]
     },
-    accounts: ACCOUNTS,
+    accounts: ACCOUNTS.map(function (a) {
+      return Object.assign({}, a, { family_id: 'fam_home' })
+    }),
     categories: CATEGORIES.map(function (c) {
       return {
         id: c.id,
@@ -193,13 +242,66 @@ function buildDb () {
       }
     }),
     transactions: transactions,
+    announcements: defaultAnnouncements('fam_home'),
     budgets: {
-      [current]: {
+      ['fam_home:' + current]: {
         total: 12000,
         items: BUDGET_ITEMS.slice()
       }
-    }
+    },
+    announcements: [
+      {
+        id: 'ann_1',
+        family_id: null,
+        title: '系统升级公告',
+        content: '<p>本周六凌晨 <strong>02:00-04:00</strong> 进行系统维护，期间可能无法正常记账，请提前做好安排。</p><p>维护完成后数据不会受影响，感谢理解与支持。</p>',
+        status: 'published',
+        published_at: day4 + ' 09:00:00',
+        created_at: day4 + ' 08:00:00',
+        updated_at: day4 + ' 09:00:00'
+      },
+      {
+        id: 'ann_2',
+        family_id: 'fam_home',
+        title: '12 月家庭预算提醒',
+        content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划接下来的家庭开支。</p><p>如需要调整预算，可在「预算」页面修改。</p>',
+        status: 'published',
+        published_at: day3 + ' 10:00:00',
+        created_at: day3 + ' 09:50:00',
+        updated_at: day3 + ' 10:00:00'
+      },
+      {
+        id: 'ann_3',
+        family_id: null,
+        title: '年终对账提醒',
+        content: '<p>临近年底，建议核对各账户余额与年度流水，及时完成对账调整。</p>',
+        status: 'published',
+        published_at: day1 + ' 08:30:00',
+        created_at: day1 + ' 08:00:00',
+        updated_at: day1 + ' 08:30:00'
+      },
+      {
+        id: 'ann_4',
+        family_id: 'fam_parents',
+        title: '爸妈家专属公告',
+        content: '<p>这是仅「爸妈的家」成员可见的示例公告。</p>',
+        status: 'published',
+        published_at: day1 + ' 09:00:00',
+        created_at: day1 + ' 08:40:00',
+        updated_at: day1 + ' 09:00:00'
+      },
+      {
+        id: 'ann_5',
+        family_id: null,
+        title: '草稿公告（不展示）',
+        content: '草稿状态公告不应在小程序展示。',
+        status: 'draft',
+        published_at: null,
+        created_at: day1 + ' 09:10:00',
+        updated_at: day1 + ' 09:10:00'
+      }
+    ]
   }
 }
 
-module.exports = { buildDb, BUDGET_ITEMS }
+module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }

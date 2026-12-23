@@ -1,6 +1,7 @@
 const { request, upload, toastError } = require('../../utils/request')
 const prefs = require('../../utils/prefs')
 const { dateStr, dayTitle } = require('../../utils/format')
+const { tintClass } = require('../../utils/tint')
 
 Component({
   options: {
@@ -78,7 +79,9 @@ Component({
           ])
         })
         .then((res) => {
-          this._allCategories = res[1].list || []
+          this._allCategories = (res[1].list || []).map(function (c) {
+            return Object.assign({}, c, { tintClass: tintClass(c.id || c.name) })
+          })
           this._accounts = res[0].list || []
           this._members = res[2].list || []
           this._loaded = true

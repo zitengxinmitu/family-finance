@@ -1,5 +1,6 @@
 const { request, toastError } = require('../../utils/request')
 const { money } = require('../../utils/format')
+const { tintClass } = require('../../utils/tint')
 
 const TYPE_LABEL = {
   wallet: '电子钱包',
@@ -27,7 +28,8 @@ Page({
           total += Number(a.balance || 0)
           return Object.assign({}, a, {
             typeLabel: TYPE_LABEL[a.type] || '账户',
-            balanceText: money(a.balance)
+            balanceText: money(a.balance),
+            tintClass: tintClass(a.id || a.name)
           })
         })
         this.setData({

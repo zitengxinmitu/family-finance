@@ -1,15 +1,17 @@
 const { request, toastError, useMock } = require('../../utils/request')
-const { money, monthKey } = require('../../utils/format')
+const { yuan, monthKey } = require('../../utils/format')
 const config = require('../../config/config')
 
 Page({
   data: {
     user: {},
     family: {},
+    familyCount: 0,
     memberCount: 0,
     accountCount: 0,
+    categoryCount: 0,
     budgetText: '未设置',
-    dataSource: '本地 Mock',
+    dataSource: '仅本机保存',
     appName: config.appName
   },
 
@@ -19,8 +21,8 @@ Page({
   },
 
   onShow () {
-    // 从设置页返回时刷新数据源标识；数据版本变化（记一笔 / 切换家庭）时重新取数
-    this.setData({ dataSource: useMock() ? '本地 Mock' : '线上接口' })
+    // 从设置页返回时刷新保存方式；数据版本变化（记一笔 / 切换家庭）时重新取数
+    this.setData({ dataSource: useMock() ? '仅本机保存' : '云端同步' })
     const version = getApp().globalData.dataVersion
     if (this._version !== version) {
       this._version = version
@@ -40,20 +42,28 @@ Page({
           Promise.resolve(me),
           request('/accounts'),
           request('/budgets', { data: { month: month } }),
-          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] })
+          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] }),
+          request('/families').catch(function () { return { list: [] } }),
+          request('/categories').catch(function () { return { list: [] } })
         ])
       })
       .then((res) => {
         const me = res[0] || {}
         const members = (res[3] && res[3].list) || []
         const budget = res[2] || {}
+        const families = (res[4] && res[4].list) || []
+        const categories = (res[5] && res[5].list) || []
+        const totalAmount = (budget.total && Number(budget.total.amount)) || 0
+        const family = me.family || {}
         this.setData({
           user: me.user || {},
-          family: me.family || {},
+          family: family,
+          familyCount: families.length || (family.id ? 1 : 0),
           memberCount: members.length,
           accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
-          budgetText: budget.total ? '¥' + money(budget.total.amount) : '未设置',
-          dataSource: useMock() ? '本地 Mock' : '线上接口'
+          categoryCount: categories.length,
+          budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
+          dataSource: useMock() ? '仅本机保存' : '云端同步'
         })
       })
       .catch(toastError)
@@ -77,6 +87,18 @@ Page({
 
   goBudgets () {
     wx.navigateTo({ url: '/pages/budgets/index' })
+  },
+
+  goExport () {
+    const content = useMock()
+      ? '数据导出与备份需要后端提供导出接口，当前版本暂未开放。你的账本目前仅保存在本机，请勿随意清理小程序缓存。'
+      : '数据导出与备份需要后端提供导出接口，当前版本暂未开放。你的账本已与云端同步，无需手动备份。'
+    wx.showModal({
+      title: '数据导出与备份',
+      content: content,
+      showCancel: false,
+      confirmText: '知道了'
+    })
   },
 
   goSettings () {
