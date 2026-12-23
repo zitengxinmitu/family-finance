@@ -11,6 +11,8 @@ use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Policies\TransactionPolicy;
 use App\Modules\Notification\Services\MessageService;
+use App\Modules\Vote\Models\Vote;
+use App\Modules\Vote\Policies\VotePolicy;
 use App\Support\FamilyAccess;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Events\Login;
@@ -42,6 +44,7 @@ class AppServiceProvider extends ServiceProvider
 
         Gate::policy(Family::class, FamilyPolicy::class);
         Gate::policy(Transaction::class, TransactionPolicy::class);
+        Gate::policy(Vote::class, VotePolicy::class);
 
         Event::listen(Login::class, function (Login $event): void {
             if ($event->guard !== 'admin' || ! ($event->user instanceof Admin)) {

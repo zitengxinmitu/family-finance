@@ -13,6 +13,7 @@ use App\Modules\Ledger\Http\Controllers\UploadController;
 use App\Modules\Notification\Http\Controllers\AnnouncementController;
 use App\Modules\Notification\Http\Controllers\MessageController;
 use App\Modules\Report\Http\Controllers\ReportController;
+use App\Modules\Vote\Http\Controllers\VoteController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
@@ -85,5 +86,12 @@ Route::prefix('v1')->group(function () {
         // 站内消息
         Route::get('/messages', [MessageController::class, 'index']);
         Route::post('/messages/{message}/read', [MessageController::class, 'markRead']);
+
+        // 家庭投票
+        Route::get('/votes', [VoteController::class, 'index']);
+        Route::post('/votes', [VoteController::class, 'store']);
+        Route::get('/votes/{vote}', [VoteController::class, 'show']);
+        Route::post('/votes/{vote}/ballot', [VoteController::class, 'ballot']);
+        Route::post('/votes/{vote}/close', [VoteController::class, 'close']);
     });
 });
