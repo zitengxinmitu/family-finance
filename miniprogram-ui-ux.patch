@@ -1,0 +1,3002 @@
+diff --git a/miniprogram/app.json b/miniprogram/app.json
+index e9f8a7c..ef150ed 100644
+--- a/miniprogram/app.json
++++ b/miniprogram/app.json
+@@ -9,7 +9,8 @@
+     "pages/members/index",
+     "pages/accounts/index",
+     "pages/categories/index",
+-    "pages/budgets/index"
++    "pages/budgets/index",
++    "pages/announcement/detail"
+   ],
+   "window": {
+     "backgroundTextStyle": "dark",
+diff --git a/miniprogram/app.wxss b/miniprogram/app.wxss
+index 9f2b60f..cc404df 100644
+--- a/miniprogram/app.wxss
++++ b/miniprogram/app.wxss
+@@ -25,7 +25,12 @@ view, text, scroll-view, input, textarea, button {
+ .page {
+   min-height: 100vh;
+   background: #F7F8FA;
+-  padding-bottom: calc(32rpx + env(safe-area-inset-bottom));
++  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
++}
++
++/* 带悬浮「记一笔」的页面：底部留出悬浮按钮高度 + 间距 + 安全区 */
++.page--fab {
++  padding-bottom: calc(260rpx + env(safe-area-inset-bottom));
+ }
+ 
+ .container {
+@@ -152,8 +157,20 @@ view, text, scroll-view, input, textarea, button {
+   font-size: 30rpx;
+   color: #FFFFFF;
+   flex-shrink: 0;
++  background: #0E7490;
+ }
+ 
++/* 单一主色深浅阶（分类图标 / 图例 / 头像等统一降噪） */
++.tint-0 { background: #0A4F63; }
++.tint-1 { background: #0C5A71; }
++.tint-2 { background: #0D657F; }
++.tint-3 { background: #0E708A; }
++.tint-4 { background: #0E7490; }
++.tint-5 { background: #12819C; }
++.tint-6 { background: #188DA9; }
++.tint-7 { background: #1F9AB7; }
++.tint-muted { background: #C4C9D0; }
++
+ /* 标签 */
+ .tag {
+   padding: 2rpx 12rpx;
+@@ -230,7 +247,7 @@ view, text, scroll-view, input, textarea, button {
+ }
+ 
+ .progress-bar--warn {
+-  background: #F79009;
++  background: #5DB6C8;
+ }
+ 
+ .progress-bar--over {
+diff --git a/miniprogram/components/category-grid/index.wxml b/miniprogram/components/category-grid/index.wxml
+index 359451f..6be590e 100644
+--- a/miniprogram/components/category-grid/index.wxml
++++ b/miniprogram/components/category-grid/index.wxml
+@@ -7,7 +7,7 @@
+     data-id="{{item.id}}"
+     bindtap="onTap"
+   >
+-    <view class="grid__icon" style="background: {{item.color}}">
++    <view class="grid__icon {{item.tintClass || 'tint-4'}}">
+       <text>{{item.icon}}</text>
+     </view>
+     <text class="grid__name">{{item.name}}</text>
+diff --git a/miniprogram/components/record-sheet/index.js b/miniprogram/components/record-sheet/index.js
+index c0d1f3d..176a784 100644
+--- a/miniprogram/components/record-sheet/index.js
++++ b/miniprogram/components/record-sheet/index.js
+@@ -1,6 +1,7 @@
+ const { request, upload, toastError } = require('../../utils/request')
+ const prefs = require('../../utils/prefs')
+ const { dateStr, dayTitle } = require('../../utils/format')
++const { tintClass } = require('../../utils/tint')
+ 
+ Component({
+   options: {
+@@ -78,7 +79,9 @@ Component({
+           ])
+         })
+         .then((res) => {
+-          this._allCategories = res[1].list || []
++          this._allCategories = (res[1].list || []).map(function (c) {
++            return Object.assign({}, c, { tintClass: tintClass(c.id || c.name) })
++          })
+           this._accounts = res[0].list || []
+           this._members = res[2].list || []
+           this._loaded = true
+diff --git a/miniprogram/components/record-sheet/index.wxml b/miniprogram/components/record-sheet/index.wxml
+index d148208..2a43200 100644
+--- a/miniprogram/components/record-sheet/index.wxml
++++ b/miniprogram/components/record-sheet/index.wxml
+@@ -19,7 +19,7 @@
+   <!-- 金额区 -->
+   <view class="amount">
+     <view class="amount__cat">
+-      <view class="cat-icon amount__icon" style="background: {{currentCategory.color || '#C4C9D0'}}">
++      <view class="cat-icon amount__icon {{currentCategory.tintClass || 'tint-muted'}}">
+         <text>{{currentCategory.icon || (type === 'transfer' ? '转' : '?')}}</text>
+       </view>
+       <view class="amount__cattext">
+@@ -47,7 +47,7 @@
+             data-id="{{item.id}}"
+             bindtap="onRecentTap"
+           >
+-            <view class="recent__dot" style="background: {{item.color}}"></view>
++            <view class="recent__dot {{item.tintClass}}"></view>
+             <text>{{item.name}}</text>
+           </view>
+         </view>
+diff --git a/miniprogram/mock/data.js b/miniprogram/mock/data.js
+index ba9832e..c5c6b8c 100644
+--- a/miniprogram/mock/data.js
++++ b/miniprogram/mock/data.js
+@@ -74,6 +74,10 @@ const BUDGET_ITEMS = [
+   { category_id: 'c_fun', amount: 600 }
+ ]
+ 
++function pad2 (n) {
++  return n < 10 ? '0' + n : '' + n
++}
++
+ function buildTransactions (familyId, members) {
+   const rand = seeded(20261221)
+   const list = []
+@@ -114,6 +118,9 @@ function buildTransactions (familyId, members) {
+       const cat = pick(rand, CATEGORIES.filter(function (c) { return c.type === 'expense' }))
+       const day = Math.max(1, Math.min(maxDay, Math.floor(rand() * maxDay) + 1))
+       const amount = Math.round((cat.min + rand() * (cat.max - cat.min)) * 10) / 10
++      const date = year + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day)
++      const hour = 8 + ((k * 3 + day) % 13)
++      const minute = (k * 17 + day * 7) % 60
+       seq += 1
+       list.push({
+         id: 'tx_' + seq,
+@@ -123,10 +130,10 @@ function buildTransactions (familyId, members) {
+         category_id: cat.id,
+         account_id: pick(rand, ACCOUNTS).id,
+         member_id: pick(rand, members).id,
+-        date: year + '-' + (month < 10 ? '0' + month : month) + '-' + (day < 10 ? '0' + day : day),
++        date: date,
+         note: pick(rand, NOTES[cat.id] || ['']),
+         attachments: [],
+-        created_at: ''
++        created_at: date + ' ' + pad2(hour) + ':' + pad2(minute) + ':00'
+       })
+     }
+   }
+@@ -146,17 +153,50 @@ function buildTransactions (familyId, members) {
+       date: mk + '-05',
+       note: '长辈红包',
+       attachments: [],
+-      created_at: ''
++      created_at: mk + '-05 12:30:00'
+     })
+   }
+ 
+   list.sort(function (a, b) {
+-    if (a.date === b.date) return a.id < b.id ? 1 : -1
++    if (a.date === b.date) {
++      if (a.created_at === b.created_at) return a.id < b.id ? 1 : -1
++      return a.created_at < b.created_at ? 1 : -1
++    }
+     return a.date < b.date ? 1 : -1
+   })
+   return list
+ }
+ 
++function defaultAnnouncements (familyId) {
++  const current = monthKey(new Date())
++  return [
++    {
++      id: 'n_budget',
++      family_id: familyId || 'fam_home',
++      title: '本月家庭预算已同步',
++      content: '本月总预算已设置，首页会实时显示预算执行进度。\n\n如遇超支，首页与预算页会以红色提示；也可以在预算页调整分类预算。',
++      created_at: current + '-20 10:00',
++      read: false
++    },
++    {
++      id: 'n_report',
++      family_id: familyId || 'fam_home',
++      title: '报表支持查看近 6 个月趋势',
++      content: '报表页可以切换月份查看分类占比、成员支出对比与近 6 个月收支趋势。',
++      created_at: current + '-12 09:30',
++      read: true
++    },
++    {
++      id: 'n_backup',
++      family_id: familyId || 'fam_home',
++      title: '记账小提示：补记上月账单',
++      content: '在「记一笔」里选择日期即可补记上月流水；切到对应月份后，首页、流水和报表会同步更新。',
++      created_at: current + '-05 08:00',
++      read: true
++    }
++  ]
++}
++
+ function buildDb () {
+   const now = new Date()
+   const current = monthKey(now)
+@@ -182,7 +222,9 @@ function buildDb () {
+         { id: 'm_gp2', name: '王秀兰', role: 'admin', role_label: '管理员', color: '#EE46BC', initial: '秀' }
+       ]
+     },
+-    accounts: ACCOUNTS,
++    accounts: ACCOUNTS.map(function (a) {
++      return Object.assign({}, a, { family_id: 'fam_home' })
++    }),
+     categories: CATEGORIES.map(function (c) {
+       return {
+         id: c.id,
+@@ -193,8 +235,9 @@ function buildDb () {
+       }
+     }),
+     transactions: transactions,
++    announcements: defaultAnnouncements('fam_home'),
+     budgets: {
+-      [current]: {
++      ['fam_home:' + current]: {
+         total: 12000,
+         items: BUDGET_ITEMS.slice()
+       }
+@@ -202,4 +245,4 @@ function buildDb () {
+   }
+ }
+ 
+-module.exports = { buildDb, BUDGET_ITEMS }
++module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }
+diff --git a/miniprogram/mock/index.js b/miniprogram/mock/index.js
+index a33a6ed..182f3cf 100644
+--- a/miniprogram/mock/index.js
++++ b/miniprogram/mock/index.js
+@@ -4,7 +4,7 @@
+  * 数据保存在 Storage（ff_mock_db_v1），重启小程序后新增/删除的流水仍会保留。
+  */
+ 
+-const { buildDb } = require('./data')
++const { buildDb, defaultAnnouncements } = require('./data')
+ const { monthKey, shiftMonth } = require('../utils/format')
+ 
+ const DB_KEY = 'ff_mock_db_v1'
+@@ -22,6 +22,16 @@ function getDb () {
+   if (db) return db
+   const cached = wx.getStorageSync(DB_KEY)
+   if (cached && cached.version === 1 && cached.transactions) {
++    if (!Array.isArray(cached.announcements)) {
++      cached.announcements = defaultAnnouncements(cached.current_family_id)
++    }
++    if (cached.budgets) {
++      const migrated = {}
++      Object.keys(cached.budgets).forEach(function (key) {
++        migrated[key.indexOf(':') >= 0 ? key : 'fam_home:' + key] = cached.budgets[key]
++      })
++      cached.budgets = migrated
++    }
+     db = cached
+   } else {
+     db = buildDb()
+@@ -81,10 +91,13 @@ function decorate (t) {
+   const member = memberMap()[t.member_id] || {}
+   const account = accountMap()[t.account_id] || {}
+   const toAccount = accountMap()[t.to_account_id] || {}
++  const isTransfer = t.type === 'transfer'
++  const missingCategory = !isTransfer && !cat.id
+   return Object.assign({}, t, {
+-    category_name: cat.name || (t.type === 'transfer' ? '转账' : '未分类'),
+-    category_icon: cat.icon || '转',
++    category_name: cat.name || (isTransfer ? '转账' : '未分类'),
++    category_icon: cat.icon || (isTransfer ? '转' : '类'),
+     category_color: cat.color || '#8A9099',
++    category_missing: missingCategory,
+     member_name: member.name || '未知成员',
+     member_color: member.color || '#8A9099',
+     member_initial: member.initial || '?',
+@@ -101,12 +114,13 @@ function monthTransactions (month) {
+ 
+ function budgetOf (month) {
+   const data = getDb()
+-  if (!data.budgets[month]) {
+-    const base = data.budgets[monthKey(new Date())] || { total: 12000, items: [] }
+-    data.budgets[month] = JSON.parse(JSON.stringify(base))
++  const key = data.current_family_id + ':' + month
++  if (!data.budgets[key]) {
++    // 未设置预算的月份 / 新家庭返回空预算，由页面展示「未设置」空态
++    data.budgets[key] = { total: 0, items: [] }
+     save()
+   }
+-  return data.budgets[month]
++  return data.budgets[key]
+ }
+ 
+ /** 某月各分类实际支出 */
+@@ -124,29 +138,33 @@ function buildBudgetPayload (month) {
+   const used = usedByCategory(month)
+   const cats = categoryMap()
+   const totalUsed = round2(Object.keys(used).reduce(function (acc, id) { return acc + used[id] }, 0))
++  const totalAmount = round2(Number(budget.total) || 0)
++  const totalPercent = totalAmount ? Math.round((totalUsed / totalAmount) * 1000) / 10 : 0
+   const items = (budget.items || []).map(function (item) {
+     const cat = cats[item.category_id] || {}
+     const realUsed = used[item.category_id] || 0
+-    const percent = item.amount ? Math.round((realUsed / item.amount) * 100) : 0
++    const amount = round2(Number(item.amount) || 0)
++    const percent = amount ? Math.round((realUsed / amount) * 1000) / 10 : 0
+     return {
+       category_id: item.category_id,
+       category_name: cat.name || '未分类',
+-      category_icon: cat.icon || '?',
++      category_icon: cat.icon || '类',
++      category_missing: !cat.id,
+       color: cat.color || '#8A9099',
+-      amount: item.amount,
++      amount: amount,
+       used: realUsed,
+       percent: percent,
+-      status: percent > 100 ? 'over' : percent >= 80 ? 'warn' : 'normal'
++      status: amount > 0 && realUsed > amount ? 'over' : percent >= 80 ? 'warn' : 'normal'
+     }
+   })
+   return {
+     month: month,
+     total: {
+-      amount: budget.total,
++      amount: totalAmount,
+       used: totalUsed,
+-      percent: budget.total ? Math.round((totalUsed / budget.total) * 100) : 0,
+-      remaining: round2(budget.total - totalUsed),
+-      status: totalUsed > budget.total ? 'over' : totalUsed / budget.total >= 0.8 ? 'warn' : 'normal'
++      percent: totalPercent,
++      remaining: totalAmount > 0 ? round2(totalAmount - totalUsed) : 0,
++      status: totalAmount > 0 && totalUsed > totalAmount ? 'over' : totalPercent >= 80 ? 'warn' : 'normal'
+     },
+     items: items
+   }
+@@ -168,10 +186,11 @@ function buildMonthlyReport (month) {
+       return {
+         category_id: id,
+         name: cat.name || '未分类',
+-        icon: cat.icon || '?',
++        icon: cat.icon || '类',
++        category_missing: !cat.id,
+         color: cat.color || '#8A9099',
+         amount: catTotals[id],
+-        percent: expense ? Math.round((catTotals[id] / expense) * 100) : 0
++        percent: expense ? Math.round((catTotals[id] / expense) * 1000) / 10 : 0
+       }
+     })
+     .sort(function (a, b) { return b.amount - a.amount })
+@@ -184,13 +203,14 @@ function buildMonthlyReport (month) {
+   })
+   const byMember = members
+     .map(function (m) {
++      const amount = memberTotals[m.id] || 0
+       return {
+         member_id: m.id,
+         name: m.name,
+         initial: m.initial,
+         color: m.color,
+-        amount: memberTotals[m.id] || 0,
+-        percent: expense ? Math.round(((memberTotals[m.id] || 0) / expense) * 100) : 0
++        amount: amount,
++        percent: expense ? Math.round((amount / expense) * 1000) / 10 : 0
+       }
+     })
+     .sort(function (a, b) { return b.amount - a.amount })
+@@ -340,7 +360,12 @@ const routes = [
+     method: 'GET',
+     pattern: /^\/accounts$/,
+     handler: function () {
+-      return { list: getDb().accounts }
++      const data = getDb()
++      return {
++        list: (data.accounts || []).filter(function (a) {
++          return !a.family_id || a.family_id === data.current_family_id
++        })
++      }
+     }
+   },
+   {
+@@ -370,7 +395,12 @@ const routes = [
+         list = list.filter(function (t) { return String(t.note || '').indexOf(kw) >= 0 })
+       }
+       list = list.slice().sort(function (a, b) {
+-        if (a.date === b.date) return a.created_at < b.created_at ? 1 : -1
++        if (a.date === b.date) {
++          const ta = a.occurred_at || a.created_at || ''
++          const tb = b.occurred_at || b.created_at || ''
++          if (ta === tb) return 0
++          return ta < tb ? 1 : -1
++        }
+         return a.date < b.date ? 1 : -1
+       })
+       const page = Number(query.page || 1)
+@@ -450,7 +480,7 @@ const routes = [
+       if (body.items) budget.items = body.items.map(function (i) {
+         return { category_id: i.category_id, amount: round2(Number(i.amount)) }
+       })
+-      data.budgets[month] = budget
++      data.budgets[data.current_family_id + ':' + month] = budget
+       save()
+       return buildBudgetPayload(month)
+     }
+@@ -475,6 +505,38 @@ const routes = [
+     handler: function () {
+       return { url: 'https://mock.local/uploads/' + Date.now() + '.jpg' }
+     }
++  },
++  {
++    method: 'GET',
++    pattern: /^\/announcements$/,
++    handler: function () {
++      const data = getDb()
++      const list = (data.announcements || []).filter(function (item) {
++        return !item.family_id || item.family_id === data.current_family_id
++      })
++      return { list: list }
++    }
++  },
++  {
++    method: 'GET',
++    pattern: /^\/announcements\/([^/]+)$/,
++    handler: function (m) {
++      const found = (getDb().announcements || []).filter(function (item) { return item.id === m[1] })[0]
++      if (!found) throw new Error('公告不存在')
++      return { announcement: found }
++    }
++  },
++  {
++    method: 'POST',
++    pattern: /^\/announcements\/([^/]+)\/read$/,
++    handler: function (m) {
++      const data = getDb()
++      const found = (data.announcements || []).filter(function (item) { return item.id === m[1] })[0]
++      if (!found) throw new Error('公告不存在')
++      found.read = true
++      save()
++      return { announcement: found }
++    }
+   }
+ ]
+ 
+diff --git a/miniprogram/pages/accounts/index.js b/miniprogram/pages/accounts/index.js
+index 87864e6..b767027 100644
+--- a/miniprogram/pages/accounts/index.js
++++ b/miniprogram/pages/accounts/index.js
+@@ -1,5 +1,6 @@
+ const { request, toastError } = require('../../utils/request')
+ const { money } = require('../../utils/format')
++const { tintClass } = require('../../utils/tint')
+ 
+ const TYPE_LABEL = {
+   wallet: '电子钱包',
+@@ -27,7 +28,8 @@ Page({
+           total += Number(a.balance || 0)
+           return Object.assign({}, a, {
+             typeLabel: TYPE_LABEL[a.type] || '账户',
+-            balanceText: money(a.balance)
++            balanceText: money(a.balance),
++            tintClass: tintClass(a.id || a.name)
+           })
+         })
+         this.setData({
+diff --git a/miniprogram/pages/accounts/index.json b/miniprogram/pages/accounts/index.json
+index f723bc7..28323aa 100644
+--- a/miniprogram/pages/accounts/index.json
++++ b/miniprogram/pages/accounts/index.json
+@@ -1,4 +1,6 @@
+ {
+   "navigationBarTitleText": "账户",
+-  "usingComponents": {}
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
+ }
+diff --git a/miniprogram/pages/accounts/index.wxml b/miniprogram/pages/accounts/index.wxml
+index cd9270f..08a7567 100644
+--- a/miniprogram/pages/accounts/index.wxml
++++ b/miniprogram/pages/accounts/index.wxml
+@@ -11,13 +11,14 @@
+ 
+     <view class="card accounts__list">
+       <view class="account" wx:for="{{accounts}}" wx:key="id">
+-        <view class="account__icon" style="background: {{item.color}}">{{item.icon}}</view>
++        <view class="account__icon {{item.tintClass}}">{{item.icon}}</view>
+         <view class="account__main">
+           <text class="account__name">{{item.name}}</text>
+           <text class="account__type">{{item.typeLabel}}</text>
+         </view>
+         <text class="account__balance num">¥{{item.balanceText}}</text>
+       </view>
++      <empty-state wx:if="{{!accounts.length && !loading}}" text="还没有账户" hint="账户由家庭管理员创建" mark="卡" />
+       <view class="loading" wx:if="{{loading}}">加载中…</view>
+     </view>
+ 
+diff --git a/miniprogram/pages/announcement/detail.js b/miniprogram/pages/announcement/detail.js
+new file mode 100644
+index 0000000..160bfed
+--- /dev/null
++++ b/miniprogram/pages/announcement/detail.js
+@@ -0,0 +1,43 @@
++const { request, toastError } = require('../../utils/request')
++
++Page({
++  data: {
++    id: '',
++    item: null,
++    paragraphs: [],
++    loading: true
++  },
++
++  onLoad (options) {
++    const id = (options && options.id) || ''
++    this.setData({ id: id })
++    this.load(id)
++  },
++
++  load (id) {
++    if (!id) {
++      this.setData({ loading: false })
++      return
++    }
++    request('/announcements/' + id)
++      .then((res) => {
++        const item = (res && res.announcement) || res || {}
++        this.setData({
++          item: item,
++          paragraphs: String(item.content || '').split('\n').filter(function (line) { return line.trim() }),
++          loading: false
++        })
++        if (item && item.id && !item.read) {
++          request('/announcements/' + id + '/read', { method: 'POST' })
++            .then(function () {
++              getApp().markDirty()
++            })
++            .catch(function () {})
++        }
++      })
++      .catch((err) => {
++        this.setData({ loading: false })
++        toastError(err)
++      })
++  }
++})
+diff --git a/miniprogram/pages/announcement/detail.json b/miniprogram/pages/announcement/detail.json
+new file mode 100644
+index 0000000..a2859f4
+--- /dev/null
++++ b/miniprogram/pages/announcement/detail.json
+@@ -0,0 +1,6 @@
++{
++  "navigationBarTitleText": "公告详情",
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
++}
+diff --git a/miniprogram/pages/announcement/detail.wxml b/miniprogram/pages/announcement/detail.wxml
+new file mode 100644
+index 0000000..8171ad8
+--- /dev/null
++++ b/miniprogram/pages/announcement/detail.wxml
+@@ -0,0 +1,14 @@
++<view class="page announcement">
++  <view class="container">
++    <view class="card" wx:if="{{item}}">
++      <text class="announcement__title">{{item.title}}</text>
++      <text class="announcement__meta" wx:if="{{item.created_at}}">{{item.created_at}}</text>
++      <view class="announcement__body">
++        <text class="announcement__line" wx:for="{{paragraphs}}" wx:key="*this">{{item}}</text>
++      </view>
++    </view>
++
++    <empty-state wx:elif="{{!loading}}" text="公告不存在或已删除" mark="公" />
++    <view class="loading" wx:if="{{loading}}">加载中…</view>
++  </view>
++</view>
+diff --git a/miniprogram/pages/announcement/detail.wxss b/miniprogram/pages/announcement/detail.wxss
+new file mode 100644
+index 0000000..06311d0
+--- /dev/null
++++ b/miniprogram/pages/announcement/detail.wxss
+@@ -0,0 +1,38 @@
++.announcement {
++  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
++}
++
++.announcement__title {
++  display: block;
++  font-size: 32rpx;
++  font-weight: 600;
++  color: #1F2329;
++  line-height: 1.5;
++}
++
++.announcement__meta {
++  display: block;
++  margin-top: 10rpx;
++  font-size: 22rpx;
++  color: #8A9099;
++}
++
++.announcement__body {
++  margin-top: 24rpx;
++  padding-top: 24rpx;
++  border-top: 1rpx solid #EEF0F2;
++}
++
++.announcement__line {
++  display: block;
++  margin-bottom: 16rpx;
++  font-size: 27rpx;
++  color: #3D434B;
++  line-height: 1.75;
++  white-space: normal;
++  word-break: break-word;
++}
++
++.announcement__line:last-child {
++  margin-bottom: 0;
++}
+diff --git a/miniprogram/pages/budgets/index.js b/miniprogram/pages/budgets/index.js
+index 6f9e7af..433d293 100644
+--- a/miniprogram/pages/budgets/index.js
++++ b/miniprogram/pages/budgets/index.js
+@@ -1,14 +1,17 @@
+ const { request, toastError } = require('../../utils/request')
+-const { money, monthKey, monthLabel } = require('../../utils/format')
++const { money, yuan, monthKey, monthLabel, percentText } = require('../../utils/format')
++const { tintClass } = require('../../utils/tint')
+ 
+ Page({
+   data: {
+     month: '',
+     todayMonth: '',
+     monthLabel: '',
++    hasBudget: false,
+     usedText: '0.00',
+     totalText: '0.00',
+-    remainingText: '0.00',
++    remainingText: '¥0.00',
++    percentText: '0.0%',
+     barWidth: 0,
+     barClass: '',
+     totalStatus: 'normal',
+@@ -20,10 +23,19 @@ Page({
+ 
+   onLoad () {
+     const month = monthKey(new Date())
++    this._version = getApp().globalData.dataVersion
+     this.setData({ month: month, todayMonth: month, monthLabel: monthLabel(month) })
+     this.load()
+   },
+ 
++  onShow () {
++    const version = getApp().globalData.dataVersion
++    if (this._version !== version) {
++      this._version = version
++      this.load()
++    }
++  },
++
+   onMonthChange (e) {
+     const month = e.detail.value
+     this.setData({ month: month, monthLabel: monthLabel(month) })
+@@ -40,31 +52,50 @@ Page({
+         const budget = res[0] || {}
+         const vs = res[1] || {}
+         const total = budget.total || {}
++        const totalAmount = Number(total.amount) || 0
++        const totalUsed = Number(total.used) || 0
++        const hasBudget = totalAmount > 0
++        const usage = hasBudget ? (totalUsed / totalAmount) * 100 : 0
++        const status = hasBudget && totalUsed > totalAmount
++          ? 'over'
++          : (usage >= 80 ? 'warn' : 'normal')
+         const items = (budget.items || []).map(function (item) {
++          const amount = Number(item.amount) || 0
++          const used = Number(item.used) || 0
++          const pct = amount > 0 ? (used / amount) * 100 : 0
++          const itemStatus = amount > 0 && used > amount
++            ? 'over'
++            : (pct >= 80 ? 'warn' : 'normal')
+           return Object.assign({}, item, {
+-            usedText: money(item.used),
+-            amountText: money(item.amount),
+-            barWidth: Math.min(100, item.percent || 0)
++            usedText: money(used),
++            amountText: money(amount),
++            percentText: amount > 0 ? percentText(used, amount) : '0.0%',
++            barWidth: Math.min(100, pct),
++            status: itemStatus,
++            tintClass: tintClass(item.category_id || item.category_name, !item.category_id || item.category_missing)
+           })
+         })
+-        const status = total.status || 'normal'
+         this.setData({
+-          usedText: money(total.used),
+-          totalText: money(total.amount),
+-          remainingText: money(total.remaining),
+-          barWidth: Math.min(100, total.percent || 0),
++          hasBudget: hasBudget,
++          usedText: money(totalUsed),
++          totalText: money(totalAmount),
++          remainingText: yuan(Math.max(0, totalAmount - totalUsed)),
++          percentText: hasBudget ? percentText(totalUsed, totalAmount) : '0.0%',
++          barWidth: hasBudget ? Math.min(100, usage) : 0,
+           barClass: status === 'over' ? 'progress-bar--over' : status === 'warn' ? 'progress-bar--warn' : '',
+-          totalStatus: status,
+-          tip: status === 'over'
+-            ? '已超支 ¥' + money(Math.abs(total.remaining || 0))
+-            : '已用 ' + (total.percent || 0) + '%，继续加油',
++          totalStatus: hasBudget ? status : 'normal',
++          tip: !hasBudget
++            ? ''
++            : status === 'over'
++              ? '已超支 ' + yuan(totalUsed - totalAmount)
++              : '已用 ' + percentText(totalUsed, totalAmount),
+           items: items,
+-          vs: vs.total
++          vs: vs.total && Number(vs.total.budget) > 0
+             ? {
+                 budgetText: money(vs.total.budget),
+                 actualText: money(vs.total.actual),
+                 diff: vs.total.diff,
+-                diffText: (vs.total.diff < 0 ? '-¥' : '¥') + money(Math.abs(vs.total.diff))
++                diffText: yuan(vs.total.diff)
+               }
+             : null,
+           loading: false
+@@ -78,10 +109,10 @@ Page({
+ 
+   editTotal () {
+     wx.showModal({
+-      title: '修改总预算',
++      title: '修改月预算',
+       editable: true,
+       placeholderText: '请输入本月总预算',
+-      content: this.data.totalText.replace(/,/g, ''),
++      content: this.data.hasBudget ? this.data.totalText.replace(/,/g, '') : '',
+       success: (res) => {
+         if (!res.confirm) return
+         const value = Number(String(res.content || '').replace(/[^\d.]/g, ''))
+@@ -127,6 +158,7 @@ Page({
+       .then(() => {
+         wx.hideLoading()
+         getApp().markDirty()
++        this._version = getApp().globalData.dataVersion
+         wx.showToast({ title: '已更新预算', icon: 'success' })
+         this.load()
+       })
+diff --git a/miniprogram/pages/budgets/index.wxml b/miniprogram/pages/budgets/index.wxml
+index d518608..8444931 100644
+--- a/miniprogram/pages/budgets/index.wxml
++++ b/miniprogram/pages/budgets/index.wxml
+@@ -1,7 +1,7 @@
+ <view class="page budgets">
+   <view class="container">
+     <view class="budgets__head">
+-      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
++      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
+         <view class="budgets__month">
+           <text class="budgets__month-text">{{monthLabel}}</text>
+           <text class="budgets__caret">▾</text>
+@@ -13,20 +13,26 @@
+     <!-- 总预算 -->
+     <view class="card">
+       <view class="row-between">
+-        <text class="card-title">总预算</text>
+-        <text class="budgets__edit" bindtap="editTotal">修改</text>
+-      </view>
+-      <view class="budgets__numbers">
+-        <text class="budgets__used num">¥{{usedText}}</text>
+-        <text class="budgets__amount">/ ¥{{totalText}}</text>
+-      </view>
+-      <view class="progress">
+-        <view class="progress-bar {{barClass}}" style="width: {{barWidth}}%"></view>
+-      </view>
+-      <view class="row-between budgets__foot">
+-        <text class="{{totalStatus === 'over' ? 'text-danger' : 'muted'}}">{{tip}}</text>
+-        <text class="muted">剩余 ¥{{remainingText}}</text>
++        <text class="card-title">月预算</text>
++        <text class="budgets__edit" wx:if="{{hasBudget}}" bindtap="editTotal">修改</text>
+       </view>
++      <block wx:if="{{hasBudget}}">
++        <view class="budgets__numbers">
++          <text class="budgets__used num">¥{{usedText}}</text>
++          <text class="budgets__amount">/ ¥{{totalText}}</text>
++        </view>
++        <view class="progress">
++          <view class="progress-bar {{barClass}}" style="width: {{barWidth}}%"></view>
++        </view>
++        <view class="row-between budgets__foot">
++          <text class="{{totalStatus === 'over' ? 'text-danger' : 'muted'}}">{{tip}}</text>
++          <text class="muted" wx:if="{{totalStatus !== 'over'}}">剩余 {{remainingText}}</text>
++        </view>
++      </block>
++      <block wx:else>
++        <text class="budgets__unset">本月还没有设置预算</text>
++        <view class="btn btn--primary budgets__set" bindtap="editTotal">设置月预算</view>
++      </block>
+     </view>
+ 
+     <!-- 分类预算 -->
+@@ -42,7 +48,7 @@
+         data-id="{{item.category_id}}"
+         bindtap="editItem"
+       >
+-        <view class="cat-icon" style="background: {{item.color}}">{{item.category_icon}}</view>
++        <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
+         <view class="budget-item__main">
+           <view class="row-between">
+             <text class="budget-item__name">{{item.category_name}}</text>
+@@ -53,7 +59,8 @@
+           </view>
+         </view>
+       </view>
+-      <view class="loading" wx:if="{{!items.length && !loading}}">还没有分类预算，可直接修改总预算</view>
++      <view class="loading" wx:if="{{!items.length && !loading}}">还没有分类预算，可直接设置月预算</view>
++      <view class="loading" wx:if="{{loading}}">加载中…</view>
+     </view>
+ 
+     <!-- 预算 vs 实际 -->
+@@ -69,10 +76,10 @@
+       </view>
+       <view class="budgets__vs-row">
+         <text class="muted">差额</text>
+-        <text class="num {{vs.diff < 0 ? 'text-danger' : 'text-income'}}">{{vs.diffText}}</text>
++        <text class="num {{vs.diff < 0 ? 'text-danger' : 'text-primary'}}">{{vs.diffText}}</text>
+       </view>
+     </view>
+ 
+-    <view class="budgets__tip">修改预算会通过 PUT /budgets 提交到后端（mock 模式下保存在本地）。</view>
++    <view class="budgets__tip">预算按月生效，修改后首页与报表会同步更新。</view>
+   </view>
+ </view>
+diff --git a/miniprogram/pages/budgets/index.wxss b/miniprogram/pages/budgets/index.wxss
+index 07e7ce2..feee4f5 100644
+--- a/miniprogram/pages/budgets/index.wxss
++++ b/miniprogram/pages/budgets/index.wxss
+@@ -49,6 +49,17 @@
+   margin-top: 16rpx;
+ }
+ 
++.budgets__unset {
++  display: block;
++  margin-top: 18rpx;
++  font-size: 25rpx;
++  color: #8A9099;
++}
++
++.budgets__set {
++  margin-top: 24rpx;
++}
++
+ .budgets__list {
+   padding: 4rpx 28rpx;
+ }
+diff --git a/miniprogram/pages/categories/index.js b/miniprogram/pages/categories/index.js
+index 6e287af..e1482c0 100644
+--- a/miniprogram/pages/categories/index.js
++++ b/miniprogram/pages/categories/index.js
+@@ -1,4 +1,5 @@
+ const { request, toastError } = require('../../utils/request')
++const { tintClass } = require('../../utils/tint')
+ 
+ Page({
+   data: {
+@@ -15,7 +16,12 @@ Page({
+   load () {
+     request('/categories')
+       .then((res) => {
+-        this.setData({ all: res.list || [], loading: false })
++        const all = (res.list || []).map(function (item) {
++          return Object.assign({}, item, {
++            tintClass: tintClass(item.id || item.name)
++          })
++        })
++        this.setData({ all: all, loading: false })
+         this.filterList(this.data.type)
+       })
+       .catch((err) => {
+diff --git a/miniprogram/pages/categories/index.wxml b/miniprogram/pages/categories/index.wxml
+index bbcaf92..84cf36e 100644
+--- a/miniprogram/pages/categories/index.wxml
++++ b/miniprogram/pages/categories/index.wxml
+@@ -8,12 +8,12 @@
+ 
+     <view class="card categories__list">
+       <view class="category" wx:for="{{list}}" wx:key="id">
+-        <view class="cat-icon" style="background: {{item.color}}">{{item.icon}}</view>
++        <view class="cat-icon {{item.tintClass}}">{{item.icon}}</view>
+         <view class="category__main">
+           <text class="category__name">{{item.name}}</text>
+           <text class="category__type">{{item.type === 'expense' ? '支出' : '收入'}}</text>
+         </view>
+-        <text class="category__tag">可用</text>
++        <text class="category__tag">{{item.archived ? '已归档' : '可用'}}</text>
+       </view>
+       <view class="loading" wx:if="{{loading}}">加载中…</view>
+       <view class="loading" wx:elif="{{!list.length}}">该类型下暂无分类</view>
+diff --git a/miniprogram/pages/family/index.js b/miniprogram/pages/family/index.js
+index eadbcf3..56f45a7 100644
+--- a/miniprogram/pages/family/index.js
++++ b/miniprogram/pages/family/index.js
+@@ -1,4 +1,5 @@
+ const { request, toastError } = require('../../utils/request')
++const { tintClass } = require('../../utils/tint')
+ 
+ Page({
+   data: {
+@@ -14,11 +15,10 @@ Page({
+   load () {
+     request('/families')
+       .then((res) => {
+-        const colors = ['#0E7490', '#6172F3', '#F79009', '#12B76A']
+-        const list = (res.list || []).map(function (item, index) {
++        const list = (res.list || []).map(function (item) {
+           return Object.assign({}, item, {
+             initial: String(item.name || '家').slice(0, 1),
+-            color: colors[index % colors.length]
++            tintClass: tintClass(item.id || item.name)
+           })
+         })
+         this.setData({
+diff --git a/miniprogram/pages/family/index.json b/miniprogram/pages/family/index.json
+index 8c5c2ef..1aff9d8 100644
+--- a/miniprogram/pages/family/index.json
++++ b/miniprogram/pages/family/index.json
+@@ -1,4 +1,6 @@
+ {
+   "navigationBarTitleText": "家庭",
+-  "usingComponents": {}
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
+ }
+diff --git a/miniprogram/pages/family/index.wxml b/miniprogram/pages/family/index.wxml
+index 6730ea6..8ba42dc 100644
+--- a/miniprogram/pages/family/index.wxml
++++ b/miniprogram/pages/family/index.wxml
+@@ -1,6 +1,6 @@
+ <view class="page family">
+   <view class="container">
+-    <text class="family__hint">切换家庭后，首页、流水、报表都会按新家庭重新统计。</text>
++    <text class="family__hint">{{families.length > 1 ? '切换家庭后，首页、流水、报表都会按新家庭重新统计。' : '当前只有一个家庭，无需切换。'}}</text>
+ 
+     <view
+       class="card family__item {{item.id === currentId ? 'family__item--active' : ''}}"
+@@ -10,7 +10,7 @@
+       bindtap="onSwitch"
+     >
+       <view class="family__row">
+-        <view class="family__badge" style="background: {{item.color}}">{{item.initial}}</view>
++        <view class="family__badge {{item.tintClass}}">{{item.initial}}</view>
+         <view class="family__main">
+           <view class="family__name-row">
+             <text class="family__name ellipsis">{{item.name}}</text>
+@@ -23,9 +23,10 @@
+       </view>
+     </view>
+ 
++    <empty-state wx:if="{{!families.length && !loading}}" text="还没有加入家庭" hint="创建或加入家庭后即可开始记账" mark="家" />
+     <view class="loading" wx:if="{{loading}}">加载中…</view>
+ 
+-    <view class="family__tip">
++    <view class="family__tip" wx:if="{{families.length}}">
+       创建家庭、邀请成员由后端接口负责，MVP 仅支持在已有家庭之间切换。
+     </view>
+   </view>
+diff --git a/miniprogram/pages/index/index.js b/miniprogram/pages/index/index.js
+index 6cbc8f0..3bf91e8 100644
+--- a/miniprogram/pages/index/index.js
++++ b/miniprogram/pages/index/index.js
+@@ -1,18 +1,31 @@
+ const { request, toastError } = require('../../utils/request')
+-const { money, monthKey, monthLabel, parseDate, signedMoney } = require('../../utils/format')
++const {
++  money,
++  yuan,
++  monthKey,
++  monthLabel,
++  parseDate,
++  signedMoney,
++  percentText
++} = require('../../utils/format')
++const { tintClass } = require('../../utils/tint')
+ 
+ Page({
+   data: {
+     familyName: '我的家庭',
++    month: '',
++    todayMonth: '',
+     monthLabel: '',
+     userInitial: '我',
+     userColor: '#0E7490',
+     balance: 0,
+-    balanceText: '0.00',
++    balanceText: '¥0.00',
+     incomeText: '0.00',
+     expenseText: '0.00',
++    hasBudget: false,
+     budgetLoaded: false,
+     budgetPercent: 0,
++    budgetPercentText: '0.0%',
+     budgetUsedText: '0.00',
+     budgetTotalText: '0.00',
+     budgetBarWidth: 0,
+@@ -20,13 +33,20 @@ Page({
+     budgetTip: '',
+     categoryBudgets: [],
+     recent: [],
++    notice: null,
+     loading: true,
+     sheetVisible: false,
+     editingTransaction: null
+   },
+ 
+   onLoad () {
++    const month = monthKey(new Date())
+     this._version = -1
++    this.setData({
++      month: month,
++      todayMonth: month,
++      monthLabel: monthLabel(month)
++    })
+   },
+ 
+   onShow () {
+@@ -41,9 +61,18 @@ Page({
+     this.load(true)
+   },
+ 
++  onMonthChange (e) {
++    const month = e.detail.value
++    this.setData({
++      month: month,
++      monthLabel: monthLabel(month)
++    })
++    this.load()
++  },
++
+   load (fromPullDown) {
+     const app = getApp()
+-    const month = monthKey(new Date())
++    const month = this.data.month || monthKey(new Date())
+     this.setData({ monthLabel: monthLabel(month) })
+     if (!fromPullDown) this.setData({ loading: true })
+ 
+@@ -54,7 +83,8 @@ Page({
+           request('/reports/monthly', { data: { month: month } }),
+           request('/budgets', { data: { month: month } }),
+           request('/transactions', { data: { month: month, page: 1, page_size: 5 } }),
+-          request('/me')
++          request('/me'),
++          request('/announcements').catch(function () { return { list: [] } })
+         ])
+       })
+       .then((res) => {
+@@ -62,47 +92,83 @@ Page({
+         const budget = res[1] || {}
+         const txPage = res[2] || {}
+         const me = res[3] || {}
++        const announcements = (res[4] && res[4].list) || []
+ 
+         const total = budget.total || {}
++        const totalAmount = Number(total.amount) || 0
++        const totalUsed = Number(total.used) || 0
++        const hasBudget = totalAmount > 0
++        const usage = hasBudget ? (totalUsed / totalAmount) * 100 : 0
++        const status = hasBudget && totalUsed > totalAmount
++          ? 'over'
++          : (usage >= 80 ? 'warn' : 'normal')
++
+         const items = (budget.items || []).map(function (item) {
++          const amount = Number(item.amount) || 0
++          const used = Number(item.used) || 0
++          const pct = amount > 0 ? (used / amount) * 100 : 0
++          const itemStatus = amount > 0 && used > amount
++            ? 'over'
++            : (pct >= 80 ? 'warn' : 'normal')
+           return Object.assign({}, item, {
+-            usedText: money(item.used),
+-            amountText: money(item.amount),
+-            barWidth: Math.min(100, item.percent || 0)
++            usedText: money(used),
++            amountText: money(amount),
++            percentText: amount > 0 ? percentText(used, amount) : '0.0%',
++            barWidth: Math.min(100, pct),
++            status: itemStatus,
++            tintClass: tintClass(item.category_id || item.category_name, !item.category_id || item.category_missing)
+           })
+         })
+ 
+         const recent = (txPage.list || []).map(function (t) {
+           const d = parseDate(t.date)
++          const isTransfer = t.type === 'transfer'
+           return Object.assign({}, t, {
+             amountText: signedMoney(t.amount, t.type),
+-            dateShort: (d.getMonth() + 1) + '/' + d.getDate()
++            dateShort: (d.getMonth() + 1) + '/' + d.getDate(),
++            tintClass: isTransfer || t.category_missing
++              ? 'tint-muted'
++              : tintClass(t.category_id || t.category_name)
+           })
+         })
+ 
++        // 首页只保留 1 条未读公告，降低占用
++        const unread = announcements.filter(function (item) { return !item.read })
++        const notice = unread.length
++          ? {
++              id: unread[0].id,
++              title: unread[0].title,
++              createdAt: unread[0].created_at || ''
++            }
++          : null
++
+         const family = (me && me.family) || {}
+         const user = (me && me.user) || {}
+-        const over = total.status === 'over'
+ 
+         this.setData({
+           familyName: family.name || '我的家庭',
+           userInitial: user.initial || '我',
+           userColor: user.color || '#0E7490',
+-          balance: report.balance || 0,
+-          balanceText: money(report.balance),
++          balance: Number(report.balance) || 0,
++          balanceText: yuan(report.balance),
+           incomeText: money(report.income),
+           expenseText: money(report.expense),
++          hasBudget: hasBudget,
+           budgetLoaded: true,
+-          budgetPercent: total.percent || 0,
+-          budgetUsedText: money(total.used),
+-          budgetTotalText: money(total.amount),
+-          budgetBarWidth: Math.min(100, total.percent || 0),
+-          budgetStatus: total.status || 'normal',
+-          budgetTip: over
+-            ? '已超支 ¥' + money(Math.abs(total.remaining || 0))
+-            : '还剩 ¥' + money(total.remaining || 0) + ' 可用',
++          budgetPercent: Math.round(usage * 10) / 10,
++          budgetPercentText: hasBudget ? percentText(totalUsed, totalAmount) : '0.0%',
++          budgetUsedText: money(totalUsed),
++          budgetTotalText: money(totalAmount),
++          budgetBarWidth: hasBudget ? Math.min(100, usage) : 0,
++          budgetStatus: hasBudget ? status : 'normal',
++          budgetTip: !hasBudget
++            ? ''
++            : status === 'over'
++              ? '已超支 ' + yuan(totalUsed - totalAmount)
++              : '还剩 ' + yuan(Math.max(0, totalAmount - totalUsed)) + ' 可用',
+           categoryBudgets: items,
+           recent: recent,
++          notice: notice,
+           loading: false
+         })
+       })
+@@ -123,9 +189,15 @@ Page({
+     this.setData({ sheetVisible: false })
+   },
+ 
+-  onSaved () {
++  onSaved (e) {
++    const tx = e && e.detail && e.detail.transaction
++    const savedMonth = tx && tx.date ? String(tx.date).slice(0, 7) : ''
+     this.setData({ sheetVisible: false })
+-    wx.showToast({ title: '已记账', icon: 'success' })
++    if (savedMonth && savedMonth !== this.data.month) {
++      wx.showToast({ title: '已记入 ' + monthLabel(savedMonth), icon: 'none' })
++    } else {
++      wx.showToast({ title: '已记账', icon: 'success' })
++    }
+     this._version = getApp().globalData.dataVersion
+     this.load(true)
+   },
+@@ -144,5 +216,11 @@ Page({
+ 
+   goProfile () {
+     wx.switchTab({ url: '/pages/profile/index' })
++  },
++
++  goNotice () {
++    const notice = this.data.notice
++    if (!notice) return
++    wx.navigateTo({ url: '/pages/announcement/detail?id=' + notice.id })
+   }
+ })
+diff --git a/miniprogram/pages/index/index.wxml b/miniprogram/pages/index/index.wxml
+index 5df62d2..c8a9d7a 100644
+--- a/miniprogram/pages/index/index.wxml
++++ b/miniprogram/pages/index/index.wxml
+@@ -1,67 +1,90 @@
+-<view class="page home">
++<view class="page page--fab home">
+   <view class="container">
+-    <!-- 顶部：家庭 + 月份 -->
++    <!-- 顶部：家庭 + 月份（可切换） -->
+     <view class="home__head">
+       <view class="home__head-left">
+         <text class="home__family" bindtap="goFamily">{{familyName}}</text>
+-        <text class="home__month">{{monthLabel}}</text>
++        <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
++          <view class="home__month-row">
++            <text class="home__month">{{monthLabel}}</text>
++            <text class="home__month-caret">▾</text>
++          </view>
++        </picker>
+       </view>
+-      <view class="home__avatar" style="background: {{userColor}}" bindtap="goProfile">{{userInitial}}</view>
++      <view class="home__avatar tint-4" bindtap="goProfile">{{userInitial}}</view>
++    </view>
++
++    <!-- 公告：只展示 1 条未读 -->
++    <view class="notice" wx:if="{{notice}}" bindtap="goNotice">
++      <text class="notice__badge">公告</text>
++      <text class="notice__title ellipsis">{{notice.title}}</text>
++      <view class="notice__dot"></view>
++      <text class="notice__arrow">›</text>
+     </view>
+ 
+-    <!-- 本月结余 -->
++    <!-- 本月收支：收入｜支出｜结余 -->
+     <view class="card hero">
+-      <text class="hero__label">本月结余</text>
+-      <view class="hero__amount">
+-        <text class="hero__symbol {{balance < 0 ? 'text-danger' : ''}}">¥</text>
+-        <text class="hero__num num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+-      </view>
++      <text class="hero__label">本月收支</text>
+       <view class="hero__split">
+         <view class="hero__col">
+           <text class="hero__col-label">收入</text>
+-          <text class="hero__col-value num text-income">{{incomeText}}</text>
++          <text class="hero__col-value num text-income">¥{{incomeText}}</text>
+         </view>
+         <view class="hero__vline"></view>
+         <view class="hero__col">
+           <text class="hero__col-label">支出</text>
+-          <text class="hero__col-value num">{{expenseText}}</text>
++          <text class="hero__col-value num">¥{{expenseText}}</text>
++        </view>
++        <view class="hero__vline"></view>
++        <view class="hero__col">
++          <text class="hero__col-label">结余</text>
++          <text class="hero__col-value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+         </view>
+       </view>
+     </view>
+ 
+     <!-- 总预算 -->
+     <view class="card budget" wx:if="{{budgetLoaded}}">
+-      <view class="row-between">
+-        <text class="card-title">本月总预算</text>
+-        <text class="muted">已用 {{budgetPercent}}%</text>
+-      </view>
+-      <view class="budget__numbers">
+-        <text class="budget__used num">¥{{budgetUsedText}}</text>
+-        <text class="budget__total">/ ¥{{budgetTotalText}}</text>
+-      </view>
+-      <view class="progress">
+-        <view class="progress-bar {{budgetStatus === 'over' ? 'progress-bar--over' : budgetStatus === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{budgetBarWidth}}%"></view>
+-      </view>
+-      <view class="row-between budget__foot">
+-        <text class="muted {{budgetStatus === 'over' ? 'text-danger' : ''}}">{{budgetTip}}</text>
+-        <text class="muted" bindtap="goBudgets">管理预算 ›</text>
+-      </view>
++      <block wx:if="{{hasBudget}}">
++        <view class="row-between">
++          <text class="card-title">本月总预算</text>
++          <text class="muted">已用 {{budgetPercentText}}</text>
++        </view>
++        <view class="budget__numbers">
++          <text class="budget__used num">¥{{budgetUsedText}}</text>
++          <text class="budget__total">/ ¥{{budgetTotalText}}</text>
++        </view>
++        <view class="progress">
++          <view class="progress-bar {{budgetStatus === 'over' ? 'progress-bar--over' : budgetStatus === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{budgetBarWidth}}%"></view>
++        </view>
++        <view class="row-between budget__foot">
++          <text class="muted {{budgetStatus === 'over' ? 'text-danger' : ''}}">{{budgetTip}}</text>
++          <text class="muted" bindtap="goBudgets">管理预算 ›</text>
++        </view>
++      </block>
++      <block wx:else>
++        <view class="row-between">
++          <text class="card-title">本月总预算</text>
++          <text class="muted" bindtap="goBudgets">去设置 ›</text>
++        </view>
++        <text class="budget__empty">还没有设置本月预算，设置后可查看执行进度</text>
++      </block>
+     </view>
+ 
+     <!-- 分类预算 -->
+     <block wx:if="{{categoryBudgets.length}}">
+       <view class="section">
+         <text class="section-title">分类预算</text>
+-        <text class="section-more" bindtap="goBudgets">查看全部 ›</text>
++        <text class="section-more">{{categoryBudgets.length}} 项</text>
+       </view>
+       <scroll-view class="catbudget" scroll-x enhanced show-scrollbar="{{false}}">
+         <view class="catbudget__item" wx:for="{{categoryBudgets}}" wx:key="category_id">
+           <view class="row-between">
+             <view class="row catbudget__name">
+-              <view class="catbudget__dot" style="background: {{item.color}}"></view>
++              <view class="catbudget__dot {{item.tintClass}}"></view>
+               <text class="ellipsis">{{item.category_name}}</text>
+             </view>
+-            <text class="catbudget__percent {{item.status === 'over' ? 'text-danger' : ''}}">{{item.percent}}%</text>
++            <text class="catbudget__percent {{item.status === 'over' ? 'text-danger' : ''}}">{{item.percentText}}</text>
+           </view>
+           <text class="catbudget__used num">¥{{item.usedText}}</text>
+           <text class="catbudget__budget">预算 ¥{{item.amountText}}</text>
+@@ -80,7 +103,7 @@
+ 
+     <view class="card card--list" wx:if="{{recent.length}}">
+       <view class="tx" wx:for="{{recent}}" wx:key="id" bindtap="goTransactions">
+-        <view class="cat-icon" style="background: {{item.category_color}}">{{item.category_icon}}</view>
++        <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
+         <view class="tx__main">
+           <text class="tx__name ellipsis">{{item.category_name}}</text>
+           <text class="tx__sub ellipsis">{{item.note || item.account_name || '无备注'}}</text>
+@@ -93,7 +116,7 @@
+     </view>
+ 
+     <view class="card" wx:elif="{{!loading}}">
+-      <empty-state text="还没有流水" hint="点击右下角「记一笔」开始记录" mark="＋" />
++      <empty-state text="这个月还没有流水" hint="点击右下角「记一笔」开始记录" mark="＋" />
+     </view>
+ 
+     <view class="loading" wx:if="{{loading}}">加载中…</view>
+diff --git a/miniprogram/pages/index/index.wxss b/miniprogram/pages/index/index.wxss
+index 2cad427..f1442ac 100644
+--- a/miniprogram/pages/index/index.wxss
++++ b/miniprogram/pages/index/index.wxss
+@@ -1,7 +1,3 @@
+-.home {
+-  padding-bottom: 180rpx;
+-}
+-
+ .home__head {
+   display: flex;
+   align-items: center;
+@@ -20,10 +16,64 @@
+   color: #1F2329;
+ }
+ 
++.home__month-row {
++  display: flex;
++  align-items: center;
++  margin-top: 4rpx;
++}
++
+ .home__month {
+   font-size: 24rpx;
+   color: #8A9099;
+-  margin-top: 4rpx;
++}
++
++.home__month-caret {
++  font-size: 18rpx;
++  color: #8A9099;
++  margin-left: 6rpx;
++}
++
++/* 公告：单条未读 */
++.notice {
++  display: flex;
++  align-items: center;
++  height: 72rpx;
++  padding: 0 20rpx;
++  margin-bottom: 24rpx;
++  border-radius: 20rpx;
++  background: #FFFFFF;
++}
++
++.notice__badge {
++  padding: 2rpx 10rpx;
++  border-radius: 8rpx;
++  background: rgba(14, 116, 144, 0.08);
++  color: #0E7490;
++  font-size: 20rpx;
++  flex-shrink: 0;
++}
++
++.notice__title {
++  flex: 1;
++  min-width: 0;
++  margin-left: 14rpx;
++  font-size: 24rpx;
++  color: #1F2329;
++}
++
++.notice__dot {
++  width: 10rpx;
++  height: 10rpx;
++  border-radius: 50%;
++  background: #0E7490;
++  margin-left: 12rpx;
++  flex-shrink: 0;
++}
++
++.notice__arrow {
++  margin-left: 8rpx;
++  color: #C4C9D0;
++  font-size: 26rpx;
+ }
+ 
+ .home__avatar {
+@@ -37,70 +87,53 @@
+   justify-content: center;
+ }
+ 
+-/* 结余 */
++/* 本月收支：收入｜支出｜结余 */
+ .hero {
+-  padding: 32rpx 28rpx 24rpx;
++  padding: 28rpx 24rpx 26rpx;
+ }
+ 
+ .hero__label {
+   font-size: 24rpx;
+   color: #8A9099;
+-}
+-
+-.hero__amount {
+-  display: flex;
+-  align-items: baseline;
+-  margin-top: 8rpx;
+-}
+-
+-.hero__symbol {
+-  font-size: 32rpx;
+-  color: #1F2329;
+-  margin-right: 6rpx;
+-}
+-
+-.hero__num {
+-  font-size: 76rpx;
+-  font-weight: 600;
+-  line-height: 1.1;
+-  color: #1F2329;
+-  letter-spacing: -1rpx;
++  padding-left: 4rpx;
+ }
+ 
+ .hero__split {
+   display: flex;
+   align-items: center;
+-  margin-top: 24rpx;
+-  padding-top: 24rpx;
+-  border-top: 1rpx solid #EEF0F2;
++  margin-top: 18rpx;
+ }
+ 
+ .hero__col {
+   flex: 1;
++  min-width: 0;
+   display: flex;
+   flex-direction: column;
++  padding: 0 8rpx;
+ }
+ 
+-.hero__col:last-child {
+-  padding-left: 32rpx;
++.hero__col + .hero__col {
++  padding-left: 18rpx;
+ }
+ 
+ .hero__vline {
+   width: 1rpx;
+-  height: 52rpx;
++  height: 60rpx;
+   background: #EEF0F2;
++  flex-shrink: 0;
+ }
+ 
+ .hero__col-label {
+-  font-size: 23rpx;
++  font-size: 22rpx;
+   color: #8A9099;
+ }
+ 
+ .hero__col-value {
+-  font-size: 34rpx;
++  font-size: 28rpx;
+   font-weight: 600;
+   color: #1F2329;
+-  margin-top: 4rpx;
++  margin-top: 6rpx;
++  white-space: nowrap;
+ }
+ 
+ /* 总预算 */
+@@ -126,6 +159,14 @@
+   margin-top: 14rpx;
+ }
+ 
++.budget__empty {
++  display: block;
++  margin-top: 16rpx;
++  font-size: 24rpx;
++  color: #8A9099;
++  line-height: 1.6;
++}
++
+ /* 分类预算 */
+ .catbudget {
+   white-space: nowrap;
+@@ -240,11 +281,11 @@
+   margin-top: 4rpx;
+ }
+ 
+-/* 悬浮按钮 */
++/* 悬浮按钮：统一底部安全区 */
+ .fab {
+   position: fixed;
+   right: 32rpx;
+-  bottom: calc(48rpx + env(safe-area-inset-bottom));
++  bottom: calc(32rpx + env(safe-area-inset-bottom));
+   height: 96rpx;
+   padding: 0 32rpx;
+   border-radius: 48rpx;
+diff --git a/miniprogram/pages/members/index.js b/miniprogram/pages/members/index.js
+index 9619c4b..196fa48 100644
+--- a/miniprogram/pages/members/index.js
++++ b/miniprogram/pages/members/index.js
+@@ -1,4 +1,5 @@
+ const { request, toastError } = require('../../utils/request')
++const { tintClass } = require('../../utils/tint')
+ 
+ const DESC = {
+   owner: '创建者，拥有全部权限',
+@@ -29,7 +30,10 @@ Page({
+       .then((res) => {
+         const me = res[0] || {}
+         const members = (res[1].list || []).map(function (m) {
+-          return Object.assign({}, m, { desc: DESC[m.role] || '家庭记账成员' })
++          return Object.assign({}, m, {
++            desc: DESC[m.role] || '家庭记账成员',
++            tintClass: tintClass(m.id || m.name)
++          })
+         })
+         this.setData({
+           members: members,
+diff --git a/miniprogram/pages/members/index.json b/miniprogram/pages/members/index.json
+index 622e6a0..984a7ad 100644
+--- a/miniprogram/pages/members/index.json
++++ b/miniprogram/pages/members/index.json
+@@ -1,4 +1,6 @@
+ {
+   "navigationBarTitleText": "成员",
+-  "usingComponents": {}
++  "usingComponents": {
++    "empty-state": "../../components/empty-state/index"
++  }
+ }
+diff --git a/miniprogram/pages/members/index.wxml b/miniprogram/pages/members/index.wxml
+index 75a6bcc..fd50806 100644
+--- a/miniprogram/pages/members/index.wxml
++++ b/miniprogram/pages/members/index.wxml
+@@ -4,10 +4,10 @@
+     <view class="card members__head">
+       <view class="stack">
+         <view
+-          class="stack__item"
++          class="stack__item {{item.tintClass}}"
+           wx:for="{{members}}"
+           wx:key="id"
+-          style="background: {{item.color}}; z-index: {{members.length - index}}"
++          style="z-index: {{members.length - index}}"
+         >{{item.initial}}</view>
+       </view>
+       <text class="members__count">{{members.length}} 位成员</text>
+@@ -16,7 +16,7 @@
+ 
+     <view class="card members__list">
+       <view class="member-row" wx:for="{{members}}" wx:key="id">
+-        <view class="avatar member-row__avatar" style="background: {{item.color}}">{{item.initial}}</view>
++        <view class="avatar member-row__avatar {{item.tintClass}}">{{item.initial}}</view>
+         <view class="member-row__main">
+           <text class="member-row__name">{{item.name}}</text>
+           <text class="member-row__sub">{{item.desc}}</text>
+@@ -24,6 +24,7 @@
+         <text class="tag role-tag role-tag--{{item.role}}">{{item.role_label}}</text>
+       </view>
+ 
++      <empty-state wx:if="{{!members.length && !loading}}" text="还没有家庭成员" hint="邀请成员加入后即可一起记账" mark="人" />
+       <view class="loading" wx:if="{{loading}}">加载中…</view>
+     </view>
+ 
+diff --git a/miniprogram/pages/profile/index.js b/miniprogram/pages/profile/index.js
+index c3272f4..db2c354 100644
+--- a/miniprogram/pages/profile/index.js
++++ b/miniprogram/pages/profile/index.js
+@@ -1,15 +1,17 @@
+ const { request, toastError, useMock } = require('../../utils/request')
+-const { money, monthKey } = require('../../utils/format')
++const { yuan, monthKey } = require('../../utils/format')
+ const config = require('../../config/config')
+ 
+ Page({
+   data: {
+     user: {},
+     family: {},
++    familyCount: 0,
+     memberCount: 0,
+     accountCount: 0,
++    categoryCount: 0,
+     budgetText: '未设置',
+-    dataSource: '本地 Mock',
++    dataSource: '仅本机保存',
+     appName: config.appName
+   },
+ 
+@@ -19,8 +21,8 @@ Page({
+   },
+ 
+   onShow () {
+-    // 从设置页返回时刷新数据源标识；数据版本变化（记一笔 / 切换家庭）时重新取数
+-    this.setData({ dataSource: useMock() ? '本地 Mock' : '线上接口' })
++    // 从设置页返回时刷新保存方式；数据版本变化（记一笔 / 切换家庭）时重新取数
++    this.setData({ dataSource: useMock() ? '仅本机保存' : '云端同步' })
+     const version = getApp().globalData.dataVersion
+     if (this._version !== version) {
+       this._version = version
+@@ -40,20 +42,28 @@ Page({
+           Promise.resolve(me),
+           request('/accounts'),
+           request('/budgets', { data: { month: month } }),
+-          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] })
++          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] }),
++          request('/families').catch(function () { return { list: [] } }),
++          request('/categories').catch(function () { return { list: [] } })
+         ])
+       })
+       .then((res) => {
+         const me = res[0] || {}
+         const members = (res[3] && res[3].list) || []
+         const budget = res[2] || {}
++        const families = (res[4] && res[4].list) || []
++        const categories = (res[5] && res[5].list) || []
++        const totalAmount = (budget.total && Number(budget.total.amount)) || 0
++        const family = me.family || {}
+         this.setData({
+           user: me.user || {},
+-          family: me.family || {},
++          family: family,
++          familyCount: families.length || (family.id ? 1 : 0),
+           memberCount: members.length,
+           accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
+-          budgetText: budget.total ? '¥' + money(budget.total.amount) : '未设置',
+-          dataSource: useMock() ? '本地 Mock' : '线上接口'
++          categoryCount: categories.length,
++          budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
++          dataSource: useMock() ? '仅本机保存' : '云端同步'
+         })
+       })
+       .catch(toastError)
+@@ -79,6 +89,18 @@ Page({
+     wx.navigateTo({ url: '/pages/budgets/index' })
+   },
+ 
++  goExport () {
++    const content = useMock()
++      ? '数据导出与备份需要后端提供导出接口，当前版本暂未开放。你的账本目前仅保存在本机，请勿随意清理小程序缓存。'
++      : '数据导出与备份需要后端提供导出接口，当前版本暂未开放。你的账本已与云端同步，无需手动备份。'
++    wx.showModal({
++      title: '数据导出与备份',
++      content: content,
++      showCancel: false,
++      confirmText: '知道了'
++    })
++  },
++
+   goSettings () {
+     wx.navigateTo({ url: '/pages/settings/index' })
+   }
+diff --git a/miniprogram/pages/profile/index.wxml b/miniprogram/pages/profile/index.wxml
+index 8ea4c36..f101aa2 100644
+--- a/miniprogram/pages/profile/index.wxml
++++ b/miniprogram/pages/profile/index.wxml
+@@ -2,7 +2,7 @@
+   <view class="container">
+     <!-- 用户信息 -->
+     <view class="card profile__user">
+-      <view class="profile__avatar" style="background: {{user.color}}">{{user.initial}}</view>
++      <view class="profile__avatar tint-4">{{user.initial}}</view>
+       <view class="profile__info">
+         <text class="profile__name">{{user.nickname || '微信用户'}}</text>
+         <view class="profile__meta">
+@@ -10,7 +10,7 @@
+           <text class="muted profile__family">{{family.name || '未加入家庭'}}</text>
+         </view>
+       </view>
+-      <view class="profile__switch" bindtap="goFamily">切换 ›</view>
++      <view class="profile__switch" wx:if="{{familyCount > 1}}" bindtap="goFamily">切换 ›</view>
+     </view>
+ 
+     <!-- 入口 -->
+@@ -35,16 +35,22 @@
+       </view>
+       <view class="cell" bindtap="goCategories">
+         <view class="cell__icon">类</view>
+-        <text class="cell__label">分类</text>
+-        <text class="cell__extra">支出 / 收入</text>
++        <text class="cell__label">收支分类</text>
++        <text class="cell__extra">{{categoryCount}} 个</text>
+         <text class="cell__arrow">›</text>
+       </view>
+       <view class="cell" bindtap="goBudgets">
+         <view class="cell__icon">预</view>
+-        <text class="cell__label">预算</text>
++        <text class="cell__label">月预算</text>
+         <text class="cell__extra">{{budgetText}}</text>
+         <text class="cell__arrow">›</text>
+       </view>
++      <view class="cell" bindtap="goExport">
++        <view class="cell__icon">备</view>
++        <text class="cell__label">数据导出与备份</text>
++        <text class="cell__extra">待接入</text>
++        <text class="cell__arrow">›</text>
++      </view>
+       <view class="cell cell--last" bindtap="goSettings">
+         <view class="cell__icon">设</view>
+         <text class="cell__label">设置</text>
+diff --git a/miniprogram/pages/profile/index.wxss b/miniprogram/pages/profile/index.wxss
+index 1468d98..12d3021 100644
+--- a/miniprogram/pages/profile/index.wxss
++++ b/miniprogram/pages/profile/index.wxss
+@@ -1,5 +1,5 @@
+ .profile {
+-  padding-bottom: 48rpx;
++  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
+ }
+ 
+ .profile__user {
+diff --git a/miniprogram/pages/report/index.js b/miniprogram/pages/report/index.js
+index d62feda..3bf64e9 100644
+--- a/miniprogram/pages/report/index.js
++++ b/miniprogram/pages/report/index.js
+@@ -1,11 +1,21 @@
+ const { request, toastError } = require('../../utils/request')
+-const { money, monthKey, monthLabel, shortMonth } = require('../../utils/format')
++const {
++  money,
++  yuan,
++  monthKey,
++  monthLabel,
++  shortMonth,
++  percentText,
++  ratioText
++} = require('../../utils/format')
++const { TINT_COLORS, tintClass, tintColor } = require('../../utils/tint')
+ 
+ const COLORS = {
+   income: '#12B76A',
+   expense: '#0E7490',
+   grid: '#EEF0F2',
+-  axis: '#C4C9D0'
++  axis: '#C4C9D0',
++  muted: '#C4C9D0'
+ }
+ 
+ function windowInfo () {
+@@ -22,10 +32,11 @@ Page({
+     incomeText: '0.00',
+     expenseText: '0.00',
+     balance: 0,
+-    balanceText: '0.00',
++    balanceText: '¥0.00',
+     byCategory: [],
+     trend: [],
+     members: [],
++    hasMemberExpense: false,
+     categoryConclusion: '',
+     trendConclusion: '',
+     memberConclusion: '',
+@@ -62,34 +73,63 @@ Page({
+     if (!fromPullDown) this.setData({ loading: true })
+     request('/reports/monthly', { data: { month: this.data.month } })
+       .then((report) => {
+-        const byCategory = (report.by_category || []).map(function (item) {
+-          return Object.assign({}, item, { amountText: money(item.amount) })
+-        })
++        const expenseTotal = Number(report.expense) || 0
++        const byCategory = (report.by_category || [])
++          .filter(function (item) { return item.type !== 'income' })
++          .slice()
++          .sort(function (a, b) { return Number(b.amount) - Number(a.amount) })
++          .map(function (item) {
++            const key = item.category_id || item.name
++            const missing = item.category_missing || !item.category_id
++            return Object.assign({}, item, {
++              amountText: money(item.amount),
++              percentText: percentText(item.amount, expenseTotal),
++              tintClass: tintClass(key, missing),
++              tintColor: missing ? COLORS.muted : tintColor(key)
++            })
++          })
+         const trend = (report.trend || []).map(function (item) {
+-          return Object.assign({}, item, { label: shortMonth(item.month) })
++          return Object.assign({}, item, {
++            label: shortMonth(item.month),
++            income: Number(item.income) || 0,
++            expense: Number(item.expense) || 0
++          })
+         })
+-        const maxMember = (report.by_member || []).reduce(function (acc, item) {
+-          return Math.max(acc, item.amount || 0)
++        const rawMembers = (report.by_member || []).slice().sort(function (a, b) {
++          return Number(b.amount) - Number(a.amount)
++        })
++        const maxMember = rawMembers.reduce(function (acc, item) {
++          return Math.max(acc, Number(item.amount) || 0)
+         }, 0)
+-        const members = (report.by_member || []).map(function (item) {
++        const members = rawMembers.map(function (item) {
++          const amount = Number(item.amount) || 0
++          const key = item.member_id || item.name
+           return Object.assign({}, item, {
+-            amountText: money(item.amount),
+-            barWidth: maxMember ? Math.max(2, Math.round((item.amount / maxMember) * 100)) : 0
++            amount: amount,
++            amountText: money(amount),
++            percentText: percentText(amount, expenseTotal),
++            barWidth: maxMember && amount > 0 ? Math.max(2, Math.round((amount / maxMember) * 100)) : 0,
++            tintClass: tintClass(key)
+           })
+         })
++        const hasMemberExpense = expenseTotal > 0 && members.some(function (item) {
++          return item.amount > 0
++        })
++        const balance = Number(report.balance) || 0
+ 
+         this.setData({
+           count: report.count || 0,
+           incomeText: money(report.income),
+           expenseText: money(report.expense),
+-          balance: report.balance || 0,
+-          balanceText: money(report.balance),
++          balance: balance,
++          balanceText: yuan(balance),
+           byCategory: byCategory,
+           trend: trend,
+           members: members,
+-          categoryConclusion: this.buildCategoryConclusion(byCategory, report.expense),
++          hasMemberExpense: hasMemberExpense,
++          categoryConclusion: this.buildCategoryConclusion(byCategory, expenseTotal),
+           trendConclusion: this.buildTrendConclusion(trend),
+-          memberConclusion: this.buildMemberConclusion(members),
++          memberConclusion: this.buildMemberConclusion(members, hasMemberExpense),
+           loading: false
+         }, () => {
+           this.drawRing()
+@@ -105,19 +145,20 @@ Page({
+       })
+   },
+ 
+-  /* ---------- 结论文案 ---------- */
++  /* ---------- 结论文案（完整展示，不截断） ---------- */
+   buildCategoryConclusion (list, expense) {
+     if (!list.length || !expense) return ''
+     const top = list[0]
+     const second = list[1]
+-    let text = top.name + '花得最多，占本月支出的 ' + top.percent + '%（¥' + money(top.amount) + '）'
+-    if (second) text += '，其次是' + second.name + ' ' + second.percent + '%'
++    let text = top.name + '花得最多，占本月支出的 ' + top.percentText + '（¥' + top.amountText + '）'
++    if (second) text += '，其次是' + second.name + ' ' + second.percentText
+     return text + '。'
+   },
+ 
+   buildTrendConclusion (trend) {
+     if (!trend.length) return ''
+     const total = trend.reduce(function (acc, item) { return acc + item.expense }, 0)
++    if (total <= 0) return '近 6 个月还没有支出记录。'
+     const avg = total / trend.length
+     const current = trend[trend.length - 1].expense
+     const prev = trend[trend.length - 2] ? trend[trend.length - 2].expense : 0
+@@ -126,19 +167,32 @@ Page({
+         ? '本月支出 ¥' + money(current) + '，后续可对比每月变化。'
+         : '近 6 个月还没有支出记录。'
+     }
+-    const delta = Math.round(((current - prev) / prev) * 100)
++    const delta = ((current - prev) / prev) * 100
+     const direction = delta >= 0 ? '增加' : '减少'
+-    return '近 6 个月月均支出 ¥' + money(avg) + '，本月比上月' + direction + ' ' + Math.abs(delta) + '%。'
++    return '近 6 个月月均支出 ¥' + money(avg) + '，本月比上月' + direction + ' ' + ratioText(delta) + '。'
+   },
+ 
+-  buildMemberConclusion (members) {
+-    if (!members.length) return ''
++  buildMemberConclusion (members, hasExpense) {
++    if (!members.length || !hasExpense) return ''
+     const top = members[0]
+-    if (!top.amount) return '本月还没有成员支出记录。'
+-    return top.name + '支出最高，占家庭支出的 ' + top.percent + '%。'
++    if (!top.amount) return ''
++    return top.name + '支出最高，占家庭支出的 ' + top.percentText + '。'
++  },
++
++  showFullAnalysis () {
++    const parts = []
++    if (this.data.categoryConclusion) parts.push('支出构成：' + this.data.categoryConclusion)
++    if (this.data.trendConclusion) parts.push('趋势：' + this.data.trendConclusion)
++    if (this.data.memberConclusion) parts.push('成员：' + this.data.memberConclusion)
++    wx.showModal({
++      title: '本月完整分析',
++      content: parts.length ? parts.join('\n\n') : '本月还没有足够的支出数据。',
++      showCancel: false,
++      confirmText: '知道了'
++    })
+   },
+ 
+-  /* ---------- 环形图 ---------- */
++  /* ---------- 环形图：单一主色深浅阶 ---------- */
+   drawRing () {
+     const items = this.data.byCategory
+     if (!items.length) return
+@@ -174,16 +228,16 @@ Page({
+         if (!total) return
+         const gap = items.length > 1 ? 0.04 : 0
+         let start = -Math.PI / 2
+-        items.forEach(function (item) {
++        items.forEach(function (item, index) {
+           const angle = (Number(item.amount) / total) * Math.PI * 2
+           const from = start + gap / 2
+           const to = start + angle - gap / 2
+           if (to > from) {
+             ctx.beginPath()
+             ctx.arc(cx, cy, radius, from, to)
+-            ctx.strokeStyle = item.color || COLORS.expense
++            ctx.strokeStyle = item.tintColor || TINT_COLORS[index % TINT_COLORS.length]
+             ctx.lineWidth = lineWidth
+-            ctx.lineCap = 'round'
++            ctx.lineCap = items.length > 1 ? 'butt' : 'round'
+             ctx.stroke()
+           }
+           start += angle
+diff --git a/miniprogram/pages/report/index.wxml b/miniprogram/pages/report/index.wxml
+index e6d3568..24ed04d 100644
+--- a/miniprogram/pages/report/index.wxml
++++ b/miniprogram/pages/report/index.wxml
+@@ -2,16 +2,19 @@
+   <view class="container">
+     <!-- 月份 -->
+     <view class="report__head">
+-      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
++      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
+         <view class="report__month">
+           <text class="report__month-text">{{monthLabel}}</text>
+           <text class="report__caret">▾</text>
+         </view>
+       </picker>
+-      <text class="report__count">共 {{count}} 笔</text>
++      <view class="report__head-right">
++        <text class="report__count">共 {{count}} 笔</text>
++        <text class="report__analysis" bindtap="showFullAnalysis">完整分析</text>
++      </view>
+     </view>
+ 
+-    <!-- 概览 -->
++    <!-- 概览：收入｜支出｜结余 -->
+     <view class="card overview">
+       <view class="overview__col">
+         <text class="overview__label">收入</text>
+@@ -25,7 +28,7 @@
+       <view class="overview__vline"></view>
+       <view class="overview__col">
+         <text class="overview__label">结余</text>
+-        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">¥{{balanceText}}</text>
++        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+       </view>
+     </view>
+ 
+@@ -46,16 +49,16 @@
+ 
+       <view class="legend" wx:if="{{byCategory.length}}">
+         <view class="legend__item" wx:for="{{byCategory}}" wx:key="category_id">
+-          <view class="legend__dot" style="background: {{item.color}}"></view>
++          <view class="legend__dot {{item.tintClass}}"></view>
+           <text class="legend__name ellipsis">{{item.name}}</text>
+-          <text class="legend__percent num">{{item.percent}}%</text>
++          <text class="legend__percent num">{{item.percentText}}</text>
+           <text class="legend__amount num">¥{{item.amountText}}</text>
+         </view>
+       </view>
+ 
+       <view class="conclusion" wx:if="{{categoryConclusion}}">
+         <text class="conclusion__dot">·</text>
+-        <text>{{categoryConclusion}}</text>
++        <text class="conclusion__text">{{categoryConclusion}}</text>
+       </view>
+ 
+       <empty-state wx:if="{{!byCategory.length && !loading}}" text="本月还没有支出" hint="记一笔后这里会出现分类占比" />
+@@ -73,7 +76,7 @@
+       <canvas type="2d" id="trend" class="trend__canvas"></canvas>
+       <view class="conclusion" wx:if="{{trendConclusion}}">
+         <text class="conclusion__dot">·</text>
+-        <text>{{trendConclusion}}</text>
++        <text class="conclusion__text">{{trendConclusion}}</text>
+       </view>
+     </view>
+ 
+@@ -84,25 +87,27 @@
+         <text class="muted">本月</text>
+       </view>
+ 
+-      <view class="members" wx:if="{{members.length}}">
++      <view class="members" wx:if="{{hasMemberExpense}}">
+         <view class="member" wx:for="{{members}}" wx:key="member_id">
+-          <view class="avatar avatar--sm member__avatar" style="background: {{item.color}}">{{item.initial}}</view>
++          <view class="avatar avatar--sm member__avatar {{item.tintClass}}">{{item.initial}}</view>
+           <view class="member__main">
+             <view class="row-between member__row">
+               <text class="member__name ellipsis">{{item.name}}</text>
+               <text class="member__amount num">¥{{item.amountText}}</text>
+             </view>
+             <view class="progress member__progress">
+-              <view class="progress-bar" style="width: {{item.barWidth}}%; background: {{item.color}}"></view>
++              <view class="progress-bar" style="width: {{item.barWidth}}%"></view>
+             </view>
+-            <text class="member__percent">{{item.percent}}%</text>
++            <text class="member__percent">{{item.percentText}}</text>
+           </view>
+         </view>
+       </view>
+ 
++      <empty-state wx:elif="{{!loading}}" text="本月还没有成员支出" hint="记一笔后这里会出现成员对比" mark="人" />
++
+       <view class="conclusion" wx:if="{{memberConclusion}}">
+         <text class="conclusion__dot">·</text>
+-        <text>{{memberConclusion}}</text>
++        <text class="conclusion__text">{{memberConclusion}}</text>
+       </view>
+     </view>
+ 
+diff --git a/miniprogram/pages/report/index.wxss b/miniprogram/pages/report/index.wxss
+index 4c9ac6d..201010f 100644
+--- a/miniprogram/pages/report/index.wxss
++++ b/miniprogram/pages/report/index.wxss
+@@ -1,5 +1,5 @@
+ .report {
+-  padding-bottom: 48rpx;
++  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
+ }
+ 
+ .report__head {
+@@ -26,11 +26,25 @@
+   margin-left: 8rpx;
+ }
+ 
++.report__head-right {
++  display: flex;
++  align-items: center;
++}
++
+ .report__count {
+   font-size: 23rpx;
+   color: #8A9099;
+ }
+ 
++.report__analysis {
++  margin-left: 18rpx;
++  padding: 6rpx 16rpx;
++  border-radius: 22rpx;
++  background: rgba(14, 116, 144, 0.08);
++  color: #0E7490;
++  font-size: 22rpx;
++}
++
+ /* 概览 */
+ .overview {
+   display: flex;
+@@ -40,6 +54,7 @@
+ 
+ .overview__col {
+   flex: 1;
++  min-width: 0;
+   display: flex;
+   flex-direction: column;
+   align-items: center;
+@@ -52,9 +67,10 @@
+ 
+ .overview__value {
+   margin-top: 6rpx;
+-  font-size: 30rpx;
++  font-size: 27rpx;
+   font-weight: 600;
+   color: #1F2329;
++  white-space: nowrap;
+ }
+ 
+ .overview__vline {
+@@ -145,7 +161,7 @@
+   color: #1F2329;
+ }
+ 
+-/* 结论文案 */
++/* 结论文案：完整展示，不截断 */
+ .conclusion {
+   display: flex;
+   align-items: flex-start;
+@@ -162,6 +178,15 @@
+   color: #0E7490;
+   font-weight: 700;
+   margin-right: 10rpx;
++  flex-shrink: 0;
++}
++
++.conclusion__text {
++  flex: 1;
++  min-width: 0;
++  white-space: normal;
++  overflow: visible;
++  word-break: break-word;
+ }
+ 
+ /* 趋势图 */
+@@ -240,6 +265,10 @@
+   height: 10rpx;
+ }
+ 
++.member__progress .progress-bar {
++  background: #0E7490;
++}
++
+ .member__percent {
+   display: block;
+   margin-top: 6rpx;
+diff --git a/miniprogram/pages/settings/index.js b/miniprogram/pages/settings/index.js
+index 336782a..f5055ca 100644
+--- a/miniprogram/pages/settings/index.js
++++ b/miniprogram/pages/settings/index.js
+@@ -33,7 +33,7 @@ Page({
+     getApp().markDirty()
+     this.refresh()
+     wx.showToast({
+-      title: value ? '已切换为 Mock 数据' : '已切换为线上接口',
++      title: value ? '已切换为本机演示数据' : '已切换为线上数据',
+       icon: 'none'
+     })
+     getApp().ensureReady().catch(function () {})
+@@ -64,7 +64,7 @@ Page({
+ 
+   resetMock () {
+     wx.showModal({
+-      title: '重置 Mock 数据',
++      title: '重置演示数据',
+       content: '将恢复演示数据，期间新增的流水会丢失。',
+       confirmText: '重置',
+       success: (res) => {
+diff --git a/miniprogram/pages/settings/index.wxml b/miniprogram/pages/settings/index.wxml
+index 329f119..17ae9ec 100644
+--- a/miniprogram/pages/settings/index.wxml
++++ b/miniprogram/pages/settings/index.wxml
+@@ -3,11 +3,11 @@
+     <!-- 数据源 -->
+     <view class="card">
+       <view class="row-between">
+-        <text class="card-title">使用本地 Mock 数据</text>
++        <text class="card-title">使用本机演示数据</text>
+         <switch checked="{{useMock}}" color="#0E7490" bindchange="onToggleMock" />
+       </view>
+       <text class="settings__desc">
+-        开启后所有接口由本地 mock 层返回，无需后端即可预览全部页面；关闭后走真实接口 {{baseUrl}}。
++        开启后使用内置演示数据，无需联网即可体验全部页面；关闭后使用线上家庭数据 {{baseUrl}}。
+       </text>
+     </view>
+ 
+@@ -27,16 +27,16 @@
+     <view class="card">
+       <view class="row-between">
+         <text class="card-title">登录状态</text>
+-        <text class="settings__status {{tokenExists ? 'text-income' : 'text-danger'}}">{{tokenExists ? '已登录' : '未登录'}}</text>
++        <text class="settings__status {{tokenExists ? 'text-primary' : 'muted'}}">{{tokenExists ? '已登录' : '未登录'}}</text>
+       </view>
+-      <text class="settings__desc">登录通过 wx.login 获取 code 后调用 POST /auth/login，token 只保存在本地 Storage，不会硬编码在代码中。</text>
++      <text class="settings__desc">登录通过 wx.login 获取 code 后调用 POST /auth/login，登录凭证只保存在本地，不会硬编码在代码中。</text>
+       <view class="btn btn--ghost settings__btn" bindtap="relogin">重新登录</view>
+     </view>
+ 
+-    <!-- mock 数据 -->
++    <!-- 演示数据 -->
+     <view class="card" wx:if="{{useMock}}">
+       <view class="row-between">
+-        <text class="card-title">Mock 数据</text>
++        <text class="card-title">演示数据</text>
+         <text class="settings__copy" bindtap="resetMock">重置</text>
+       </view>
+       <text class="settings__desc">重置会恢复演示用的家庭、成员、账户、分类与近 6 个月流水。</text>
+diff --git a/miniprogram/pages/settings/index.wxss b/miniprogram/pages/settings/index.wxss
+index f50921d..79b3f15 100644
+--- a/miniprogram/pages/settings/index.wxss
++++ b/miniprogram/pages/settings/index.wxss
+@@ -1,5 +1,5 @@
+ .settings {
+-  padding-bottom: 48rpx;
++  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
+ }
+ 
+ .settings__desc {
+diff --git a/miniprogram/pages/transactions/index.js b/miniprogram/pages/transactions/index.js
+index d275683..284098e 100644
+--- a/miniprogram/pages/transactions/index.js
++++ b/miniprogram/pages/transactions/index.js
+@@ -1,21 +1,32 @@
+ const { request, toastError } = require('../../utils/request')
+ const {
+   money,
++  yuan,
+   monthKey,
+   monthLabel,
+-  dayTitle,
++  flowDayTitle,
+   signedMoney
+ } = require('../../utils/format')
++const { tintClass } = require('../../utils/tint')
+ 
+ const ACTION_WIDTH = 264 // 左滑展开宽度（rpx）
+ 
++function timeValue (t) {
++  const raw = t.occurred_at || t.created_at || ''
++  if (!raw) return 0
++  const ts = new Date(String(raw).replace(' ', 'T')).getTime()
++  return isNaN(ts) ? 0 : ts
++}
++
+ Page({
+   data: {
+     month: '',
+     todayMonth: '',
+     monthLabel: '',
++    balance: 0,
+     incomeText: '0.00',
+     expenseText: '0.00',
++    balanceText: '¥0.00',
+     keywordInput: '',
+     keyword: '',
+     groups: [],
+@@ -27,6 +38,13 @@ Page({
+     dragging: false,
+     filterActive: false,
+     filterVisible: false,
++    filterCount: 0,
++    activeChips: [],
++    emptyText: '这个月还没有流水',
++    emptyHint: '点击右下角按钮记一笔',
++    emptyActionText: '',
++    emptyActionType: '',
++    emptyMark: '＋',
+     categories: [],
+     accounts: [],
+     members: [],
+@@ -106,6 +124,7 @@ Page({
+           accounts: res[1].list || [],
+           members: res[2].list || []
+         })
++        this.refreshChips()
+       })
+       .catch(function () {
+         // 筛选项拉取失败不阻塞列表
+@@ -115,9 +134,12 @@ Page({
+   loadSummary () {
+     request('/reports/monthly', { data: { month: this.data.month } })
+       .then((report) => {
++        const balance = Number(report.balance) || 0
+         this.setData({
++          balance: balance,
+           incomeText: money(report.income),
+-          expenseText: money(report.expense)
++          expenseText: money(report.expense),
++          balanceText: yuan(balance)
+         })
+       })
+       .catch(function () {})
+@@ -142,24 +164,30 @@ Page({
+     request('/transactions', { data: params })
+       .then((res) => {
+         const items = (res.list || []).map(function (t) {
++          const isTransfer = t.type === 'transfer'
+           return Object.assign({}, t, {
+             x: 0,
+             amountText: signedMoney(t.amount, t.type),
+-            metaText: t.type === 'transfer'
++            metaText: isTransfer
+               ? t.account_name + ' → ' + t.to_account_name
+-              : t.member_name + ' · ' + t.account_name
++              : t.member_name + ' · ' + t.account_name,
++            tintClass: isTransfer || t.category_missing
++              ? 'tint-muted'
++              : tintClass(t.category_id || t.category_name)
+           })
+         })
+         this._flat = reset ? items : this._flat.concat(items)
+         this._openIndex = ''
+-        this.setData({
+-          groups: this.groupList(this._flat),
++        const groups = this.groupList(this._flat)
++        const empty = this.buildEmptyState(this._flat.length)
++        this.setData(Object.assign({
++          groups: groups,
+           page: page,
+           hasMore: !!res.has_more,
+           total: res.total || this._flat.length,
+           loading: false,
+           loadingMore: false
+-        })
++        }, empty))
+       })
+       .catch((err) => {
+         this.setData({ loading: false, loadingMore: false })
+@@ -167,6 +195,35 @@ Page({
+       })
+   },
+ 
++  buildEmptyState (count) {
++    if (count > 0) {
++      return {
++        emptyText: '',
++        emptyHint: '',
++        emptyActionText: '',
++        emptyActionType: '',
++        emptyMark: ''
++      }
++    }
++    const active = this.computeFilterActive(this.data.applied, this.data.keyword)
++    if (active) {
++      return {
++        emptyText: '没有找到符合条件的流水',
++        emptyHint: '换个关键词或清除筛选试试',
++        emptyActionText: '清除筛选',
++        emptyActionType: 'clear',
++        emptyMark: '⌕'
++      }
++    }
++    return {
++      emptyText: '这个月还没有流水',
++      emptyHint: '点击右下角按钮记一笔',
++      emptyActionText: '',
++      emptyActionType: '',
++      emptyMark: '＋'
++    }
++  },
++
+   groupList (list) {
+     const map = {}
+     const order = []
+@@ -178,20 +235,22 @@ Page({
+       map[t.date].push(t)
+     })
+     return order.map(function (date) {
+-      const items = map[date]
++      // 同日多笔按时间倒序，时间相同保持接口顺序
++      const items = map[date].slice().sort(function (a, b) {
++        return timeValue(b) - timeValue(a)
++      })
+       let expense = 0
+       let income = 0
+       items.forEach(function (t) {
+         if (t.type === 'expense') expense += Number(t.amount)
+         if (t.type === 'income') income += Number(t.amount)
+       })
+-      const parts = []
+-      if (expense) parts.push('支出 ¥' + money(expense))
+-      if (income) parts.push('收入 ¥' + money(income))
+       return {
+         date: date,
+-        title: dayTitle(date),
+-        summary: parts.join(' · '),
++        title: flowDayTitle(date),
++        summary: '支出 ¥' + money(expense) + ' · 收入 ¥' + money(income),
++        expenseText: money(expense),
++        incomeText: money(income),
+         list: items
+       }
+     })
+@@ -214,12 +273,26 @@ Page({
+   applyKeyword (value) {
+     const keyword = (value || '').trim()
+     if (keyword === this.data.keyword) return
+-    this.setData({ keyword: keyword, filterActive: this.computeFilterActive(this.data.applied, keyword) })
++    const filterActive = this.computeFilterActive(this.data.applied, keyword)
++    const chips = this.buildActiveChips(this.data.applied, keyword)
++    this.setData({
++      keyword: keyword,
++      filterActive: filterActive,
++      activeChips: chips,
++      filterCount: chips.length
++    })
+     this.loadList(true)
+   },
+ 
+   clearSearch () {
+-    this.setData({ keywordInput: '', keyword: '', filterActive: this.computeFilterActive(this.data.applied, '') })
++    const chips = this.buildActiveChips(this.data.applied, '')
++    this.setData({
++      keywordInput: '',
++      keyword: '',
++      filterActive: this.computeFilterActive(this.data.applied, ''),
++      activeChips: chips,
++      filterCount: chips.length
++    })
+     this.loadList(true)
+   },
+ 
+@@ -284,12 +357,16 @@ Page({
+       account_id: filter.account_id,
+       member_id: filter.member_id
+     }
++    const filterActive = this.computeFilterActive(applied, this.data.keyword)
++    const chips = this.buildActiveChips(applied, this.data.keyword)
+     this.setData({
+       filterVisible: false,
+       month: filter.month,
+       monthLabel: monthLabel(filter.month),
+       applied: applied,
+-      filterActive: this.computeFilterActive(applied, this.data.keyword)
++      filterActive: filterActive,
++      activeChips: chips,
++      filterCount: chips.length
+     })
+     this.loadSummary()
+     this.loadList(true)
+@@ -304,6 +381,8 @@ Page({
+       keywordInput: '',
+       filterVisible: false,
+       filterActive: false,
++      activeChips: [],
++      filterCount: 0,
+       filter: {
+         month: month,
+         monthLabel: monthLabel(month),
+@@ -321,6 +400,102 @@ Page({
+     this.loadList(true)
+   },
+ 
++  /** 只清除筛选条件与关键词，保留当前月份 */
++  clearConditions () {
++    const applied = {
++      category_id: '',
++      account_id: '',
++      member_id: ''
++    }
++    this.setData({
++      keyword: '',
++      keywordInput: '',
++      applied: applied,
++      filter: Object.assign({}, this.data.filter, applied),
++      filterActive: false,
++      activeChips: [],
++      filterCount: 0
++    })
++    this.loadList(true)
++  },
++
++  onEmptyAction () {
++    if (this.data.emptyActionType === 'clear') {
++      this.clearConditions()
++    } else if (this.data.emptyActionType === 'record') {
++      this.openRecord()
++    }
++  },
++
++  removeActiveChip (e) {
++    const key = e.currentTarget.dataset.key
++    let applied = Object.assign({}, this.data.applied)
++    let keyword = this.data.keyword
++    const next = {}
++    if (key === 'keyword') {
++      keyword = ''
++      next.keywordInput = ''
++    } else if (key) {
++      applied[key] = ''
++      next['filter.' + key] = ''
++    } else {
++      return
++    }
++    const filterActive = this.computeFilterActive(applied, keyword)
++    const chips = this.buildActiveChips(applied, keyword)
++    this.setData(Object.assign(next, {
++      applied: applied,
++      keyword: keyword,
++      filterActive: filterActive,
++      activeChips: chips,
++      filterCount: chips.length
++    }))
++    this.loadList(true)
++  },
++
++  buildActiveChips (applied, keyword) {
++    const filters = applied || this.data.applied || {}
++    const kw = keyword == null ? this.data.keyword : keyword
++    const chips = []
++    function labelOf (list, id) {
++      const hit = (list || []).filter(function (item) { return item.id === id })[0]
++      return hit ? hit.name : '已选'
++    }
++    if (filters.category_id) {
++      chips.push({
++        key: 'category_id',
++        label: '分类：' + labelOf(this.data.categories, filters.category_id)
++      })
++    }
++    if (filters.account_id) {
++      chips.push({
++        key: 'account_id',
++        label: '账户：' + labelOf(this.data.accounts, filters.account_id)
++      })
++    }
++    if (filters.member_id) {
++      chips.push({
++        key: 'member_id',
++        label: '成员：' + labelOf(this.data.members, filters.member_id)
++      })
++    }
++    if (kw) {
++      chips.push({
++        key: 'keyword',
++        label: '关键词：' + kw
++      })
++    }
++    return chips
++  },
++
++  refreshChips () {
++    const chips = this.buildActiveChips(this.data.applied, this.data.keyword)
++    this.setData({
++      activeChips: chips,
++      filterCount: chips.length
++    })
++  },
++
+   computeFilterActive (applied, keyword) {
+     const filter = applied || this.data.applied || {}
+     const kw = keyword == null ? this.data.keyword : keyword
+@@ -449,9 +624,16 @@ Page({
+     this.setData({ sheetVisible: false })
+   },
+ 
+-  onSaved () {
++  onSaved (e) {
++    const tx = e && e.detail && e.detail.transaction
++    const savedMonth = tx && tx.date ? String(tx.date).slice(0, 7) : ''
+     this.setData({ sheetVisible: false })
+-    wx.showToast({ title: '已保存', icon: 'success' })
++    if (savedMonth && savedMonth !== this.data.month) {
++      wx.showToast({ title: '已记入 ' + monthLabel(savedMonth), icon: 'none' })
++    } else {
++      wx.showToast({ title: '已保存', icon: 'success' })
++    }
++    this._version = getApp().globalData.dataVersion
+     this.loadSummary()
+     this.loadList(true)
+   }
+diff --git a/miniprogram/pages/transactions/index.wxml b/miniprogram/pages/transactions/index.wxml
+index ae88d51..1947d60 100644
+--- a/miniprogram/pages/transactions/index.wxml
++++ b/miniprogram/pages/transactions/index.wxml
+@@ -1,7 +1,7 @@
+-<view class="page flow {{dragging ? 'is-dragging' : ''}}">
++<view class="page page--fab flow {{dragging ? 'is-dragging' : ''}}">
+   <!-- 月份 + 筛选 -->
+   <view class="flow__bar">
+-    <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
++    <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
+       <view class="flow__month">
+         <text class="flow__month-text">{{monthLabel}}</text>
+         <text class="flow__caret">▾</text>
+@@ -9,20 +9,26 @@
+     </picker>
+     <view class="flow__filter {{filterActive ? 'flow__filter--active' : ''}}" bindtap="openFilter">
+       <text>筛选</text>
++      <text class="flow__filter-count" wx:if="{{filterCount}}">· {{filterCount}}</text>
+       <view class="flow__dot" wx:if="{{filterActive}}"></view>
+     </view>
+   </view>
+ 
+-  <!-- 月度合计 -->
++  <!-- 月度合计：收入｜支出｜结余 -->
+   <view class="flow__summary">
+     <view class="flow__sumcol">
+-      <text class="flow__sumlabel">本月支出</text>
++      <text class="flow__sumlabel">收入</text>
++      <text class="flow__sumval num text-income">¥{{incomeText}}</text>
++    </view>
++    <view class="flow__vline"></view>
++    <view class="flow__sumcol">
++      <text class="flow__sumlabel">支出</text>
+       <text class="flow__sumval num">¥{{expenseText}}</text>
+     </view>
+     <view class="flow__vline"></view>
+     <view class="flow__sumcol">
+-      <text class="flow__sumlabel">本月收入</text>
+-      <text class="flow__sumval num text-income">¥{{incomeText}}</text>
++      <text class="flow__sumlabel">结余</text>
++      <text class="flow__sumval num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+     </view>
+   </view>
+ 
+@@ -41,12 +47,27 @@
+     <text class="flow__search-clear" wx:if="{{keywordInput}}" bindtap="clearSearch">✕</text>
+   </view>
+ 
++  <!-- 已选筛选条件 -->
++  <view class="flow__active" wx:if="{{activeChips.length}}">
++    <view
++      class="flow__chip"
++      wx:for="{{activeChips}}"
++      wx:key="key"
++      data-key="{{item.key}}"
++      bindtap="removeActiveChip"
++    >
++      <text class="flow__chip-label ellipsis">{{item.label}}</text>
++      <text class="flow__chip-x">✕</text>
++    </view>
++    <text class="flow__clear" bindtap="clearConditions">清除</text>
++  </view>
++
+   <!-- 按日分组 -->
+   <block wx:if="{{groups.length}}">
+     <view class="group" wx:for="{{groups}}" wx:for-item="group" wx:for-index="gi" wx:key="date">
+       <view class="group__head">
+         <text class="group__date">{{group.title}}</text>
+-        <text class="group__sum">{{group.summary}}</text>
++        <text class="group__sum">支出 ¥{{group.expenseText}} · 收入 ¥{{group.incomeText}}</text>
+       </view>
+ 
+       <view class="group__list">
+@@ -65,7 +86,7 @@
+             bindtouchend="onTouchEnd"
+             bindtap="onRowTap"
+           >
+-            <view class="cat-icon" style="background: {{item.category_color}}">{{item.category_icon}}</view>
++            <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
+             <view class="swipe__main">
+               <view class="swipe__title">
+                 <text class="swipe__name ellipsis">{{item.category_name}}</text>
+@@ -86,12 +107,13 @@
+     <view class="flow__end" wx:elif="{{!hasMore}}">— 共 {{total}} 笔 —</view>
+   </block>
+ 
+-  <view class="card" wx:elif="{{!loading}}">
++  <view class="card flow__empty" wx:elif="{{!loading}}">
+     <empty-state
+-      text="没有符合条件的流水"
+-      hint="换个筛选条件，或先记一笔"
+-      action-text="清除筛选"
+-      bind:action="resetFilter"
++      text="{{emptyText}}"
++      hint="{{emptyHint}}"
++      mark="{{emptyMark}}"
++      action-text="{{emptyActionText}}"
++      bind:action="onEmptyAction"
+     />
+   </view>
+ 
+@@ -117,7 +139,7 @@
+ 
+     <scroll-view class="drawer__body" scroll-y>
+       <text class="drawer__label">月份</text>
+-      <picker mode="date" fields="month" value="{{filter.month}}" end="{{todayMonth}}" bindchange="onFilterMonth">
++      <picker mode="date" fields="month" value="{{filter.month}}" bindchange="onFilterMonth">
+         <view class="drawer__picker">
+           <text>{{filter.monthLabel}}</text>
+           <text class="cell__arrow">›</text>
+@@ -126,38 +148,38 @@
+ 
+       <text class="drawer__label">分类</text>
+       <view class="chips">
+-        <view class="chip {{!filter.category_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterCategory">全部</view>
++        <view class="chip {{!filter.category_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterCategory">{{!filter.category_id ? '✓ ' : ''}}全部</view>
+         <view
+           class="chip {{filter.category_id === item.id ? 'chip--active' : ''}}"
+           wx:for="{{categories}}"
+           wx:key="id"
+           data-id="{{item.id}}"
+           bindtap="onFilterCategory"
+-        >{{item.name}}</view>
++        >{{filter.category_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
+       </view>
+ 
+       <text class="drawer__label">账户</text>
+       <view class="chips">
+-        <view class="chip {{!filter.account_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterAccount">全部</view>
++        <view class="chip {{!filter.account_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterAccount">{{!filter.account_id ? '✓ ' : ''}}全部</view>
+         <view
+           class="chip {{filter.account_id === item.id ? 'chip--active' : ''}}"
+           wx:for="{{accounts}}"
+           wx:key="id"
+           data-id="{{item.id}}"
+           bindtap="onFilterAccount"
+-        >{{item.name}}</view>
++        >{{filter.account_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
+       </view>
+ 
+       <text class="drawer__label">成员</text>
+       <view class="chips">
+-        <view class="chip {{!filter.member_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterMember">全部</view>
++        <view class="chip {{!filter.member_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterMember">{{!filter.member_id ? '✓ ' : ''}}全部</view>
+         <view
+           class="chip {{filter.member_id === item.id ? 'chip--active' : ''}}"
+           wx:for="{{members}}"
+           wx:key="id"
+           data-id="{{item.id}}"
+           bindtap="onFilterMember"
+-        >{{item.name}}</view>
++        >{{filter.member_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
+       </view>
+       <view class="drawer__spacer"></view>
+     </scroll-view>
+diff --git a/miniprogram/pages/transactions/index.wxss b/miniprogram/pages/transactions/index.wxss
+index a6786ca..1340a90 100644
+--- a/miniprogram/pages/transactions/index.wxss
++++ b/miniprogram/pages/transactions/index.wxss
+@@ -1,7 +1,3 @@
+-.flow {
+-  padding-bottom: 180rpx;
+-}
+-
+ .flow__bar {
+   display: flex;
+   align-items: center;
+@@ -51,30 +47,38 @@
+   margin-left: 8rpx;
+ }
+ 
++.flow__filter-count {
++  margin-left: 6rpx;
++  font-size: 22rpx;
++}
++
+ /* 月度合计 */
+ .flow__summary {
+   display: flex;
+   align-items: center;
+   margin: 16rpx 24rpx 0;
+-  padding: 24rpx 28rpx;
++  padding: 24rpx 20rpx;
+   background: #FFFFFF;
+   border-radius: 24rpx;
+ }
+ 
+ .flow__sumcol {
+   flex: 1;
++  min-width: 0;
+   display: flex;
+   flex-direction: column;
++  padding: 0 8rpx;
+ }
+ 
+-.flow__sumcol:last-child {
+-  padding-left: 24rpx;
++.flow__sumcol + .flow__sumcol {
++  padding-left: 18rpx;
+ }
+ 
+ .flow__vline {
+   width: 1rpx;
+   height: 48rpx;
+   background: #EEF0F2;
++  flex-shrink: 0;
+ }
+ 
+ .flow__sumlabel {
+@@ -84,9 +88,47 @@
+ 
+ .flow__sumval {
+   margin-top: 4rpx;
+-  font-size: 32rpx;
++  font-size: 27rpx;
+   font-weight: 600;
+   color: #1F2329;
++  white-space: nowrap;
++}
++
++/* 已选筛选条件 */
++.flow__active {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  margin: 14rpx 24rpx 0;
++}
++
++.flow__chip {
++  display: flex;
++  align-items: center;
++  max-width: 100%;
++  height: 56rpx;
++  padding: 0 18rpx;
++  margin: 0 12rpx 12rpx 0;
++  border-radius: 28rpx;
++  background: rgba(14, 116, 144, 0.08);
++  color: #0E7490;
++  font-size: 23rpx;
++}
++
++.flow__chip-label {
++  max-width: 280rpx;
++}
++
++.flow__chip-x {
++  margin-left: 10rpx;
++  font-size: 19rpx;
++  color: #0E7490;
++}
++
++.flow__clear {
++  margin: 0 0 12rpx 4rpx;
++  font-size: 23rpx;
++  color: #8A9099;
+ }
+ 
+ /* 搜索 */
+@@ -150,8 +192,9 @@
+ }
+ 
+ .group__sum {
+-  font-size: 22rpx;
++  font-size: 21rpx;
+   color: #8A9099;
++  white-space: nowrap;
+ }
+ 
+ .group__list {
+@@ -269,11 +312,15 @@
+   color: #C4C9D0;
+ }
+ 
+-/* 悬浮新增 */
++.flow__empty {
++  margin: 20rpx 24rpx 0;
++}
++
++/* 悬浮新增：统一底部安全区 */
+ .list-fab {
+   position: fixed;
+   right: 32rpx;
+-  bottom: calc(48rpx + env(safe-area-inset-bottom));
++  bottom: calc(32rpx + env(safe-area-inset-bottom));
+   width: 104rpx;
+   height: 104rpx;
+   border-radius: 50%;
+diff --git a/miniprogram/utils/format.js b/miniprogram/utils/format.js
+index 10dc771..2b301d2 100644
+--- a/miniprogram/utils/format.js
++++ b/miniprogram/utils/format.js
+@@ -51,6 +51,18 @@ function dayTitle (str) {
+   return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WEEK[d.getDay()]
+ }
+ 
++/** 流水分组标题：今天 · 12月23日 / 昨天 · 12月22日 / 12月18日 周四 */
++function flowDayTitle (str) {
++  const today = dateStr(new Date())
++  const d = parseDate(str)
++  const md = (d.getMonth() + 1) + '月' + d.getDate() + '日'
++  const yesterday = new Date()
++  yesterday.setDate(yesterday.getDate() - 1)
++  if (str === today) return '今天 · ' + md
++  if (str === dateStr(yesterday)) return '昨天 · ' + md
++  return md + ' ' + WEEK[d.getDay()]
++}
++
+ function weekday (str) {
+   return WEEK[parseDate(str).getDay()]
+ }
+@@ -58,7 +70,8 @@ function weekday (str) {
+ /** 金额分组：1234.5 -> '1,234.50' */
+ function money (value, opts) {
+   const options = Object.assign({ decimals: 2 }, opts || {})
+-  let num = Number(value || 0)
++  let num = Number(value)
++  if (!isFinite(num)) num = 0
+   const negative = num < 0
+   num = Math.abs(num)
+   const fixed = num.toFixed(options.decimals)
+@@ -67,9 +80,16 @@ function money (value, opts) {
+   return (negative ? '-' : '') + parts.join('.')
+ }
+ 
+-/** 带符号金额：支出 -、收入 + */
++/** 带币种金额：正数 '¥1,234.50'，负数 '-¥1,234.50' */
++function yuan (value) {
++  const num = Number(value)
++  const safe = isFinite(num) ? num : 0
++  return (safe < 0 ? '-¥' : '¥') + money(Math.abs(safe))
++}
++
++/** 带符号金额：支出 -¥、收入 +¥、转账 ¥ */
+ function signedMoney (value, type) {
+-  const text = money(value)
++  const text = '¥' + money(Math.abs(Number(value) || 0))
+   if (type === 'expense') return '-' + text
+   if (type === 'income') return '+' + text
+   return text
+@@ -88,12 +108,30 @@ function formatAmountInput (raw) {
+   return text
+ }
+ 
+-/** 占比（整数百分比） */
++/** 占比（整数百分比，用于进度条等宽度计算） */
+ function percent (part, total) {
+   if (!total) return 0
+   return Math.round((part / total) * 100)
+ }
+ 
++/** 占比文案：保留 1 位小数，0 < 占比 < 1% 显示 '<1%' */
++function percentText (part, total) {
++  const p = Number(part) || 0
++  const t = Number(total) || 0
++  if (t <= 0 || p <= 0) return '0.0%'
++  const value = (p / t) * 100
++  if (value < 1) return '<1%'
++  if (!isFinite(value)) return '0.0%'
++  return value.toFixed(1) + '%'
++}
++
++/** 百分比数值文案：保留 1 位小数，0 < 值 < 1 显示 '<1%' */
++function ratioText (value) {
++  const num = Math.abs(Number(value) || 0)
++  if (num > 0 && num < 1) return '<1%'
++  return num.toFixed(1) + '%'
++}
++
+ /** 当前月份偏移：-1 表示上个月 */
+ function shiftMonth (key, offset) {
+   const parts = String(key).split('-')
+@@ -109,10 +147,14 @@ module.exports = {
+   monthLabel,
+   shortMonth,
+   dayTitle,
++  flowDayTitle,
+   weekday,
+   money,
++  yuan,
+   signedMoney,
+   formatAmountInput,
+   percent,
++  percentText,
++  ratioText,
+   shiftMonth
+ }
+diff --git a/miniprogram/utils/tint.js b/miniprogram/utils/tint.js
+new file mode 100644
+index 0000000..a6c8fa0
+--- /dev/null
++++ b/miniprogram/utils/tint.js
+@@ -0,0 +1,45 @@
++/**
++ * 单一主色（#0E7490）的深浅阶
++ * 用于分类图标、分类占比环形图、图例等，避免七彩色噪音。
++ * 色值与 app.wxss 中的 .tint-0 ~ .tint-7 保持一致。
++ */
++
++const TINT_COLORS = [
++  '#0A4F63',
++  '#0C5A71',
++  '#0D657F',
++  '#0E708A',
++  '#0E7490',
++  '#12819C',
++  '#188DA9',
++  '#1F9AB7'
++]
++
++function hashKey (key) {
++  const str = String(key == null ? '' : key)
++  let hash = 0
++  for (let i = 0; i < str.length; i++) {
++    hash = (hash * 31 + str.charCodeAt(i)) >>> 0
++  }
++  return hash
++}
++
++function tintIndex (key) {
++  return hashKey(key) % TINT_COLORS.length
++}
++
++function tintColor (key) {
++  return TINT_COLORS[tintIndex(key)]
++}
++
++function tintClass (key, missing) {
++  if (missing) return 'tint-muted'
++  return 'tint-' + tintIndex(key)
++}
++
++module.exports = {
++  TINT_COLORS,
++  tintIndex,
++  tintColor,
++  tintClass
++}

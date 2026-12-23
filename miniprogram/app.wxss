@@ -25,7 +25,12 @@ view, text, scroll-view, input, textarea, button {
 .page {
   min-height: 100vh;
   background: #F7F8FA;
-  padding-bottom: calc(32rpx + env(safe-area-inset-bottom));
+  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+}
+
+/* 带悬浮「记一笔」的页面：底部留出悬浮按钮高度 + 间距 + 安全区 */
+.page--fab {
+  padding-bottom: calc(260rpx + env(safe-area-inset-bottom));
 }
 
 .container {
@@ -152,7 +157,19 @@ view, text, scroll-view, input, textarea, button {
   font-size: 30rpx;
   color: #FFFFFF;
   flex-shrink: 0;
+  background: #0E7490;
 }
+
+/* 单一主色深浅阶（分类图标 / 图例 / 头像等统一降噪） */
+.tint-0 { background: #0A4F63; }
+.tint-1 { background: #0C5A71; }
+.tint-2 { background: #0D657F; }
+.tint-3 { background: #0E708A; }
+.tint-4 { background: #0E7490; }
+.tint-5 { background: #12819C; }
+.tint-6 { background: #188DA9; }
+.tint-7 { background: #1F9AB7; }
+.tint-muted { background: #C4C9D0; }
 
 /* 标签 */
 .tag {
@@ -230,7 +247,7 @@ view, text, scroll-view, input, textarea, button {
 }
 
 .progress-bar--warn {
-  background: #F79009;
+  background: #5DB6C8;
 }
 
 .progress-bar--over {

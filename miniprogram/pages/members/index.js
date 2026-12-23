@@ -1,4 +1,5 @@
 const { request, toastError } = require('../../utils/request')
+const { tintClass } = require('../../utils/tint')
 
 const DESC = {
   owner: '创建者，拥有全部权限',
@@ -29,7 +30,10 @@ Page({
       .then((res) => {
         const me = res[0] || {}
         const members = (res[1].list || []).map(function (m) {
-          return Object.assign({}, m, { desc: DESC[m.role] || '家庭记账成员' })
+          return Object.assign({}, m, {
+            desc: DESC[m.role] || '家庭记账成员',
+            tintClass: tintClass(m.id || m.name)
+          })
         })
         this.setData({
           members: members,

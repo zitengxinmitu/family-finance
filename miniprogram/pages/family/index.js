@@ -1,4 +1,5 @@
 const { request, toastError } = require('../../utils/request')
+const { tintClass } = require('../../utils/tint')
 
 Page({
   data: {
@@ -14,11 +15,10 @@ Page({
   load () {
     request('/families')
       .then((res) => {
-        const colors = ['#0E7490', '#6172F3', '#F79009', '#12B76A']
-        const list = (res.list || []).map(function (item, index) {
+        const list = (res.list || []).map(function (item) {
           return Object.assign({}, item, {
             initial: String(item.name || '家').slice(0, 1),
-            color: colors[index % colors.length]
+            tintClass: tintClass(item.id || item.name)
           })
         })
         this.setData({

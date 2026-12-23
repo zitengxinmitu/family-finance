@@ -51,6 +51,18 @@ function dayTitle (str) {
   return (d.getMonth() + 1) + '月' + d.getDate() + '日 ' + WEEK[d.getDay()]
 }
 
+/** 流水分组标题：今天 · 12月23日 / 昨天 · 12月22日 / 12月18日 周四 */
+function flowDayTitle (str) {
+  const today = dateStr(new Date())
+  const d = parseDate(str)
+  const md = (d.getMonth() + 1) + '月' + d.getDate() + '日'
+  const yesterday = new Date()
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (str === today) return '今天 · ' + md
+  if (str === dateStr(yesterday)) return '昨天 · ' + md
+  return md + ' ' + WEEK[d.getDay()]
+}
+
 function weekday (str) {
   return WEEK[parseDate(str).getDay()]
 }
@@ -58,7 +70,8 @@ function weekday (str) {
 /** 金额分组：1234.5 -> '1,234.50' */
 function money (value, opts) {
   const options = Object.assign({ decimals: 2 }, opts || {})
-  let num = Number(value || 0)
+  let num = Number(value)
+  if (!isFinite(num)) num = 0
   const negative = num < 0
   num = Math.abs(num)
   const fixed = num.toFixed(options.decimals)
@@ -67,9 +80,16 @@ function money (value, opts) {
   return (negative ? '-' : '') + parts.join('.')
 }
 
-/** 带符号金额：支出 -、收入 + */
+/** 带币种金额：正数 '¥1,234.50'，负数 '-¥1,234.50' */
+function yuan (value) {
+  const num = Number(value)
+  const safe = isFinite(num) ? num : 0
+  return (safe < 0 ? '-¥' : '¥') + money(Math.abs(safe))
+}
+
+/** 带符号金额：支出 -¥、收入 +¥、转账 ¥ */
 function signedMoney (value, type) {
-  const text = money(value)
+  const text = '¥' + money(Math.abs(Number(value) || 0))
   if (type === 'expense') return '-' + text
   if (type === 'income') return '+' + text
   return text
@@ -88,10 +108,28 @@ function formatAmountInput (raw) {
   return text
 }
 
-/** 占比（整数百分比） */
+/** 占比（整数百分比，用于进度条等宽度计算） */
 function percent (part, total) {
   if (!total) return 0
   return Math.round((part / total) * 100)
+}
+
+/** 占比文案：保留 1 位小数，0 < 占比 < 1% 显示 '<1%' */
+function percentText (part, total) {
+  const p = Number(part) || 0
+  const t = Number(total) || 0
+  if (t <= 0 || p <= 0) return '0.0%'
+  const value = (p / t) * 100
+  if (value < 1) return '<1%'
+  if (!isFinite(value)) return '0.0%'
+  return value.toFixed(1) + '%'
+}
+
+/** 百分比数值文案：保留 1 位小数，0 < 值 < 1 显示 '<1%' */
+function ratioText (value) {
+  const num = Math.abs(Number(value) || 0)
+  if (num > 0 && num < 1) return '<1%'
+  return num.toFixed(1) + '%'
 }
 
 /** 当前月份偏移：-1 表示上个月 */
@@ -109,10 +147,14 @@ module.exports = {
   monthLabel,
   shortMonth,
   dayTitle,
+  flowDayTitle,
   weekday,
   money,
+  yuan,
   signedMoney,
   formatAmountInput,
   percent,
+  percentText,
+  ratioText,
   shiftMonth
 }

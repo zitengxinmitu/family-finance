@@ -3,11 +3,11 @@
     <!-- 数据源 -->
     <view class="card">
       <view class="row-between">
-        <text class="card-title">使用本地 Mock 数据</text>
+        <text class="card-title">使用本机演示数据</text>
         <switch checked="{{useMock}}" color="#0E7490" bindchange="onToggleMock" />
       </view>
       <text class="settings__desc">
-        开启后所有接口由本地 mock 层返回，无需后端即可预览全部页面；关闭后走真实接口 {{baseUrl}}。
+        开启后使用内置演示数据，无需联网即可体验全部页面；关闭后使用线上家庭数据 {{baseUrl}}。
       </text>
     </view>
 
@@ -27,16 +27,16 @@
     <view class="card">
       <view class="row-between">
         <text class="card-title">登录状态</text>
-        <text class="settings__status {{tokenExists ? 'text-income' : 'text-danger'}}">{{tokenExists ? '已登录' : '未登录'}}</text>
+        <text class="settings__status {{tokenExists ? 'text-primary' : 'muted'}}">{{tokenExists ? '已登录' : '未登录'}}</text>
       </view>
-      <text class="settings__desc">登录通过 wx.login 获取 code 后调用 POST /auth/login，token 只保存在本地 Storage，不会硬编码在代码中。</text>
+      <text class="settings__desc">登录通过 wx.login 获取 code 后调用 POST /auth/login，登录凭证只保存在本地，不会硬编码在代码中。</text>
       <view class="btn btn--ghost settings__btn" bindtap="relogin">重新登录</view>
     </view>
 
-    <!-- mock 数据 -->
+    <!-- 演示数据 -->
     <view class="card" wx:if="{{useMock}}">
       <view class="row-between">
-        <text class="card-title">Mock 数据</text>
+        <text class="card-title">演示数据</text>
         <text class="settings__copy" bindtap="resetMock">重置</text>
       </view>
       <text class="settings__desc">重置会恢复演示用的家庭、成员、账户、分类与近 6 个月流水。</text>

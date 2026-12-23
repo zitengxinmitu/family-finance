@@ -2,16 +2,19 @@
   <view class="container">
     <!-- 月份 -->
     <view class="report__head">
-      <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
+      <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
         <view class="report__month">
           <text class="report__month-text">{{monthLabel}}</text>
           <text class="report__caret">▾</text>
         </view>
       </picker>
-      <text class="report__count">共 {{count}} 笔</text>
+      <view class="report__head-right">
+        <text class="report__count">共 {{count}} 笔</text>
+        <text class="report__analysis" bindtap="showFullAnalysis">完整分析</text>
+      </view>
     </view>
 
-    <!-- 概览 -->
+    <!-- 概览：收入｜支出｜结余 -->
     <view class="card overview">
       <view class="overview__col">
         <text class="overview__label">收入</text>
@@ -25,7 +28,7 @@
       <view class="overview__vline"></view>
       <view class="overview__col">
         <text class="overview__label">结余</text>
-        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">¥{{balanceText}}</text>
+        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
       </view>
     </view>
 
@@ -46,16 +49,16 @@
 
       <view class="legend" wx:if="{{byCategory.length}}">
         <view class="legend__item" wx:for="{{byCategory}}" wx:key="category_id">
-          <view class="legend__dot" style="background: {{item.color}}"></view>
+          <view class="legend__dot {{item.tintClass}}"></view>
           <text class="legend__name ellipsis">{{item.name}}</text>
-          <text class="legend__percent num">{{item.percent}}%</text>
+          <text class="legend__percent num">{{item.percentText}}</text>
           <text class="legend__amount num">¥{{item.amountText}}</text>
         </view>
       </view>
 
       <view class="conclusion" wx:if="{{categoryConclusion}}">
         <text class="conclusion__dot">·</text>
-        <text>{{categoryConclusion}}</text>
+        <text class="conclusion__text">{{categoryConclusion}}</text>
       </view>
 
       <empty-state wx:if="{{!byCategory.length && !loading}}" text="本月还没有支出" hint="记一笔后这里会出现分类占比" />
@@ -73,7 +76,7 @@
       <canvas type="2d" id="trend" class="trend__canvas"></canvas>
       <view class="conclusion" wx:if="{{trendConclusion}}">
         <text class="conclusion__dot">·</text>
-        <text>{{trendConclusion}}</text>
+        <text class="conclusion__text">{{trendConclusion}}</text>
       </view>
     </view>
 
@@ -84,25 +87,27 @@
         <text class="muted">本月</text>
       </view>
 
-      <view class="members" wx:if="{{members.length}}">
+      <view class="members" wx:if="{{hasMemberExpense}}">
         <view class="member" wx:for="{{members}}" wx:key="member_id">
-          <view class="avatar avatar--sm member__avatar" style="background: {{item.color}}">{{item.initial}}</view>
+          <view class="avatar avatar--sm member__avatar {{item.tintClass}}">{{item.initial}}</view>
           <view class="member__main">
             <view class="row-between member__row">
               <text class="member__name ellipsis">{{item.name}}</text>
               <text class="member__amount num">¥{{item.amountText}}</text>
             </view>
             <view class="progress member__progress">
-              <view class="progress-bar" style="width: {{item.barWidth}}%; background: {{item.color}}"></view>
+              <view class="progress-bar" style="width: {{item.barWidth}}%"></view>
             </view>
-            <text class="member__percent">{{item.percent}}%</text>
+            <text class="member__percent">{{item.percentText}}</text>
           </view>
         </view>
       </view>
 
+      <empty-state wx:elif="{{!loading}}" text="本月还没有成员支出" hint="记一笔后这里会出现成员对比" mark="人" />
+
       <view class="conclusion" wx:if="{{memberConclusion}}">
         <text class="conclusion__dot">·</text>
-        <text>{{memberConclusion}}</text>
+        <text class="conclusion__text">{{memberConclusion}}</text>
       </view>
     </view>
 

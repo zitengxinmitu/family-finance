@@ -1,5 +1,5 @@
 .settings {
-  padding-bottom: 48rpx;
+  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
 }
 
 .settings__desc {

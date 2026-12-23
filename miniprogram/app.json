@@ -9,7 +9,8 @@
     "pages/members/index",
     "pages/accounts/index",
     "pages/categories/index",
-    "pages/budgets/index"
+    "pages/budgets/index",
+    "pages/announcement/detail"
   ],
   "window": {
     "backgroundTextStyle": "dark",

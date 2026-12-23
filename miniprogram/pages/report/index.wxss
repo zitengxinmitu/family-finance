@@ -1,5 +1,5 @@
 .report {
-  padding-bottom: 48rpx;
+  padding-bottom: calc(64rpx + env(safe-area-inset-bottom));
 }
 
 .report__head {
@@ -26,9 +26,23 @@
   margin-left: 8rpx;
 }
 
+.report__head-right {
+  display: flex;
+  align-items: center;
+}
+
 .report__count {
   font-size: 23rpx;
   color: #8A9099;
+}
+
+.report__analysis {
+  margin-left: 18rpx;
+  padding: 6rpx 16rpx;
+  border-radius: 22rpx;
+  background: rgba(14, 116, 144, 0.08);
+  color: #0E7490;
+  font-size: 22rpx;
 }
 
 /* 概览 */
@@ -40,6 +54,7 @@
 
 .overview__col {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -52,9 +67,10 @@
 
 .overview__value {
   margin-top: 6rpx;
-  font-size: 30rpx;
+  font-size: 27rpx;
   font-weight: 600;
   color: #1F2329;
+  white-space: nowrap;
 }
 
 .overview__vline {
@@ -145,7 +161,7 @@
   color: #1F2329;
 }
 
-/* 结论文案 */
+/* 结论文案：完整展示，不截断 */
 .conclusion {
   display: flex;
   align-items: flex-start;
@@ -162,6 +178,15 @@
   color: #0E7490;
   font-weight: 700;
   margin-right: 10rpx;
+  flex-shrink: 0;
+}
+
+.conclusion__text {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow: visible;
+  word-break: break-word;
 }
 
 /* 趋势图 */
@@ -238,6 +263,10 @@
 
 .member__progress {
   height: 10rpx;
+}
+
+.member__progress .progress-bar {
+  background: #0E7490;
 }
 
 .member__percent {

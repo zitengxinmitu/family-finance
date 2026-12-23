@@ -1,21 +1,32 @@
 const { request, toastError } = require('../../utils/request')
 const {
   money,
+  yuan,
   monthKey,
   monthLabel,
-  dayTitle,
+  flowDayTitle,
   signedMoney
 } = require('../../utils/format')
+const { tintClass } = require('../../utils/tint')
 
 const ACTION_WIDTH = 264 // 左滑展开宽度（rpx）
+
+function timeValue (t) {
+  const raw = t.occurred_at || t.created_at || ''
+  if (!raw) return 0
+  const ts = new Date(String(raw).replace(' ', 'T')).getTime()
+  return isNaN(ts) ? 0 : ts
+}
 
 Page({
   data: {
     month: '',
     todayMonth: '',
     monthLabel: '',
+    balance: 0,
     incomeText: '0.00',
     expenseText: '0.00',
+    balanceText: '¥0.00',
     keywordInput: '',
     keyword: '',
     groups: [],
@@ -27,6 +38,13 @@ Page({
     dragging: false,
     filterActive: false,
     filterVisible: false,
+    filterCount: 0,
+    activeChips: [],
+    emptyText: '这个月还没有流水',
+    emptyHint: '点击右下角按钮记一笔',
+    emptyActionText: '',
+    emptyActionType: '',
+    emptyMark: '＋',
     categories: [],
     accounts: [],
     members: [],
@@ -106,6 +124,7 @@ Page({
           accounts: res[1].list || [],
           members: res[2].list || []
         })
+        this.refreshChips()
       })
       .catch(function () {
         // 筛选项拉取失败不阻塞列表
@@ -115,9 +134,12 @@ Page({
   loadSummary () {
     request('/reports/monthly', { data: { month: this.data.month } })
       .then((report) => {
+        const balance = Number(report.balance) || 0
         this.setData({
+          balance: balance,
           incomeText: money(report.income),
-          expenseText: money(report.expense)
+          expenseText: money(report.expense),
+          balanceText: yuan(balance)
         })
       })
       .catch(function () {})
@@ -142,29 +164,64 @@ Page({
     request('/transactions', { data: params })
       .then((res) => {
         const items = (res.list || []).map(function (t) {
+          const isTransfer = t.type === 'transfer'
           return Object.assign({}, t, {
             x: 0,
             amountText: signedMoney(t.amount, t.type),
-            metaText: t.type === 'transfer'
+            metaText: isTransfer
               ? t.account_name + ' → ' + t.to_account_name
-              : t.member_name + ' · ' + t.account_name
+              : t.member_name + ' · ' + t.account_name,
+            tintClass: isTransfer || t.category_missing
+              ? 'tint-muted'
+              : tintClass(t.category_id || t.category_name)
           })
         })
         this._flat = reset ? items : this._flat.concat(items)
         this._openIndex = ''
-        this.setData({
-          groups: this.groupList(this._flat),
+        const groups = this.groupList(this._flat)
+        const empty = this.buildEmptyState(this._flat.length)
+        this.setData(Object.assign({
+          groups: groups,
           page: page,
           hasMore: !!res.has_more,
           total: res.total || this._flat.length,
           loading: false,
           loadingMore: false
-        })
+        }, empty))
       })
       .catch((err) => {
         this.setData({ loading: false, loadingMore: false })
         toastError(err)
       })
+  },
+
+  buildEmptyState (count) {
+    if (count > 0) {
+      return {
+        emptyText: '',
+        emptyHint: '',
+        emptyActionText: '',
+        emptyActionType: '',
+        emptyMark: ''
+      }
+    }
+    const active = this.computeFilterActive(this.data.applied, this.data.keyword)
+    if (active) {
+      return {
+        emptyText: '没有找到符合条件的流水',
+        emptyHint: '换个关键词或清除筛选试试',
+        emptyActionText: '清除筛选',
+        emptyActionType: 'clear',
+        emptyMark: '⌕'
+      }
+    }
+    return {
+      emptyText: '这个月还没有流水',
+      emptyHint: '点击右下角按钮记一笔',
+      emptyActionText: '',
+      emptyActionType: '',
+      emptyMark: '＋'
+    }
   },
 
   groupList (list) {
@@ -178,20 +235,22 @@ Page({
       map[t.date].push(t)
     })
     return order.map(function (date) {
-      const items = map[date]
+      // 同日多笔按时间倒序，时间相同保持接口顺序
+      const items = map[date].slice().sort(function (a, b) {
+        return timeValue(b) - timeValue(a)
+      })
       let expense = 0
       let income = 0
       items.forEach(function (t) {
         if (t.type === 'expense') expense += Number(t.amount)
         if (t.type === 'income') income += Number(t.amount)
       })
-      const parts = []
-      if (expense) parts.push('支出 ¥' + money(expense))
-      if (income) parts.push('收入 ¥' + money(income))
       return {
         date: date,
-        title: dayTitle(date),
-        summary: parts.join(' · '),
+        title: flowDayTitle(date),
+        summary: '支出 ¥' + money(expense) + ' · 收入 ¥' + money(income),
+        expenseText: money(expense),
+        incomeText: money(income),
         list: items
       }
     })
@@ -214,12 +273,26 @@ Page({
   applyKeyword (value) {
     const keyword = (value || '').trim()
     if (keyword === this.data.keyword) return
-    this.setData({ keyword: keyword, filterActive: this.computeFilterActive(this.data.applied, keyword) })
+    const filterActive = this.computeFilterActive(this.data.applied, keyword)
+    const chips = this.buildActiveChips(this.data.applied, keyword)
+    this.setData({
+      keyword: keyword,
+      filterActive: filterActive,
+      activeChips: chips,
+      filterCount: chips.length
+    })
     this.loadList(true)
   },
 
   clearSearch () {
-    this.setData({ keywordInput: '', keyword: '', filterActive: this.computeFilterActive(this.data.applied, '') })
+    const chips = this.buildActiveChips(this.data.applied, '')
+    this.setData({
+      keywordInput: '',
+      keyword: '',
+      filterActive: this.computeFilterActive(this.data.applied, ''),
+      activeChips: chips,
+      filterCount: chips.length
+    })
     this.loadList(true)
   },
 
@@ -284,12 +357,16 @@ Page({
       account_id: filter.account_id,
       member_id: filter.member_id
     }
+    const filterActive = this.computeFilterActive(applied, this.data.keyword)
+    const chips = this.buildActiveChips(applied, this.data.keyword)
     this.setData({
       filterVisible: false,
       month: filter.month,
       monthLabel: monthLabel(filter.month),
       applied: applied,
-      filterActive: this.computeFilterActive(applied, this.data.keyword)
+      filterActive: filterActive,
+      activeChips: chips,
+      filterCount: chips.length
     })
     this.loadSummary()
     this.loadList(true)
@@ -304,6 +381,8 @@ Page({
       keywordInput: '',
       filterVisible: false,
       filterActive: false,
+      activeChips: [],
+      filterCount: 0,
       filter: {
         month: month,
         monthLabel: monthLabel(month),
@@ -319,6 +398,102 @@ Page({
     })
     this.loadSummary()
     this.loadList(true)
+  },
+
+  /** 只清除筛选条件与关键词，保留当前月份 */
+  clearConditions () {
+    const applied = {
+      category_id: '',
+      account_id: '',
+      member_id: ''
+    }
+    this.setData({
+      keyword: '',
+      keywordInput: '',
+      applied: applied,
+      filter: Object.assign({}, this.data.filter, applied),
+      filterActive: false,
+      activeChips: [],
+      filterCount: 0
+    })
+    this.loadList(true)
+  },
+
+  onEmptyAction () {
+    if (this.data.emptyActionType === 'clear') {
+      this.clearConditions()
+    } else if (this.data.emptyActionType === 'record') {
+      this.openRecord()
+    }
+  },
+
+  removeActiveChip (e) {
+    const key = e.currentTarget.dataset.key
+    let applied = Object.assign({}, this.data.applied)
+    let keyword = this.data.keyword
+    const next = {}
+    if (key === 'keyword') {
+      keyword = ''
+      next.keywordInput = ''
+    } else if (key) {
+      applied[key] = ''
+      next['filter.' + key] = ''
+    } else {
+      return
+    }
+    const filterActive = this.computeFilterActive(applied, keyword)
+    const chips = this.buildActiveChips(applied, keyword)
+    this.setData(Object.assign(next, {
+      applied: applied,
+      keyword: keyword,
+      filterActive: filterActive,
+      activeChips: chips,
+      filterCount: chips.length
+    }))
+    this.loadList(true)
+  },
+
+  buildActiveChips (applied, keyword) {
+    const filters = applied || this.data.applied || {}
+    const kw = keyword == null ? this.data.keyword : keyword
+    const chips = []
+    function labelOf (list, id) {
+      const hit = (list || []).filter(function (item) { return item.id === id })[0]
+      return hit ? hit.name : '已选'
+    }
+    if (filters.category_id) {
+      chips.push({
+        key: 'category_id',
+        label: '分类：' + labelOf(this.data.categories, filters.category_id)
+      })
+    }
+    if (filters.account_id) {
+      chips.push({
+        key: 'account_id',
+        label: '账户：' + labelOf(this.data.accounts, filters.account_id)
+      })
+    }
+    if (filters.member_id) {
+      chips.push({
+        key: 'member_id',
+        label: '成员：' + labelOf(this.data.members, filters.member_id)
+      })
+    }
+    if (kw) {
+      chips.push({
+        key: 'keyword',
+        label: '关键词：' + kw
+      })
+    }
+    return chips
+  },
+
+  refreshChips () {
+    const chips = this.buildActiveChips(this.data.applied, this.data.keyword)
+    this.setData({
+      activeChips: chips,
+      filterCount: chips.length
+    })
   },
 
   computeFilterActive (applied, keyword) {
@@ -449,9 +624,16 @@ Page({
     this.setData({ sheetVisible: false })
   },
 
-  onSaved () {
+  onSaved (e) {
+    const tx = e && e.detail && e.detail.transaction
+    const savedMonth = tx && tx.date ? String(tx.date).slice(0, 7) : ''
     this.setData({ sheetVisible: false })
-    wx.showToast({ title: '已保存', icon: 'success' })
+    if (savedMonth && savedMonth !== this.data.month) {
+      wx.showToast({ title: '已记入 ' + monthLabel(savedMonth), icon: 'none' })
+    } else {
+      wx.showToast({ title: '已保存', icon: 'success' })
+    }
+    this._version = getApp().globalData.dataVersion
     this.loadSummary()
     this.loadList(true)
   }

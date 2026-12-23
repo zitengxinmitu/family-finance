@@ -1,0 +1,14 @@
+<view class="page announcement">
+  <view class="container">
+    <view class="card" wx:if="{{item}}">
+      <text class="announcement__title">{{item.title}}</text>
+      <text class="announcement__meta" wx:if="{{item.created_at}}">{{item.created_at}}</text>
+      <view class="announcement__body">
+        <text class="announcement__line" wx:for="{{paragraphs}}" wx:key="*this">{{item}}</text>
+      </view>
+    </view>
+
+    <empty-state wx:elif="{{!loading}}" text="公告不存在或已删除" mark="公" />
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+  </view>
+</view>

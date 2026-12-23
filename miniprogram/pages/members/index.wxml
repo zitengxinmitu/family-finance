@@ -4,10 +4,10 @@
     <view class="card members__head">
       <view class="stack">
         <view
-          class="stack__item"
+          class="stack__item {{item.tintClass}}"
           wx:for="{{members}}"
           wx:key="id"
-          style="background: {{item.color}}; z-index: {{members.length - index}}"
+          style="z-index: {{members.length - index}}"
         >{{item.initial}}</view>
       </view>
       <text class="members__count">{{members.length}} 位成员</text>
@@ -16,7 +16,7 @@
 
     <view class="card members__list">
       <view class="member-row" wx:for="{{members}}" wx:key="id">
-        <view class="avatar member-row__avatar" style="background: {{item.color}}">{{item.initial}}</view>
+        <view class="avatar member-row__avatar {{item.tintClass}}">{{item.initial}}</view>
         <view class="member-row__main">
           <text class="member-row__name">{{item.name}}</text>
           <text class="member-row__sub">{{item.desc}}</text>
@@ -24,6 +24,7 @@
         <text class="tag role-tag role-tag--{{item.role}}">{{item.role_label}}</text>
       </view>
 
+      <empty-state wx:if="{{!members.length && !loading}}" text="还没有家庭成员" hint="邀请成员加入后即可一起记账" mark="人" />
       <view class="loading" wx:if="{{loading}}">加载中…</view>
     </view>
 

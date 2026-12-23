@@ -1,7 +1,7 @@
-<view class="page flow {{dragging ? 'is-dragging' : ''}}">
+<view class="page page--fab flow {{dragging ? 'is-dragging' : ''}}">
   <!-- 月份 + 筛选 -->
   <view class="flow__bar">
-    <picker mode="date" fields="month" value="{{month}}" end="{{todayMonth}}" bindchange="onMonthChange">
+    <picker mode="date" fields="month" value="{{month}}" bindchange="onMonthChange">
       <view class="flow__month">
         <text class="flow__month-text">{{monthLabel}}</text>
         <text class="flow__caret">▾</text>
@@ -9,20 +9,26 @@
     </picker>
     <view class="flow__filter {{filterActive ? 'flow__filter--active' : ''}}" bindtap="openFilter">
       <text>筛选</text>
+      <text class="flow__filter-count" wx:if="{{filterCount}}">· {{filterCount}}</text>
       <view class="flow__dot" wx:if="{{filterActive}}"></view>
     </view>
   </view>
 
-  <!-- 月度合计 -->
+  <!-- 月度合计：收入｜支出｜结余 -->
   <view class="flow__summary">
     <view class="flow__sumcol">
-      <text class="flow__sumlabel">本月支出</text>
+      <text class="flow__sumlabel">收入</text>
+      <text class="flow__sumval num text-income">¥{{incomeText}}</text>
+    </view>
+    <view class="flow__vline"></view>
+    <view class="flow__sumcol">
+      <text class="flow__sumlabel">支出</text>
       <text class="flow__sumval num">¥{{expenseText}}</text>
     </view>
     <view class="flow__vline"></view>
     <view class="flow__sumcol">
-      <text class="flow__sumlabel">本月收入</text>
-      <text class="flow__sumval num text-income">¥{{incomeText}}</text>
+      <text class="flow__sumlabel">结余</text>
+      <text class="flow__sumval num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
     </view>
   </view>
 
@@ -41,12 +47,27 @@
     <text class="flow__search-clear" wx:if="{{keywordInput}}" bindtap="clearSearch">✕</text>
   </view>
 
+  <!-- 已选筛选条件 -->
+  <view class="flow__active" wx:if="{{activeChips.length}}">
+    <view
+      class="flow__chip"
+      wx:for="{{activeChips}}"
+      wx:key="key"
+      data-key="{{item.key}}"
+      bindtap="removeActiveChip"
+    >
+      <text class="flow__chip-label ellipsis">{{item.label}}</text>
+      <text class="flow__chip-x">✕</text>
+    </view>
+    <text class="flow__clear" bindtap="clearConditions">清除</text>
+  </view>
+
   <!-- 按日分组 -->
   <block wx:if="{{groups.length}}">
     <view class="group" wx:for="{{groups}}" wx:for-item="group" wx:for-index="gi" wx:key="date">
       <view class="group__head">
         <text class="group__date">{{group.title}}</text>
-        <text class="group__sum">{{group.summary}}</text>
+        <text class="group__sum">支出 ¥{{group.expenseText}} · 收入 ¥{{group.incomeText}}</text>
       </view>
 
       <view class="group__list">
@@ -65,7 +86,7 @@
             bindtouchend="onTouchEnd"
             bindtap="onRowTap"
           >
-            <view class="cat-icon" style="background: {{item.category_color}}">{{item.category_icon}}</view>
+            <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
             <view class="swipe__main">
               <view class="swipe__title">
                 <text class="swipe__name ellipsis">{{item.category_name}}</text>
@@ -86,12 +107,13 @@
     <view class="flow__end" wx:elif="{{!hasMore}}">— 共 {{total}} 笔 —</view>
   </block>
 
-  <view class="card" wx:elif="{{!loading}}">
+  <view class="card flow__empty" wx:elif="{{!loading}}">
     <empty-state
-      text="没有符合条件的流水"
-      hint="换个筛选条件，或先记一笔"
-      action-text="清除筛选"
-      bind:action="resetFilter"
+      text="{{emptyText}}"
+      hint="{{emptyHint}}"
+      mark="{{emptyMark}}"
+      action-text="{{emptyActionText}}"
+      bind:action="onEmptyAction"
     />
   </view>
 
@@ -117,7 +139,7 @@
 
     <scroll-view class="drawer__body" scroll-y>
       <text class="drawer__label">月份</text>
-      <picker mode="date" fields="month" value="{{filter.month}}" end="{{todayMonth}}" bindchange="onFilterMonth">
+      <picker mode="date" fields="month" value="{{filter.month}}" bindchange="onFilterMonth">
         <view class="drawer__picker">
           <text>{{filter.monthLabel}}</text>
           <text class="cell__arrow">›</text>
@@ -126,38 +148,38 @@
 
       <text class="drawer__label">分类</text>
       <view class="chips">
-        <view class="chip {{!filter.category_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterCategory">全部</view>
+        <view class="chip {{!filter.category_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterCategory">{{!filter.category_id ? '✓ ' : ''}}全部</view>
         <view
           class="chip {{filter.category_id === item.id ? 'chip--active' : ''}}"
           wx:for="{{categories}}"
           wx:key="id"
           data-id="{{item.id}}"
           bindtap="onFilterCategory"
-        >{{item.name}}</view>
+        >{{filter.category_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
       </view>
 
       <text class="drawer__label">账户</text>
       <view class="chips">
-        <view class="chip {{!filter.account_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterAccount">全部</view>
+        <view class="chip {{!filter.account_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterAccount">{{!filter.account_id ? '✓ ' : ''}}全部</view>
         <view
           class="chip {{filter.account_id === item.id ? 'chip--active' : ''}}"
           wx:for="{{accounts}}"
           wx:key="id"
           data-id="{{item.id}}"
           bindtap="onFilterAccount"
-        >{{item.name}}</view>
+        >{{filter.account_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
       </view>
 
       <text class="drawer__label">成员</text>
       <view class="chips">
-        <view class="chip {{!filter.member_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterMember">全部</view>
+        <view class="chip {{!filter.member_id ? 'chip--active' : ''}}" data-id="" bindtap="onFilterMember">{{!filter.member_id ? '✓ ' : ''}}全部</view>
         <view
           class="chip {{filter.member_id === item.id ? 'chip--active' : ''}}"
           wx:for="{{members}}"
           wx:key="id"
           data-id="{{item.id}}"
           bindtap="onFilterMember"
-        >{{item.name}}</view>
+        >{{filter.member_id === item.id ? '✓ ' : ''}}{{item.name}}</view>
       </view>
       <view class="drawer__spacer"></view>
     </scroll-view>
