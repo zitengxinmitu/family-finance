@@ -104,6 +104,13 @@ class VoteService
         ];
     }
 
+    public static function canCreate(Vote $vote, User $user): bool
+    {
+        $family = $vote->family;
+
+        return $family !== null && FamilyAccess::isAdminOrOwner((int) $user->id, $family);
+    }
+
     public static function create(Family $family, User $user, array $data): Vote
     {
         return Vote::create([
@@ -186,7 +193,7 @@ class VoteService
 
     public static function present(Vote $vote, User $user): array
     {
-        $vote->loadMissing(['creator', 'ballots']);
+        $vote->loadMissing(['creator', 'ballots', 'family']);
 
         $countA = 0;
         $countB = 0;
@@ -219,6 +226,7 @@ class VoteService
             'total' => $countA + $countB,
             'my_choice' => $myChoice,
             'status' => self::isClosed($vote) ? Vote::STATUS_CLOSED : Vote::STATUS_OPEN,
+            'can_create' => self::canCreate($vote, $user),
             'created_by' => [
                 'id' => (int) $vote->created_by,
                 'name' => $vote->creator?->name,

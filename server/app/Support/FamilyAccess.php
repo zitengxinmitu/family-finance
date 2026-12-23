@@ -70,6 +70,11 @@ class FamilyAccess
         return (int) $family->owner_id === $userId;
     }
 
+    public static function isAdminOrOwner(int $userId, Family $family): bool
+    {
+        return self::isAdmin($userId, $family) || self::isOwner($userId, $family);
+    }
+
     public static function canWrite(int $userId, Family|int|string|null $family): bool
     {
         return in_array(self::role($userId, $family), [

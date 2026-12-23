@@ -3,13 +3,46 @@
 namespace App\Modules\Vote\Http\Requests;
 
 use App\Http\Requests\ApiRequest;
+use App\Modules\Family\Models\Family;
+use App\Modules\Family\Models\FamilyMember;
+use App\Support\ApiResponse;
+use App\Support\BusinessException;
+use App\Support\FamilyAccess;
 use Illuminate\Validation\Validator;
 
 class CreateVoteRequest extends ApiRequest
 {
     public function authorize(): bool
     {
-        return $this->isFamilyMember();
+        $user = $this->user();
+        if ($user === null) {
+            return false;
+        }
+
+        $family = $this->resolveFamily();
+        if ($family === null) {
+            if ($this->filled('family_id')) {
+                return false;
+            }
+
+            $membership = FamilyMember::query()
+                ->where('user_id', $user->id)
+                ->orderBy('id')
+                ->first();
+
+            if ($membership === null) {
+                return false;
+            }
+
+            $family = Family::query()->find((int) $membership->family_id);
+        }
+
+        return $family !== null && FamilyAccess::isAdminOrOwner((int) $user->id, $family);
+    }
+
+    protected function failedAuthorization(): void
+    {
+        throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '仅家庭管理员可发起投票', 403);
     }
 
     protected function prepareForValidation(): void

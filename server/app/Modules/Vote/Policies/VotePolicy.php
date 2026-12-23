@@ -21,7 +21,7 @@ class VotePolicy
 
     public function create(User $user, Family $family): bool
     {
-        return FamilyAccess::isMember($user->id, $family);
+        return FamilyAccess::isAdminOrOwner($user->id, $family);
     }
 
     public function ballot(User $user, Vote $vote): bool

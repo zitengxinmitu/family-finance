@@ -80,6 +80,16 @@ class AppServiceProvider extends ServiceProvider
             $routeFamily = request()->route('family');
             $currentFamily = $routeFamily instanceof Family ? $routeFamily : null;
 
+            if ($currentFamily === null && $user !== null) {
+                $preferred = (int) request()->session()->get('portal_family_id', 0);
+                if ($preferred > 0 && FamilyAccess::isMember((int) $user->id, $preferred)) {
+                    $candidate = Family::query()->find($preferred);
+                    if ($candidate !== null && $candidate->disabled_at === null) {
+                        $currentFamily = $candidate;
+                    }
+                }
+            }
+
             $role = ($user !== null && $currentFamily !== null)
                 ? FamilyAccess::role((int) $user->id, $currentFamily)
                 : null;

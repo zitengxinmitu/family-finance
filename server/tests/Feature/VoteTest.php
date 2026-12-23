@@ -71,6 +71,7 @@ class VoteTest extends TestCase
             ->assertJsonPath('data.vote.created_by.name', '张三')
             ->assertJsonPath('data.vote.ends_at', '2026-12-26 20:00:00')
             ->assertJsonPath('data.vote.created_at', '2026-12-23 20:00:00')
+            ->assertJsonPath('data.vote.can_create', true)
             ->assertJsonPath('data.vote.can_close', true)
             ->assertJsonPath('data.vote.voters.a', [])
             ->assertJsonPath('data.vote.voters.b', []);
@@ -84,10 +85,12 @@ class VoteTest extends TestCase
         ]);
     }
 
-    public function test_create_vote_allows_member_role_and_null_ends_at(): void
+    public function test_create_vote_allows_admin_role_and_null_ends_at(): void
     {
-        [, $member, , $family] = $this->seedFamily();
-        Sanctum::actingAs($member);
+        [, , , $family] = $this->seedFamily();
+        $familyAdmin = $this->makeUser('管理员');
+        $this->addMember($family, $familyAdmin, 'admin');
+        Sanctum::actingAs($familyAdmin);
 
         $this->postJson('/api/v1/votes', [
             'question' => '买什么',
@@ -98,12 +101,41 @@ class VoteTest extends TestCase
             ->assertStatus(201)
             ->assertJsonPath('data.vote.description', '说明')
             ->assertJsonPath('data.vote.ends_at', null)
-            ->assertJsonPath('data.vote.status', 'open');
+            ->assertJsonPath('data.vote.status', 'open')
+            ->assertJsonPath('data.vote.can_create', true);
 
         $this->assertDatabaseHas('votes', [
             'family_id' => $family->id,
             'question' => '买什么',
+            'created_by' => $familyAdmin->id,
         ]);
+    }
+
+    public function test_member_cannot_create_vote(): void
+    {
+        [, $member, , $family] = $this->seedFamily();
+        Sanctum::actingAs($member);
+
+        $this->postJson('/api/v1/votes', [
+            'question' => '买什么',
+            'option_a' => 'A',
+            'option_b' => 'B',
+        ])
+            ->assertStatus(403)
+            ->assertJsonPath('code', 30001)
+            ->assertJsonPath('message', '仅家庭管理员可发起投票');
+
+        $this->postJson('/api/v1/votes', [
+            'family_id' => $family->id,
+            'question' => '买什么',
+            'option_a' => 'A',
+            'option_b' => 'B',
+        ])
+            ->assertStatus(403)
+            ->assertJsonPath('code', 30001)
+            ->assertJsonPath('message', '仅家庭管理员可发起投票');
+
+        $this->assertDatabaseCount('votes', 0);
     }
 
     public function test_create_vote_rejects_same_options_and_invalid_ends_at(): void
@@ -140,7 +172,7 @@ class VoteTest extends TestCase
 
     public function test_list_filters_status_and_paginates(): void
     {
-        [$admin, , , $family] = $this->seedFamily();
+        [$admin, $member, , $family] = $this->seedFamily();
 
         $open1 = $this->createVote($family, $admin, ['question' => '开放1', 'created_at' => now()->subMinutes(3)]);
         $open2 = $this->createVote($family, $admin, ['question' => '开放2', 'created_at' => now()->subMinutes(2)]);
@@ -164,7 +196,8 @@ class VoteTest extends TestCase
             ->assertJsonPath('data.pagination.page_size', 1)
             ->assertJsonPath('data.pagination.total', 2)
             ->assertJsonCount(1, 'data.list')
-            ->assertJsonPath('data.list.0.id', $open2->id);
+            ->assertJsonPath('data.list.0.id', $open2->id)
+            ->assertJsonPath('data.list.0.can_create', true);
 
         $page2 = $this->getJson('/api/v1/votes?status=open&page=2&page_size=1')
             ->assertOk()
@@ -173,6 +206,11 @@ class VoteTest extends TestCase
             ->assertJsonPath('data.list.0.id', $open1->id);
 
         $this->assertSame('open', $page2->json('data.list.0.status'));
+
+        Sanctum::actingAs($member);
+        $this->getJson('/api/v1/votes?status=open')
+            ->assertOk()
+            ->assertJsonPath('data.list.0.can_create', false);
 
         $closedList = $this->getJson('/api/v1/votes?status=closed&page=1&page_size=20')
             ->assertOk()
@@ -269,6 +307,7 @@ class VoteTest extends TestCase
             ->assertJsonPath('data.vote.option_a.count', 1)
             ->assertJsonPath('data.vote.option_b.count', 1)
             ->assertJsonPath('data.vote.my_choice', 'b')
+            ->assertJsonPath('data.vote.can_create', false)
             ->assertJsonPath('data.vote.can_close', false)
             ->assertJsonPath('data.vote.voters.a.0.member_id', $admin->id)
             ->assertJsonPath('data.vote.voters.a.0.name', '张三')
@@ -278,6 +317,7 @@ class VoteTest extends TestCase
         // 管理员也是非发起人，但可结束
         Sanctum::actingAs($admin);
         $this->getJson("/api/v1/votes/{$vote->id}")
+            ->assertJsonPath('data.vote.can_create', true)
             ->assertJsonPath('data.vote.can_close', true);
     }
 
