@@ -79,6 +79,8 @@ tags:
     description: 统计报表
   - name: Announcement
     description: 系统公告（后台发布、小程序与门户查看）
+  - name: Vote
+    description: 家庭投票（A/B 二选一）
 security:
   - bearerAuth: []
 paths:
@@ -1903,6 +1905,266 @@ paths:
           $ref: '#/components/responses/NotFound'
         '422':
           $ref: '#/components/responses/ValidationError'
+  /votes:
+    get:
+      tags: [Vote]
+      operationId: listVotes
+      summary: 获取家庭投票列表
+      description: |
+        按创建时间倒序返回当前家庭的投票列表，支持 `status=open|closed` 筛选与分页。
+        `ends_at` 已过期但尚未手动结束的投票按 `closed` 返回。`my_choice` 按当前请求用户计算。
+        `family_id` 缺省时使用当前用户所属的第一个家庭；传入时必须是该家庭成员。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: 投票状态筛选：`open` 进行中 / `closed` 已结束（含已过期）
+          schema:
+            type: string
+            enum: [open, closed]
+          example: open
+        - name: page
+          in: query
+          required: false
+          description: 页码，从 1 开始
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+          example: 1
+        - name: page_size
+          in: query
+          required: false
+          description: 每页条数，默认 20，上限 100
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          example: 20
+        - name: family_id
+          in: query
+          required: false
+          description: 家庭 ID（可选，缺省为当前用户所属家庭）
+          schema:
+            type: integer
+            minimum: 1
+          example: 21
+      responses:
+        '200':
+          description: 投票列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoteListResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  list:
+                    - id: 1
+                      question: 周末家庭聚餐去哪
+                      description: ''
+                      option_a:
+                        label: 火锅
+                        count: 2
+                      option_b:
+                        label: 烧烤
+                        count: 1
+                      total: 3
+                      my_choice: a
+                      status: open
+                      created_by:
+                        id: 1
+                        name: 张三
+                      ends_at: '2026-12-26 20:00:00'
+                      created_at: '2026-12-23 20:00:00'
+                  pagination:
+                    page: 1
+                    page_size: 20
+                    total: 1
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Vote]
+      operationId: createVote
+      summary: 发起投票
+      description: |
+        在当前家庭发起一个 A/B 二选一投票，任意角色成员均可发起。问题和选项会去除首尾空格，
+        A/B 两个选项不能相同。`ends_at` 可选，传入时必须晚于当前时间。
+
+        **权限**：该家庭任意成员。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoteCreateRequest'
+            example:
+              question: 周末家庭聚餐去哪
+              description: 一起决定一下
+              option_a: 火锅
+              option_b: 烧烤
+              ends_at: '2026-12-26 20:00:00'
+      responses:
+        '201':
+          description: 创建成功
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoteResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /votes/{id}:
+    get:
+      tags: [Vote]
+      operationId: getVote
+      summary: 获取投票详情
+      description: |
+        返回投票详情，包含两个选项及票数、当前用户选择、状态、发起人、`voters`（各选项投票成员）
+        与 `can_close`（当前用户是否可提前结束）。
+
+        **权限**：该家庭任意成员；非家庭成员返回 `10003`。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 投票 ID
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        '200':
+          description: 投票详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoteResponse'
+              example:
+                code: 0
+                message: ok
+                data:
+                  vote:
+                    id: 1
+                    question: 周末家庭聚餐去哪
+                    description: ''
+                    option_a:
+                      label: 火锅
+                      count: 2
+                    option_b:
+                      label: 烧烤
+                      count: 1
+                    total: 3
+                    my_choice: a
+                    status: open
+                    created_by:
+                      id: 1
+                      name: 张三
+                    ends_at: '2026-12-26 20:00:00'
+                    created_at: '2026-12-23 20:00:00'
+                    voters:
+                      a:
+                        - member_id: 1
+                          name: 张三
+                      b:
+                        - member_id: 2
+                          name: 李四
+                    can_close: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /votes/{id}/ballot:
+    post:
+      tags: [Vote]
+      operationId: castVoteBallot
+      summary: 投票 / 改票
+      description: |
+        每个成员一票，重复投票或改票会覆盖原选择，票数不会重复累计。
+        投票已手动结束或已超过 `ends_at` 时返回 `40001`。
+
+        **权限**：该家庭任意成员。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 投票 ID
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VoteBallotRequest'
+            example:
+              choice: a
+      responses:
+        '200':
+          description: 投票后的投票详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoteResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+  /votes/{id}/close:
+    post:
+      tags: [Vote]
+      operationId: closeVote
+      summary: 提前结束投票
+      description: |
+        由投票发起人或家庭管理员提前结束投票，结束后投票只读。
+        已结束或已过期的投票再次结束返回 `40001`。
+
+        **权限**：投票发起人或家庭管理员；其他成员返回 `10003`。
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 投票 ID
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        '200':
+          description: 结束后的投票详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VoteResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   securitySchemes:
     bearerAuth:
@@ -3695,3 +3957,219 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Announcement'
+    # ------------------------------------------------------------------
+    # 家庭投票
+    # ------------------------------------------------------------------
+    VoteOption:
+      type: object
+      description: 投票选项及当前票数
+      required: [label, count]
+      properties:
+        label:
+          type: string
+          maxLength: 50
+          example: 火锅
+        count:
+          type: integer
+          minimum: 0
+          example: 2
+    VoteCreator:
+      type: object
+      description: 投票发起人
+      required: [id, name]
+      properties:
+        id:
+          type: integer
+          example: 1
+        name:
+          type: string
+          example: 张三
+    Vote:
+      type: object
+      description: 单条投票
+      required: [id, question, description, option_a, option_b, total, my_choice, status, created_by, ends_at, created_at]
+      properties:
+        id:
+          type: integer
+          example: 1
+        question:
+          type: string
+          maxLength: 100
+          example: 周末家庭聚餐去哪
+        description:
+          type: string
+          maxLength: 500
+          description: 投票说明，未填写时为空字符串
+          example: ''
+        option_a:
+          $ref: '#/components/schemas/VoteOption'
+        option_b:
+          $ref: '#/components/schemas/VoteOption'
+        total:
+          type: integer
+          minimum: 0
+          description: 当前总票数
+          example: 3
+        my_choice:
+          type: string
+          nullable: true
+          enum: [a, b, null]
+          description: 当前用户的选择；未投票为 null
+          example: a
+        status:
+          type: string
+          enum: [open, closed]
+          description: 投票状态；`ends_at` 已过时返回 closed
+          example: open
+        created_by:
+          $ref: '#/components/schemas/VoteCreator'
+        ends_at:
+          type: string
+          nullable: true
+          description: 截止时间（`YYYY-MM-DD HH:mm:ss`，东八区），未设置时为 null
+          example: '2026-12-26 20:00:00'
+        created_at:
+          type: string
+          description: 创建时间（`YYYY-MM-DD HH:mm:ss`，东八区）
+          example: '2026-12-23 20:00:00'
+    VoteVoter:
+      type: object
+      description: 投票成员
+      required: [member_id, name]
+      properties:
+        member_id:
+          type: integer
+          description: 成员用户 ID
+          example: 1
+        name:
+          type: string
+          example: 张三
+    VoteVoters:
+      type: object
+      description: 按选项分组的投票成员
+      required: [a, b]
+      properties:
+        a:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoteVoter'
+        b:
+          type: array
+          items:
+            $ref: '#/components/schemas/VoteVoter'
+    VoteDetail:
+      allOf:
+        - $ref: '#/components/schemas/Vote'
+        - type: object
+          required: [voters, can_close]
+          properties:
+            voters:
+              $ref: '#/components/schemas/VoteVoters'
+            can_close:
+              type: boolean
+              description: 当前用户是否可提前结束该投票
+              example: true
+    VotePagination:
+      type: object
+      description: 投票列表分页信息
+      required: [page, page_size, total]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+          example: 1
+        page_size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          example: 20
+        total:
+          type: integer
+          minimum: 0
+          example: 1
+    VoteListResponse:
+      type: object
+      description: 投票列表响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [list, pagination]
+          properties:
+            list:
+              type: array
+              items:
+                $ref: '#/components/schemas/Vote'
+            pagination:
+              $ref: '#/components/schemas/VotePagination'
+    VoteResponse:
+      type: object
+      description: 单条投票响应
+      required: [code, message, data]
+      properties:
+        code:
+          type: integer
+          const: 0
+          example: 0
+        message:
+          type: string
+          example: ok
+        data:
+          type: object
+          required: [vote]
+          properties:
+            vote:
+              $ref: '#/components/schemas/VoteDetail'
+    VoteCreateRequest:
+      type: object
+      required: [question, option_a, option_b]
+      properties:
+        family_id:
+          type: integer
+          description: 家庭 ID（可选，缺省为当前用户所属家庭）
+          example: 21
+        question:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: 投票问题（去除首尾空格）
+          example: 周末家庭聚餐去哪
+        description:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: 投票说明（可选）
+          example: 一起决定一下
+        option_a:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 选项 A（去除首尾空格，不能与选项 B 相同）
+          example: 火锅
+        option_b:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 选项 B（去除首尾空格，不能与选项 A 相同）
+          example: 烧烤
+        ends_at:
+          type: string
+          nullable: true
+          description: 截止时间（可选，必须晚于当前时间）
+          example: '2026-12-26 20:00:00'
+    VoteBallotRequest:
+      type: object
+      required: [choice]
+      properties:
+        choice:
+          type: string
+          enum: [a, b]
+          description: 投票选项；重复提交会覆盖原选择
+          example: a
