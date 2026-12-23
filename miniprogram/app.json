@@ -10,7 +10,10 @@
     "pages/accounts/index",
     "pages/categories/index",
     "pages/budgets/index",
-    "pages/announcement/detail"
+    "pages/announcement/detail",
+    "pages/votes/index",
+    "pages/votes/create",
+    "pages/votes/detail"
   ],
   "window": {
     "backgroundTextStyle": "dark",

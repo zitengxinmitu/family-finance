@@ -1,0 +1,94 @@
+<view class="page vote-create">
+  <view class="container">
+    <view class="card">
+      <view class="field">
+        <view class="field__head">
+          <text class="field__label">投票问题<text class="field__required">*</text></text>
+          <text class="field__count">{{questionCount}}/{{questionMax}}</text>
+        </view>
+        <input
+          class="field__input"
+          value="{{question}}"
+          maxlength="{{questionMax}}"
+          placeholder="例如：周末家庭聚餐吃什么？"
+          placeholder-class="field__ph"
+          bindinput="onQuestionInput"
+        />
+      </view>
+
+      <view class="field">
+        <view class="field__head">
+          <text class="field__label">说明<text class="field__optional">（选填）</text></text>
+          <text class="field__count">{{descriptionCount}}/{{descMax}}</text>
+        </view>
+        <textarea
+          class="field__textarea"
+          value="{{description}}"
+          maxlength="{{descMax}}"
+          placeholder="补充一下背景或时间安排"
+          placeholder-class="field__ph"
+          auto-height
+          bindinput="onDescriptionInput"
+        />
+      </view>
+
+      <view class="field">
+        <view class="field__head">
+          <text class="field__label">选项 A<text class="field__required">*</text></text>
+          <text class="field__count">{{optionACount}}/{{optionMax}}</text>
+        </view>
+        <view class="option-input">
+          <text class="option-input__badge" style="background: {{colorA}}">A</text>
+          <input
+            class="option-input__field"
+            value="{{optionA}}"
+            maxlength="{{optionMax}}"
+            placeholder="输入选项 A"
+            placeholder-class="field__ph"
+            bindinput="onOptionAInput"
+          />
+        </view>
+      </view>
+
+      <view class="field field--last">
+        <view class="field__head">
+          <text class="field__label">选项 B<text class="field__required">*</text></text>
+          <text class="field__count">{{optionBCount}}/{{optionMax}}</text>
+        </view>
+        <view class="option-input">
+          <text class="option-input__badge" style="background: {{colorB}}">B</text>
+          <input
+            class="option-input__field"
+            value="{{optionB}}"
+            maxlength="{{optionMax}}"
+            placeholder="输入选项 B（不能与 A 相同）"
+            placeholder-class="field__ph"
+            bindinput="onOptionBInput"
+          />
+        </view>
+      </view>
+    </view>
+
+    <view class="section">
+      <text class="section-title">截止时间</text>
+      <text class="section-more">默认 3 天</text>
+    </view>
+    <view class="card deadline-card">
+      <view class="deadline-list">
+        <view
+          class="deadline-item {{deadline === item.key ? 'deadline-item--active' : ''}}"
+          wx:for="{{deadlines}}"
+          wx:key="key"
+          data-key="{{item.key}}"
+          bindtap="onDeadlineTap"
+        >{{item.label}}</view>
+      </view>
+      <text class="deadline-card__hint">{{deadlineHint}}</text>
+    </view>
+
+    <view class="btn btn--primary vote-create__submit {{submitting ? 'vote-create__submit--disabled' : ''}}" bindtap="submit">
+      {{submitting ? '提交中…' : '发起投票'}}
+    </view>
+    <view class="vote-create__tip">同一成员只能选择 A 或 B，改票会覆盖之前的记录。</view>
+  </view>
+</view>

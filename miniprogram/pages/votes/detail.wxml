@@ -1,0 +1,103 @@
+<view class="page vote-detail">
+  <view class="container">
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+
+    <block wx:elif="{{vote}}">
+      <view class="card vote-detail__head">
+        <view class="row-between">
+          <text class="tag {{vote.open ? '' : 'tag--gray'}}">{{vote.statusText}}</text>
+          <text class="muted">{{vote.deadlineText}}</text>
+        </view>
+        <text class="vote-detail__question">{{vote.question}}</text>
+        <text class="vote-detail__desc" wx:if="{{vote.description}}">{{vote.description}}</text>
+
+        <view class="vote-detail__meta">
+          <view class="vote-detail__meta-row">
+            <text class="muted">发起人</text>
+            <text class="vote-detail__meta-val">{{vote.creatorName}}</text>
+          </view>
+          <view class="vote-detail__meta-row">
+            <text class="muted">发起时间</text>
+            <text class="vote-detail__meta-val">{{vote.createdText}}</text>
+          </view>
+          <view class="vote-detail__meta-row">
+            <text class="muted">截止时间</text>
+            <text class="vote-detail__meta-val">{{vote.endsAt || '不设截止'}}</text>
+          </view>
+          <view class="vote-detail__meta-row">
+            <text class="muted">参与人数</text>
+            <text class="vote-detail__meta-val">{{vote.total}} 人</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="vote-detail__options {{vote.open ? '' : 'vote-detail__options--closed'}}">
+        <view
+          class="card vote-option {{vote.optionA.active ? 'vote-option--active' : ''}} {{vote.open ? '' : 'vote-option--readonly'}}"
+          style="border-color: {{vote.optionA.borderColor}}"
+          data-choice="a"
+          bindtap="tapOption"
+        >
+          <view class="vote-option__head">
+            <text class="vote-option__badge" style="background: {{vote.optionA.color}}">A</text>
+            <text class="vote-option__label">{{vote.optionA.label}}</text>
+            <text class="tag vote-option__mine" wx:if="{{vote.optionA.active}}">我的选择</text>
+          </view>
+          <view class="vote-option__numbers">
+            <text class="vote-option__count num">{{vote.optionA.count}} 票</text>
+            <text class="vote-option__percent num" style="color: {{vote.optionA.color}}">{{vote.optionA.percentText}}</text>
+          </view>
+          <view class="vote-option__track">
+            <view class="vote-option__fill" style="width: {{vote.optionA.barWidth}}%; background: {{vote.optionA.color}}"></view>
+          </view>
+          <view class="vote-option__voters">
+            <text class="vote-option__voters-title">投 A 的成员（{{vote.votersA.length}}）</text>
+            <view class="vote-option__names" wx:if="{{vote.votersA.length}}">
+              <text class="vote-option__name" wx:for="{{vote.votersA}}" wx:key="member_id">{{item.name}}</text>
+            </view>
+            <text class="vote-option__empty" wx:else>暂无成员投票</text>
+          </view>
+        </view>
+
+        <view
+          class="card vote-option {{vote.optionB.active ? 'vote-option--active' : ''}} {{vote.open ? '' : 'vote-option--readonly'}}"
+          style="border-color: {{vote.optionB.borderColor}}"
+          data-choice="b"
+          bindtap="tapOption"
+        >
+          <view class="vote-option__head">
+            <text class="vote-option__badge" style="background: {{vote.optionB.color}}">B</text>
+            <text class="vote-option__label">{{vote.optionB.label}}</text>
+            <text class="tag vote-option__mine" wx:if="{{vote.optionB.active}}">我的选择</text>
+          </view>
+          <view class="vote-option__numbers">
+            <text class="vote-option__count num">{{vote.optionB.count}} 票</text>
+            <text class="vote-option__percent num" style="color: {{vote.optionB.color}}">{{vote.optionB.percentText}}</text>
+          </view>
+          <view class="vote-option__track">
+            <view class="vote-option__fill" style="width: {{vote.optionB.barWidth}}%; background: {{vote.optionB.color}}"></view>
+          </view>
+          <view class="vote-option__voters">
+            <text class="vote-option__voters-title">投 B 的成员（{{vote.votersB.length}}）</text>
+            <view class="vote-option__names" wx:if="{{vote.votersB.length}}">
+              <text class="vote-option__name" wx:for="{{vote.votersB}}" wx:key="member_id">{{item.name}}</text>
+            </view>
+            <text class="vote-option__empty" wx:else>暂无成员投票</text>
+          </view>
+        </view>
+      </view>
+
+      <view class="vote-detail__foot">
+        <view class="btn btn--ghost vote-detail__close {{closing ? 'vote-detail__close--disabled' : ''}}" wx:if="{{vote.canClose}}" bindtap="closeVote">
+          {{closing ? '结束中…' : '结束投票'}}
+        </view>
+        <text class="vote-detail__tip" wx:elif="{{!vote.open}}">投票已结束，结果仅供查看</text>
+        <text class="vote-detail__tip" wx:else>只能选择一项，点另一侧可改票</text>
+      </view>
+    </block>
+
+    <view class="card vote-detail__error" wx:elif="{{!loading}}">
+      <empty-state text="{{errorText || '投票不存在'}}" hint="可能已被删除，或链接有误" mark="投" />
+    </view>
+  </view>
+</view>

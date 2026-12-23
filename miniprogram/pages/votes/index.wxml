@@ -1,0 +1,77 @@
+<view class="page votes">
+  <view class="container">
+    <view class="votes__bar">
+      <view class="votes__tabs">
+        <view
+          class="votes__tab {{tab === item.key ? 'votes__tab--active' : ''}}"
+          wx:for="{{tabs}}"
+          wx:key="key"
+          data-key="{{item.key}}"
+          bindtap="onTabTap"
+        >{{item.label}}</view>
+      </view>
+      <view class="votes__create" bindtap="goCreate">＋ 发起</view>
+    </view>
+
+    <view class="loading" wx:if="{{loading}}">加载中…</view>
+
+    <block wx:elif="{{list.length}}">
+      <view
+        class="card vote-card"
+        wx:for="{{list}}"
+        wx:key="id"
+        data-id="{{item.id}}"
+        bindtap="onCardTap"
+      >
+        <view class="vote-card__head">
+          <text class="vote-card__question">{{item.question}}</text>
+          <text class="tag {{item.open ? '' : 'tag--gray'}} vote-card__status">{{item.statusText}}</text>
+        </view>
+
+        <view class="vote-card__side">
+          <view class="vote-card__side-head">
+            <text class="vote-card__badge" style="background: {{item.optionA.color}}">A</text>
+            <text class="vote-card__label ellipsis">{{item.optionA.label}}</text>
+            <text class="vote-card__value num">{{item.optionA.count}} 票 · {{item.optionA.percentText}}</text>
+          </view>
+          <view class="vote-card__track">
+            <view class="vote-card__fill" style="width: {{item.optionA.barWidth}}%; background: {{item.optionA.color}}"></view>
+          </view>
+        </view>
+
+        <view class="vote-card__side">
+          <view class="vote-card__side-head">
+            <text class="vote-card__badge" style="background: {{item.optionB.color}}">B</text>
+            <text class="vote-card__label ellipsis">{{item.optionB.label}}</text>
+            <text class="vote-card__value num">{{item.optionB.count}} 票 · {{item.optionB.percentText}}</text>
+          </view>
+          <view class="vote-card__track">
+            <view class="vote-card__fill" style="width: {{item.optionB.barWidth}}%; background: {{item.optionB.color}}"></view>
+          </view>
+        </view>
+
+        <view class="vote-card__foot">
+          <view class="vote-card__foot-main">
+            <text class="muted">{{item.total}} 人参与</text>
+            <text class="vote-card__dot">·</text>
+            <text class="vote-card__mine ellipsis {{item.myChoice ? 'vote-card__mine--on' : 'muted'}}">{{item.myChoiceText}}</text>
+          </view>
+          <text class="vote-card__deadline {{item.open ? '' : 'muted'}}">{{item.deadlineText}}</text>
+        </view>
+      </view>
+
+      <view class="loading" wx:if="{{loadingMore}}">加载更多…</view>
+      <view class="votes__end" wx:elif="{{!hasMore}}">— 共 {{total}} 个投票 —</view>
+    </block>
+
+    <view class="card votes__empty" wx:else>
+      <empty-state
+        text="{{emptyText}}"
+        hint="{{emptyHint}}"
+        mark="投"
+        action-text="{{emptyActionText}}"
+        bind:action="onEmptyAction"
+      />
+    </view>
+  </view>
+</view>

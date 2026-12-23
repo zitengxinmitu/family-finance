@@ -197,6 +197,126 @@ function defaultAnnouncements (familyId) {
   ]
 }
 
+function stamp (d) {
+  function p (n) { return n < 10 ? '0' + n : '' + n }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+    p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+}
+
+function offsetHours (now, hours) {
+  return new Date(now.getTime() + hours * 3600 * 1000)
+}
+
+/**
+ * 演示投票数据：覆盖 0 票、平票、100%、50% 对 50%、已结束、过期自动结束等场景
+ * 仅给默认家庭「温馨小家」生成，其他家庭返回空列表
+ */
+function defaultVotes (familyId, members) {
+  if ((familyId || 'fam_home') !== 'fam_home') return []
+  const list = members && members.length ? members : MEMBERS
+  const hasSeedMembers = list.some(function (m) { return m.id === 'm_dad' })
+  if (!hasSeedMembers) return []
+
+  const now = new Date()
+  function byId (id) {
+    const hit = list.filter(function (m) { return m.id === id })[0]
+    return { id: id, name: hit ? hit.name : id }
+  }
+  return [
+    {
+      id: 'v_1',
+      family_id: 'fam_home',
+      question: '周末家庭聚餐吃什么？',
+      description: '本周六晚上，想听听大家的意见。',
+      option_a: '火锅',
+      option_b: '日料',
+      ballots: { m_dad: 'a', m_mom: 'a', m_girl: 'b' },
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, 72)),
+      created_at: stamp(offsetHours(now, -24)),
+      status: 'open'
+    },
+    {
+      id: 'v_2',
+      family_id: 'fam_home',
+      question: '春节旅行更想去哪里？',
+      description: '',
+      option_a: '云南',
+      option_b: '海南',
+      ballots: { m_mom: 'a', m_girl: 'b', m_boy: 'b' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, 168)),
+      created_at: stamp(offsetHours(now, -48)),
+      status: 'open'
+    },
+    {
+      id: 'v_3',
+      family_id: 'fam_home',
+      question: '客厅要不要换投影仪？',
+      description: '预算 4000 元左右。',
+      option_a: '换投影仪',
+      option_b: '先不换',
+      ballots: { m_girl: 'a', m_boy: 'b' },
+      created_by: byId('m_dad'),
+      ends_at: null,
+      created_at: stamp(offsetHours(now, -72)),
+      status: 'open'
+    },
+    {
+      id: 'v_4',
+      family_id: 'fam_home',
+      question: '下个月家庭预算怎么分配？',
+      description: '',
+      option_a: '多留餐饮',
+      option_b: '多留教育',
+      ballots: {},
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, 120)),
+      created_at: stamp(offsetHours(now, -4)),
+      status: 'open'
+    },
+    {
+      id: 'v_5',
+      family_id: 'fam_home',
+      question: '要不要买扫地机器人？',
+      description: '家里的旧吸尘器已经用了五年。',
+      option_a: '买',
+      option_b: '不买',
+      ballots: { m_dad: 'a', m_mom: 'a', m_girl: 'a', m_boy: 'b' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, 48)),
+      created_at: stamp(offsetHours(now, -240)),
+      status: 'closed'
+    },
+    {
+      id: 'v_6',
+      family_id: 'fam_home',
+      question: '晚饭后要不要一起散步？',
+      description: '',
+      option_a: '一起散步',
+      option_b: '各自休息',
+      ballots: { m_dad: 'a', m_mom: 'a', m_girl: 'a', m_boy: 'a' },
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, -24)),
+      created_at: stamp(offsetHours(now, -192)),
+      status: 'open'
+    },
+    {
+      id: 'v_7',
+      family_id: 'fam_home',
+      question: '阳台要不要种花？',
+      description: '',
+      option_a: '种花',
+      option_b: '种菜',
+      ballots: { m_dad: 'a', m_mom: 'b', m_girl: 'a', m_boy: 'b' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, -120)),
+      created_at: stamp(offsetHours(now, -360)),
+      status: 'closed'
+    }
+  ]
+}
+
 function buildDb () {
   const now = new Date()
   const current = monthKey(now)
@@ -242,6 +362,7 @@ function buildDb () {
       }
     }),
     transactions: transactions,
+    votes: defaultVotes('fam_home', MEMBERS),
     announcements: defaultAnnouncements('fam_home'),
     budgets: {
       ['fam_home:' + current]: {
@@ -304,4 +425,4 @@ function buildDb () {
   }
 }
 
-module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }
+module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements, defaultVotes }
