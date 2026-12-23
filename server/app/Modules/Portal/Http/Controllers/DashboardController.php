@@ -8,6 +8,7 @@ use App\Modules\Family\Models\Family;
 use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Services\LedgerService;
+use App\Modules\Notification\Services\AnnouncementService;
 use App\Modules\Report\Services\ReportService;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
@@ -23,8 +24,30 @@ class DashboardController extends Controller
     {
         $user = Auth::guard('web')->user();
         $families = FamilyService::familiesOf($user);
+        $hadFamilies = $families !== [];
+
+        if ($families !== []) {
+            $familyIds = collect($families)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $disabledIds = Family::query()
+                ->whereIn('id', $familyIds)
+                ->whereNotNull('disabled_at')
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            if ($disabledIds !== []) {
+                $families = array_values(array_filter(
+                    $families,
+                    fn (array $family): bool => ! in_array((int) $family['id'], $disabledIds, true),
+                ));
+            }
+        }
 
         if ($families === []) {
+            if ($hadFamilies) {
+                $request->session()->now('error', '当前家庭已被停用，暂无法访问');
+            }
+
             return view('portal.dashboard', [
                 'family' => null,
                 'role' => null,
@@ -33,6 +56,7 @@ class DashboardController extends Controller
                 'budgets' => [],
                 'accounts' => [],
                 'recent' => [],
+                'announcements' => AnnouncementService::globalPublished(3),
             ]);
         }
 
@@ -70,6 +94,7 @@ class DashboardController extends Controller
             'recent' => $recentModels
                 ->map(fn (Transaction $transaction) => LedgerService::presentTransaction($transaction))
                 ->all(),
+            'announcements' => AnnouncementService::forFamily((int) $family->id, 3),
         ]);
     }
 }

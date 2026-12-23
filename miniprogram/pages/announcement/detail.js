@@ -1,10 +1,13 @@
 const { request, toastError } = require('../../utils/request')
+const { htmlToNodes, htmlToText } = require('../../utils/html')
 
 Page({
   data: {
     id: '',
     item: null,
-    paragraphs: [],
+    titleText: '',
+    nodes: [],
+    hasContent: false,
     loading: true
   },
 
@@ -22,9 +25,24 @@ Page({
     request('/announcements/' + id)
       .then((res) => {
         const item = (res && res.announcement) || res || {}
+        const rawContent = item && item.content
+        const content = Array.isArray(rawContent)
+          ? rawContent.join('')
+          : (rawContent == null ? '' : String(rawContent))
+        let nodes = []
+        let hasContent = false
+        try {
+          nodes = htmlToNodes(content)
+          hasContent = htmlToText(content, false).length > 0
+        } catch (e) {
+          nodes = []
+          hasContent = false
+        }
         this.setData({
           item: item,
-          paragraphs: String(item.content || '').split('\n').filter(function (line) { return line.trim() }),
+          titleText: htmlToText(item.title, true) || '公告',
+          nodes: nodes,
+          hasContent: hasContent,
           loading: false
         })
         if (item && item.id && !item.read) {

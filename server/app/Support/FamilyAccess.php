@@ -46,6 +46,12 @@ class FamilyAccess
             throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '您不是该家庭成员，无权访问', 403);
         }
 
+        $familyId = (int) $member->family_id;
+
+        if (Family::query()->whereKey($familyId)->whereNotNull('disabled_at')->exists()) {
+            throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '该家庭已被停用，暂无法访问', 403);
+        }
+
         return $member;
     }
 

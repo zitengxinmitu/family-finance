@@ -1,17 +1,19 @@
 <?php
 
-use App\Modules\Admin\Http\Controllers\AuditLogController as AdminAuditLogController;
-use App\Modules\Admin\Http\Controllers\AuthController as AdminAuthController;
-use App\Modules\Admin\Http\Controllers\DashboardController as AdminDashboardController;
-use App\Modules\Admin\Http\Controllers\FamilyController as AdminFamilyController;
-use App\Modules\Admin\Http\Controllers\UserController as AdminUserController;
+use App\Http\Controllers\Admin\ImportController as AdminImportController;
+use App\Http\Middleware\RestrictAdminIp;
 use App\Modules\Portal\Http\Controllers\AccountController as PortalAccountController;
+use App\Modules\Portal\Http\Controllers\AnnouncementController as PortalAnnouncementController;
 use App\Modules\Portal\Http\Controllers\AuthController as PortalAuthController;
 use App\Modules\Portal\Http\Controllers\BudgetController as PortalBudgetController;
 use App\Modules\Portal\Http\Controllers\CategoryController as PortalCategoryController;
 use App\Modules\Portal\Http\Controllers\DashboardController as PortalDashboardController;
+use App\Modules\Portal\Http\Controllers\DataRequestController as PortalDataRequestController;
 use App\Modules\Portal\Http\Controllers\FamilyController as PortalFamilyController;
+use App\Modules\Portal\Http\Controllers\FeedbackController as PortalFeedbackController;
+use App\Modules\Portal\Http\Controllers\HelpController as PortalHelpController;
 use App\Modules\Portal\Http\Controllers\MemberController as PortalMemberController;
+use App\Modules\Portal\Http\Controllers\MessageController as PortalMessageController;
 use App\Modules\Portal\Http\Controllers\ProfileController as PortalProfileController;
 use App\Modules\Portal\Http\Controllers\ReportController as PortalReportController;
 use App\Modules\Portal\Http\Controllers\TransactionController as PortalTransactionController;
@@ -22,7 +24,7 @@ Route::get('/', function () {
 });
 
 // 家庭成员端（session guard: web）
-Route::prefix('portal')->name('portal.')->group(function () {
+Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\EnsureUserNotDisabled::class)->group(function () {
     Route::middleware('throttle:portal-login')->group(function () {
         Route::post('/login', [PortalAuthController::class, 'login'])->name('login.submit');
         Route::post('/register', [PortalAuthController::class, 'register'])->middleware('throttle:portal-register')->name('register.submit');
@@ -43,7 +45,26 @@ Route::prefix('portal')->name('portal.')->group(function () {
         Route::put('/profile', [PortalProfileController::class, 'update'])->name('profile.update');
         Route::put('/password', [PortalProfileController::class, 'updatePassword'])->name('password.update');
 
-        Route::prefix('/families/{family}')->group(function () {
+        Route::get('/announcements', [PortalAnnouncementController::class, 'index'])->name('announcements.index');
+        Route::get('/announcements/{announcement}', [PortalAnnouncementController::class, 'show'])->name('announcements.show');
+
+        Route::get('/messages', [PortalMessageController::class, 'index'])->name('messages.index');
+        Route::get('/messages/{message}', [PortalMessageController::class, 'show'])->name('messages.show');
+        Route::post('/messages/{message}/read', [PortalMessageController::class, 'read'])->name('messages.read');
+
+        Route::get('/feedback', [PortalFeedbackController::class, 'index'])->name('feedback.index');
+        Route::post('/feedback', [PortalFeedbackController::class, 'store'])->name('feedback.store');
+
+        Route::get('/help', [PortalHelpController::class, 'index'])->name('help.index');
+        Route::get('/help/{article}', [PortalHelpController::class, 'show'])->whereNumber('article')->name('help.show');
+
+        Route::get('/data-requests', [PortalDataRequestController::class, 'index'])->name('data-requests.index');
+        Route::post('/data-requests', [PortalDataRequestController::class, 'store'])->name('data-requests.store');
+        Route::get('/data-requests/{dataRequest}/download', [PortalDataRequestController::class, 'download'])
+            ->whereNumber('dataRequest')
+            ->name('data-requests.download');
+
+        Route::prefix('/families/{family}')->middleware(\App\Http\Middleware\EnsureFamilyEnabled::class)->group(function () {
             Route::get('/', [PortalDashboardController::class, 'show'])->name('families.dashboard');
 
             Route::get('/transactions', [PortalTransactionController::class, 'index'])->name('transactions.index');
@@ -79,19 +100,12 @@ Route::prefix('portal')->name('portal.')->group(function () {
     });
 });
 
-// 平台运营端（session guard: admin，只读）
-Route::prefix('admin')->name('admin.')->group(function () {
-    Route::get('/login', [AdminAuthController::class, 'showLogin'])->name('login');
-    Route::post('/login', [AdminAuthController::class, 'login'])->middleware('throttle:admin-login')->name('login.submit');
-
-    Route::middleware('auth:admin')->group(function () {
-        Route::post('/logout', [AdminAuthController::class, 'logout'])->name('logout');
-
-        Route::get('/', [AdminDashboardController::class, 'index'])->name('dashboard');
-        Route::get('/families', [AdminFamilyController::class, 'index'])->name('families.index');
-        Route::get('/families/{family}', [AdminFamilyController::class, 'show'])->name('families.show');
-        Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
-        Route::get('/users/{user}', [AdminUserController::class, 'show'])->name('users.show');
-        Route::get('/audit-logs', [AdminAuditLogController::class, 'index'])->name('audit-logs.index');
-    });
+// 平台运营端文件下载（导入模板与错误报告，guard: admin）
+Route::prefix('admin/imports')->name('admin.imports.')->middleware(['auth:admin', RestrictAdminIp::class])->group(function () {
+    Route::get('/template', [AdminImportController::class, 'template'])->name('template');
+    Route::get('/error-report/{file}', [AdminImportController::class, 'errorReport'])
+        ->where('file', '[A-Za-z0-9_\-]+\.csv')
+        ->name('error-report');
 });
+
+// 平台运营端由 Filament 面板提供（AdminPanelProvider，路径 /admin，guard: admin）

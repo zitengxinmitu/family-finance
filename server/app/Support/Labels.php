@@ -37,6 +37,17 @@ class Labels
         'category' => '分类预算',
     ];
 
+    public const ANNOUNCEMENT_STATUSES = [
+        'draft' => '草稿',
+        'published' => '已发布',
+    ];
+
+    public const FEEDBACK_STATUSES = [
+        'pending' => '待处理',
+        'processing' => '处理中',
+        'resolved' => '已解决',
+    ];
+
     public static function transactionType(?string $type): string
     {
         return self::TRANSACTION_TYPES[$type] ?? (string) $type;
@@ -60,5 +71,15 @@ class Labels
     public static function budgetScope(?string $scope): string
     {
         return self::BUDGET_SCOPES[$scope] ?? (string) $scope;
+    }
+
+    public static function announcementStatus(?string $status): string
+    {
+        return self::ANNOUNCEMENT_STATUSES[$status] ?? (string) $status;
+    }
+
+    public static function feedbackStatus(?string $status): string
+    {
+        return self::FEEDBACK_STATUSES[$status] ?? (string) $status;
     }
 }

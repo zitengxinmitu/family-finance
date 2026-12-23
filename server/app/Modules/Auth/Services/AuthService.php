@@ -114,6 +114,10 @@ class AuthService
             $user = $identity->user;
         }
 
+        if ($user->disabled_at !== null) {
+            throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '该账号已被停用，请联系管理员', 403);
+        }
+
         $token = $user->createToken('wechat-mini-program')->plainTextToken;
 
         return [

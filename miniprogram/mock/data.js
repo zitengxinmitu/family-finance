@@ -174,7 +174,7 @@ function defaultAnnouncements (familyId) {
       id: 'n_budget',
       family_id: familyId || 'fam_home',
       title: '本月家庭预算已同步',
-      content: '本月总预算已设置，首页会实时显示预算执行进度。\n\n如遇超支，首页与预算页会以红色提示；也可以在预算页调整分类预算。',
+      content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划接下来的家庭开支。</p><p>如需调整预算，可在「预算」页面修改。</p>',
       created_at: current + '-20 10:00',
       read: false
     },

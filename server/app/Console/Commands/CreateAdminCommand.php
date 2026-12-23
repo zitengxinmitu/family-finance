@@ -47,12 +47,18 @@ class CreateAdminCommand extends Command
 
         $email = strtolower($email);
 
-        $admin = Admin::query()->updateOrCreate(
-            ['email' => $email],
-            ['name' => $name, 'password' => $password],
-        );
+        $admin = Admin::query()->firstOrNew(['email' => $email]);
+        $admin->name = $name;
+        $admin->password = $password;
 
-        $action = $admin->wasRecentlyCreated ? '已创建' : '已更新';
+        if (! $admin->exists) {
+            $admin->role = Admin::ROLE_SUPER_ADMIN;
+        }
+
+        $admin->save();
+        $wasRecentlyCreated = $admin->wasRecentlyCreated;
+
+        $action = $wasRecentlyCreated ? '已创建' : '已更新';
 
         $this->info("{$action}运营端管理员：{$admin->email}（ID: {$admin->id}）");
 

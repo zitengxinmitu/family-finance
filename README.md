@@ -1,22 +1,22 @@
 # 家族记账系统（Family Finance）
 
-微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表），并新增两个 Blade 服务端渲染的 Web 端：家庭成员端 `/portal` 与平台运营端 `/admin`（只读）。后端采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构 `{code, message, data}`，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。小程序为原生微信小程序（WXML / WXSS / JS），未引入第三方 UI 库，支持 mock 数据与真实接口切换；Web 端不引入 Node 构建，使用白底 + 墨绿主色的响应式样式。
+微信小程序 + Laravel 11 API 后端 MVP（方案文档 M1–M3：认证与家庭、账本、预算与报表），并包含两个 Web 端：家庭成员端 `/portal`（Blade 服务端渲染）与平台运营端 `/admin`（Filament 3，`admin` guard，账目只读、可维护系统公告）。后端采用模块化目录 `app/Modules`，统一 `/api/v1` 前缀与统一响应结构 `{code, message, data}`，金额一律使用整数分，时间输出 ISO8601（`+08:00`）。小程序为原生微信小程序（WXML / WXSS / JS），未引入第三方 UI 库，支持 mock 数据与真实接口切换；门户端不引入 Node 构建，使用白底 + 墨绿主色的响应式样式。支持后台发布系统公告，门户看板/列表与小程序首页/详情页及 API `GET /api/v1/announcements` 查看。
 
 ## 目录结构
 
 ```
 family-finance-repo/
 ├── server/        # Laravel 11 后端项目根
-│   ├── app/       # 模块化业务代码（Modules/{Auth,Family,Ledger,Budget,Report,Notification,Portal,Admin}）
+│   ├── app/       # 模块化业务代码（Modules/{Auth,Family,Ledger,Budget,Report,Notification,Portal}）与 Filament 运营端（Filament、Providers/Filament）
 │   ├── config/    # 框架与业务配置（默认无真实凭据）
 │   ├── database/  # 迁移、工厂、种子
-│   ├── resources/ # Blade 视图（portal / admin / layouts）
+│   ├── resources/ # Blade 视图（portal / layouts / errors 等；运营端由 Filament 渲染）
 │   ├── public/    # 入口与静态样式（css/app.css）
 │   ├── routes/    # Web（/portal、/admin）与 /api/v1 路由
 │   ├── tests/     # Feature / Unit 测试
 │   └── README.md  # 后端详细说明
 ├── miniprogram/   # 微信小程序前端
-│   ├── pages/     # 首页/流水/报表/我的/设置/家庭/成员/账户/分类/预算
+│   ├── pages/     # 首页/流水/报表/我的/设置/家庭/成员/账户/分类/预算/公告详情
 │   ├── components/# 记一笔弹层、数字键盘、分类宫格、空态
 │   ├── config/    # baseUrl 与 useMock 开关
 │   ├── mock/      # 本地 mock 数据层
@@ -42,8 +42,8 @@ php artisan serve           # 默认 http://127.0.0.1:8000
 访问入口：
 
 - 家庭成员端：`http://127.0.0.1:8000/portal`（邮箱 + 密码注册/登录，登录后可创建家庭或凭邀请码加入）
-- 平台运营端：`http://127.0.0.1:8000/admin`（独立 `admins` 表与 `admin` guard，只读查看统计、家庭、用户与审计日志）
-- 现有 API 与小程序接口保持不变：`/api/v1/*`
+- 平台运营端：`http://127.0.0.1:8000/admin`（Filament 3 + 独立 `admins` 表与 `admin` guard，只读查看统计、家庭、用户与审计日志，并可管理公告；首次启动前执行 `php artisan filament:assets` 发布静态资源）
+- 现有 API 与小程序接口保持不变：`/api/v1/*`（新增公告 `GET /api/v1/announcements` 与 `GET /api/v1/announcements/{id}`）
 
 初始管理员凭证只从 `.env`（`ADMIN_NAME`、`ADMIN_EMAIL`、`ADMIN_PASSWORD`，密码至少 8 位）或 `admin:create` 的命令选项读取，代码与仓库中不写死密码；`.env.example` 中 `ADMIN_PASSWORD` 留空。
 

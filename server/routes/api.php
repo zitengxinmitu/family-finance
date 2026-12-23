@@ -10,6 +10,8 @@ use App\Modules\Ledger\Http\Controllers\CategoryController;
 use App\Modules\Ledger\Http\Controllers\ReconciliationController;
 use App\Modules\Ledger\Http\Controllers\TransactionController;
 use App\Modules\Ledger\Http\Controllers\UploadController;
+use App\Modules\Notification\Http\Controllers\AnnouncementController;
+use App\Modules\Notification\Http\Controllers\MessageController;
 use App\Modules\Report\Http\Controllers\ReportController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
@@ -21,7 +23,7 @@ Route::prefix('v1')->group(function () {
 
     Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
 
-    Route::middleware(['auth:sanctum', 'throttle:60,1'])->group(function () {
+    Route::middleware(['auth:sanctum', 'throttle:60,1', \App\Http\Middleware\EnsureApiUserNotDisabled::class])->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
         Route::post('/auth/phone/bind', [AuthController::class, 'bindPhone']);
 
@@ -75,5 +77,13 @@ Route::prefix('v1')->group(function () {
         // 上传与附件下载
         Route::post('/uploads', [UploadController::class, 'store'])->middleware('throttle:30,1');
         Route::get('/families/{family}/files/{file}', [UploadController::class, 'download']);
+
+        // 系统公告
+        Route::get('/announcements', [AnnouncementController::class, 'index']);
+        Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
+
+        // 站内消息
+        Route::get('/messages', [MessageController::class, 'index']);
+        Route::post('/messages/{message}/read', [MessageController::class, 'markRead']);
     });
 });
