@@ -11,6 +11,8 @@ class AdminPermissions
     public const MANAGE_ADMINS = 'admins.manage';
     public const VIEW_LOGIN_LOGS = 'login_logs.view';
     public const VIEW_FAMILIES = 'families.view';
+    public const VIEW_VOTES = 'votes.view';
+    public const CREATE_VOTES = 'votes.create';
     public const DISPOSE_FAMILIES = 'families.dispose';
     public const VIEW_USERS = 'users.view';
     public const DISPOSE_USERS = 'users.dispose';
@@ -45,6 +47,8 @@ class AdminPermissions
         Admin::ROLE_OPERATOR => [
             self::DASHBOARD,
             self::VIEW_FAMILIES,
+            self::VIEW_VOTES,
+            self::CREATE_VOTES,
             self::DISPOSE_FAMILIES,
             self::VIEW_USERS,
             self::DISPOSE_USERS,
@@ -71,6 +75,7 @@ class AdminPermissions
             self::DASHBOARD,
             self::VIEW_ANALYTICS,
             self::VIEW_FAMILIES,
+            self::VIEW_VOTES,
             self::VIEW_USERS,
             self::VIEW_TRANSACTIONS,
             self::MANAGE_TRANSACTIONS,
@@ -86,6 +91,7 @@ class AdminPermissions
             self::DASHBOARD,
             self::VIEW_ANALYTICS,
             self::VIEW_FAMILIES,
+            self::VIEW_VOTES,
             self::VIEW_USERS,
             self::VIEW_TRANSACTIONS,
             self::EXPORT_TRANSACTIONS,

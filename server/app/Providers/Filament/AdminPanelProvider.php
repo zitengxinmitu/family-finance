@@ -11,6 +11,7 @@ use App\Filament\Widgets\AnalyticsOverview;
 use App\Filament\Widgets\RecentAuditLogs;
 use App\Filament\Widgets\RecentFamilies;
 use App\Filament\Widgets\StatsOverview;
+use App\Filament\Widgets\VoteOverview;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\DisableBladeIconComponents;
 use Filament\Http\Middleware\DispatchServingFilamentEvent;
@@ -51,6 +52,7 @@ class AdminPanelProvider extends PanelProvider
             ])
             ->widgets([
                 StatsOverview::class,
+                VoteOverview::class,
                 AnalyticsOverview::class,
                 RecentFamilies::class,
                 RecentAuditLogs::class,
