@@ -11,6 +11,8 @@ use App\Modules\Family\Services\FamilyService;
 use App\Modules\Ledger\Models\Transaction;
 use App\Modules\Ledger\Policies\TransactionPolicy;
 use App\Modules\Notification\Services\MessageService;
+use App\Modules\Vote\Models\Vote;
+use App\Modules\Vote\Policies\VotePolicy;
 use App\Support\FamilyAccess;
 use Filament\Facades\Filament;
 use Illuminate\Auth\Events\Login;
@@ -42,6 +44,7 @@ class AppServiceProvider extends ServiceProvider
 
         Gate::policy(Family::class, FamilyPolicy::class);
         Gate::policy(Transaction::class, TransactionPolicy::class);
+        Gate::policy(Vote::class, VotePolicy::class);
 
         Event::listen(Login::class, function (Login $event): void {
             if ($event->guard !== 'admin' || ! ($event->user instanceof Admin)) {
@@ -76,6 +79,16 @@ class AppServiceProvider extends ServiceProvider
 
             $routeFamily = request()->route('family');
             $currentFamily = $routeFamily instanceof Family ? $routeFamily : null;
+
+            if ($currentFamily === null && $user !== null) {
+                $preferred = (int) request()->session()->get('portal_family_id', 0);
+                if ($preferred > 0 && FamilyAccess::isMember((int) $user->id, $preferred)) {
+                    $candidate = Family::query()->find($preferred);
+                    if ($candidate !== null && $candidate->disabled_at === null) {
+                        $currentFamily = $candidate;
+                    }
+                }
+            }
 
             $role = ($user !== null && $currentFamily !== null)
                 ? FamilyAccess::role((int) $user->id, $currentFamily)

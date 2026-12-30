@@ -45,6 +45,8 @@
                    href="{{ route('portal.reports.monthly', ['family' => $portalFamily]) }}">报表</a>
                 <a class="{{ request()->routeIs('portal.members.*') || request()->routeIs('portal.invites.*') || request()->routeIs('portal.transfer') ? 'active' : '' }}"
                    href="{{ route('portal.members.index', ['family' => $portalFamily]) }}">成员</a>
+                <a class="{{ request()->routeIs('portal.votes.*') ? 'active' : '' }}"
+                   href="{{ route('portal.votes.index') }}">投票</a>
             @else
                 <a class="{{ request()->routeIs('portal.dashboard') ? 'active' : '' }}"
                    href="{{ route('portal.dashboard') }}">开始使用</a>

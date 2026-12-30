@@ -17,6 +17,7 @@ use App\Modules\Portal\Http\Controllers\MessageController as PortalMessageContro
 use App\Modules\Portal\Http\Controllers\ProfileController as PortalProfileController;
 use App\Modules\Portal\Http\Controllers\ReportController as PortalReportController;
 use App\Modules\Portal\Http\Controllers\TransactionController as PortalTransactionController;
+use App\Modules\Portal\Http\Controllers\VoteController as PortalVoteController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -51,6 +52,13 @@ Route::prefix('portal')->name('portal.')->middleware(\App\Http\Middleware\Ensure
         Route::get('/messages', [PortalMessageController::class, 'index'])->name('messages.index');
         Route::get('/messages/{message}', [PortalMessageController::class, 'show'])->name('messages.show');
         Route::post('/messages/{message}/read', [PortalMessageController::class, 'read'])->name('messages.read');
+
+        Route::get('/votes', [PortalVoteController::class, 'index'])->name('votes.index');
+        Route::get('/votes/create', [PortalVoteController::class, 'create'])->name('votes.create');
+        Route::post('/votes', [PortalVoteController::class, 'store'])->name('votes.store');
+        Route::get('/votes/{vote}', [PortalVoteController::class, 'show'])->whereNumber('vote')->name('votes.show');
+        Route::post('/votes/{vote}/ballot', [PortalVoteController::class, 'ballot'])->whereNumber('vote')->name('votes.ballot');
+        Route::post('/votes/{vote}/close', [PortalVoteController::class, 'close'])->whereNumber('vote')->name('votes.close');
 
         Route::get('/feedback', [PortalFeedbackController::class, 'index'])->name('feedback.index');
         Route::post('/feedback', [PortalFeedbackController::class, 'store'])->name('feedback.store');

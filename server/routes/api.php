@@ -13,6 +13,7 @@ use App\Modules\Ledger\Http\Controllers\UploadController;
 use App\Modules\Notification\Http\Controllers\AnnouncementController;
 use App\Modules\Notification\Http\Controllers\MessageController;
 use App\Modules\Report\Http\Controllers\ReportController;
+use App\Modules\Vote\Http\Controllers\VoteController;
 use App\Support\ApiResponse;
 use Illuminate\Support\Facades\Route;
 
@@ -31,6 +32,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/families', [FamilyController::class, 'index']);
         Route::post('/families', [FamilyController::class, 'store']);
         Route::post('/families/join', [FamilyController::class, 'join']);
+        Route::post('/families/{family}/switch', [FamilyController::class, 'switchFamily']);
         Route::delete('/families/{family}', [FamilyController::class, 'destroy']);
         Route::post('/families/{family}/invites', [InviteController::class, 'store']);
         Route::post('/families/{family}/transfer', [FamilyController::class, 'transfer']);
@@ -81,9 +83,17 @@ Route::prefix('v1')->group(function () {
         // 系统公告
         Route::get('/announcements', [AnnouncementController::class, 'index']);
         Route::get('/announcements/{announcement}', [AnnouncementController::class, 'show']);
+        Route::post('/announcements/{announcement}/read', [AnnouncementController::class, 'markRead']);
 
         // 站内消息
         Route::get('/messages', [MessageController::class, 'index']);
         Route::post('/messages/{message}/read', [MessageController::class, 'markRead']);
+
+        // 家庭投票
+        Route::get('/votes', [VoteController::class, 'index']);
+        Route::post('/votes', [VoteController::class, 'store']);
+        Route::get('/votes/{vote}', [VoteController::class, 'show']);
+        Route::post('/votes/{vote}/ballot', [VoteController::class, 'ballot']);
+        Route::post('/votes/{vote}/close', [VoteController::class, 'close']);
     });
 });
