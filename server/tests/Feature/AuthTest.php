@@ -52,7 +52,10 @@ class AuthTest extends TestCase
             ->assertOk()
             ->assertJsonPath('code', 0)
             ->assertJsonPath('data.name', '张三')
+            ->assertJsonPath('data.current_family_id', $family->id)
             ->assertJsonPath('data.families.0.id', $family->id)
-            ->assertJsonPath('data.families.0.role', 'admin');
+            ->assertJsonPath('data.families.0.role', 'owner')
+            ->assertJsonPath('data.families.0.role_label', '创建者')
+            ->assertJsonPath('data.families.0.member_count', 1);
     }
 }

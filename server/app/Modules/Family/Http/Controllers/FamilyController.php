@@ -36,6 +36,11 @@ class FamilyController extends Controller
         return ApiResponse::success(FamilyService::joinFamily($request->user(), $data['invite_code'], $request->ip()));
     }
 
+    public function switchFamily(Request $request, Family $family): JsonResponse
+    {
+        return ApiResponse::success(FamilyService::switchFamily($request->user(), $family));
+    }
+
     public function transfer(TransferFamilyRequest $request, Family $family): JsonResponse
     {
         $user = $request->user();

@@ -12,6 +12,7 @@ use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\FamilyAccess;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 
 class AnnouncementController extends Controller
@@ -20,13 +21,28 @@ class AnnouncementController extends Controller
     {
         $user = $request->user();
         $data = $request->validated();
-        $family = Family::query()->findOrFail((int) $data['family_id']);
+
+        if (isset($data['family_id'])) {
+            $family = Family::query()->findOrFail((int) $data['family_id']);
+        } else {
+            $defaultFamilyId = FamilyAccess::defaultFamilyId($user);
+            if ($defaultFamilyId === null) {
+                throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '您尚未加入任何家庭', 403);
+            }
+            $family = Family::query()->findOrFail($defaultFamilyId);
+        }
 
         FamilyAccess::memberOrFail((int) $user->id, $family);
         Gate::authorize('view', $family);
 
-        $items = AnnouncementService::forFamily((int) $family->id)
-            ->map(fn (Announcement $announcement) => AnnouncementService::present($announcement))
+        $announcements = AnnouncementService::forFamily((int) $family->id);
+        $readIds = AnnouncementService::readIdsForUser($user, $announcements->pluck('id')->all());
+
+        $items = $announcements
+            ->map(fn (Announcement $announcement) => AnnouncementService::present(
+                $announcement,
+                in_array((int) $announcement->id, $readIds, true),
+            ))
             ->values()
             ->all();
 
@@ -45,13 +61,34 @@ class AnnouncementController extends Controller
 
             $visible = AnnouncementService::findVisibleForFamily((int) $announcement->id, (int) $family->id);
         } else {
-            $visible = AnnouncementService::isVisibleToUser($announcement, $user) ? $announcement : null;
+            $defaultFamilyId = FamilyAccess::defaultFamilyId($user);
+            if ($defaultFamilyId !== null) {
+                $visible = AnnouncementService::findVisibleForFamily((int) $announcement->id, $defaultFamilyId);
+            } else {
+                $visible = AnnouncementService::isVisibleToUser($announcement, $user) ? $announcement : null;
+            }
         }
 
         if ($visible === null) {
             throw new BusinessException(ApiResponse::CODE_NOT_FOUND, '公告不存在', 404);
         }
 
-        return ApiResponse::success(AnnouncementService::present($visible));
+        return ApiResponse::success(AnnouncementService::present(
+            $visible,
+            AnnouncementService::isReadBy($visible, $user),
+        ));
+    }
+
+    public function markRead(Request $request, Announcement $announcement): JsonResponse
+    {
+        $user = $request->user();
+
+        if (! AnnouncementService::isVisibleToUser($announcement, $user)) {
+            throw new BusinessException(ApiResponse::CODE_NOT_FOUND, '公告不存在', 404);
+        }
+
+        AnnouncementService::markRead($announcement, $user);
+
+        return ApiResponse::success(['is_read' => true]);
     }
 }

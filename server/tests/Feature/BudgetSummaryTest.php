@@ -191,6 +191,70 @@ class BudgetSummaryTest extends TestCase
         $this->assertSame(25000, $foodBudget['actual_cents']);
     }
 
+    public function test_monthly_report_count_and_six_month_trend_with_zero_filled_months(): void
+    {
+        [$owner, , $family, $cash, , $food, , $salary] = $this->seedLedger();
+
+        Sanctum::actingAs($owner);
+        $url = "/api/v1/families/{$family->id}/transactions";
+
+        $this->postJson($url, [
+            'type' => 'expense',
+            'amount_cents' => 800,
+            'account_id' => $cash->id,
+            'category_id' => $food->id,
+            'occurred_at' => '2026-07-01T10:00:00+08:00',
+        ])->assertStatus(201);
+
+        $this->postJson($url, [
+            'type' => 'income',
+            'amount_cents' => 5000,
+            'account_id' => $cash->id,
+            'category_id' => $salary->id,
+            'occurred_at' => '2026-10-05T10:00:00+08:00',
+        ])->assertStatus(201);
+
+        $this->postJson($url, [
+            'type' => 'expense',
+            'amount_cents' => 2000,
+            'account_id' => $cash->id,
+            'category_id' => $food->id,
+            'occurred_at' => '2026-11-15T10:00:00+08:00',
+        ])->assertStatus(201);
+
+        $monthly = $this->getJson("/api/v1/reports/monthly?family_id={$family->id}&period=2026-12")
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonPath('data.period', '2026-12')
+            ->assertJsonPath('data.income_cents', 100000)
+            ->assertJsonPath('data.expense_cents', 35000)
+            ->assertJsonPath('data.balance_cents', 65000)
+            ->assertJsonPath('data.count', 5)
+            ->assertJsonStructure([
+                'data' => [
+                    'period',
+                    'start_at',
+                    'end_at',
+                    'income_cents',
+                    'expense_cents',
+                    'balance_cents',
+                    'count',
+                    'by_category',
+                    'by_member',
+                    'trend',
+                ],
+            ]);
+
+        $this->assertSame([
+            ['period' => '2026-07', 'income_cents' => 0, 'expense_cents' => 800],
+            ['period' => '2026-08', 'income_cents' => 0, 'expense_cents' => 0],
+            ['period' => '2026-09', 'income_cents' => 0, 'expense_cents' => 0],
+            ['period' => '2026-10', 'income_cents' => 5000, 'expense_cents' => 0],
+            ['period' => '2026-11', 'income_cents' => 0, 'expense_cents' => 2000],
+            ['period' => '2026-12', 'income_cents' => 100000, 'expense_cents' => 35000],
+        ], $monthly->json('data.trend'));
+    }
+
     public function test_reconciliation_creates_adjustment_and_is_admin_only(): void
     {
         [$owner, $member, $family, $cash, $bank, $food, $transport, $salary] = $this->seedLedger();

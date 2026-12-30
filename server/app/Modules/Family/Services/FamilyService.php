@@ -18,6 +18,7 @@ use App\Support\ApiResponse;
 use App\Support\BusinessException;
 use App\Support\DateHelper;
 use App\Support\FamilyAccess;
+use App\Support\Labels;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -27,13 +28,31 @@ class FamilyService
 {
     public static function familiesOf(User $user): array
     {
-        return FamilyMember::query()
+        $members = FamilyMember::query()
             ->with('family')
             ->where('user_id', $user->id)
             ->orderBy('id')
             ->get()
-            ->filter(fn (FamilyMember $member) => $member->family !== null)
-            ->map(fn (FamilyMember $member) => self::presentFamily($member->family, $member->role))
+            ->filter(fn (FamilyMember $member) => $member->family !== null);
+
+        $familyIds = $members->pluck('family_id')->map(fn ($id) => (int) $id)->all();
+        $counts = $familyIds === []
+            ? []
+            : FamilyMember::query()
+                ->whereIn('family_id', $familyIds)
+                ->selectRaw('family_id, COUNT(*) as total')
+                ->groupBy('family_id')
+                ->pluck('total', 'family_id')
+                ->map(fn ($count) => (int) $count)
+                ->all();
+
+        return $members
+            ->map(fn (FamilyMember $member) => self::presentFamilyWithRole(
+                $member->family,
+                (int) $user->id,
+                $member->role,
+                (int) ($counts[(int) $member->family_id] ?? 0),
+            ))
             ->values()
             ->all();
     }
@@ -53,6 +72,48 @@ class FamilyService
         }
 
         return $data;
+    }
+
+    public static function presentFamilyWithRole(Family $family, int $userId, string $role, ?int $memberCount = null): array
+    {
+        $effectiveRole = (int) $family->owner_id === $userId ? 'owner' : $role;
+
+        return array_merge(self::presentFamily($family, $effectiveRole), [
+            'role_label' => Labels::role($effectiveRole),
+            'member_count' => $memberCount ?? self::memberCount((int) $family->id),
+        ]);
+    }
+
+    public static function memberCount(int $familyId): int
+    {
+        return FamilyMember::query()
+            ->where('family_id', $familyId)
+            ->count();
+    }
+
+    public static function switchFamily(User $user, Family $family): array
+    {
+        $member = FamilyAccess::membership((int) $user->id, $family);
+
+        if ($member === null) {
+            throw new BusinessException(ApiResponse::CODE_NOT_FOUND, '家庭不存在', 404);
+        }
+
+        $user->current_family_id = (int) $family->id;
+        $user->save();
+
+        $role = (int) $family->owner_id === (int) $user->id ? 'owner' : $member->role;
+
+        return [
+            'current_family_id' => (int) $family->id,
+            'family' => [
+                'id' => (int) $family->id,
+                'name' => $family->name,
+                'role' => $role,
+                'role_label' => Labels::role($role),
+                'member_count' => self::memberCount((int) $family->id),
+            ],
+        ];
     }
 
     public static function presentMember(FamilyMember $member, Family $family): array

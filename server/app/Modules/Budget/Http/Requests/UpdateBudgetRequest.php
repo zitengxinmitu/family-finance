@@ -5,6 +5,8 @@ namespace App\Modules\Budget\Http\Requests;
 use App\Http\Requests\ApiRequest;
 use App\Modules\Budget\Models\Budget;
 use App\Modules\Ledger\Models\Category;
+use App\Support\ApiResponse;
+use App\Support\BusinessException;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
@@ -13,6 +15,11 @@ class UpdateBudgetRequest extends ApiRequest
     public function authorize(): bool
     {
         return $this->isFamilyAdmin();
+    }
+
+    protected function failedAuthorization(): void
+    {
+        throw new BusinessException(ApiResponse::CODE_FORBIDDEN, '仅家庭管理员可修改预算', 403);
     }
 
     public function rules(): array

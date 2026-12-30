@@ -19,7 +19,7 @@ class ReportService
         [$start, $end] = DateHelper::monthRange($period);
 
         $transactions = Transaction::query()
-            ->with(['category', 'member', 'related.category', 'related.member'])
+            ->with(['category', 'member', 'account', 'related.category', 'related.member', 'related.account'])
             ->where('family_id', $family->id)
             ->whereBetween('occurred_at', [$start, $end])
             ->whereIn('type', [
@@ -35,6 +35,7 @@ class ReportService
         $expense = 0;
         $byCategory = [];
         $byMember = [];
+        $byAccount = [];
 
         foreach ($transactions as $transaction) {
             $amount = (int) $transaction->amount_cents;
@@ -99,7 +100,44 @@ class ReportService
             } else {
                 $byMember[$memberId]['expense_cents'] -= $amount;
             }
+
+            $effectiveAccount = $isRefund ? ($related?->account ?? $transaction->account) : $transaction->account;
+            $accountId = $isRefund
+                ? (int) ($related?->account_id ?? $transaction->account_id)
+                : (int) $transaction->account_id;
+
+            if (! isset($byAccount[$accountId])) {
+                $byAccount[$accountId] = [
+                    'account_id' => $accountId,
+                    'name' => $effectiveAccount?->name,
+                    'income_cents' => 0,
+                    'expense_cents' => 0,
+                ];
+            }
+
+            if ($isIncome) {
+                $byAccount[$accountId]['income_cents'] += $amount;
+            } elseif ($transaction->type === Transaction::TYPE_EXPENSE) {
+                $byAccount[$accountId]['expense_cents'] += $amount;
+            } else {
+                $byAccount[$accountId]['expense_cents'] -= $amount;
+            }
         }
+
+        $byAccount = array_values($byAccount);
+        usort($byAccount, fn (array $a, array $b) => ($b['income_cents'] + $b['expense_cents'])
+            <=> ($a['income_cents'] + $a['expense_cents']));
+
+        $count = Transaction::query()
+            ->where('family_id', $family->id)
+            ->whereBetween('occurred_at', [$start, $end])
+            ->whereIn('type', [
+                Transaction::TYPE_INCOME,
+                Transaction::TYPE_EXPENSE,
+                Transaction::TYPE_TRANSFER,
+                Transaction::TYPE_REFUND,
+            ])
+            ->count();
 
         return [
             'period' => $period,
@@ -108,9 +146,69 @@ class ReportService
             'income_cents' => $income,
             'expense_cents' => $expense,
             'balance_cents' => $income - $expense,
+            'count' => $count,
             'by_category' => array_values($byCategory),
             'by_member' => array_values($byMember),
+            'by_account' => $byAccount,
+            'trend' => self::trend($family, $period),
         ];
+    }
+
+    /**
+     * 含所选月份在内近 6 个月收支趋势（按时间升序，空月补 0）。
+     *
+     * @return array<int, array{period: string, income_cents: int, expense_cents: int}>
+     */
+    private static function trend(Family $family, string $period): array
+    {
+        [$start, $end] = DateHelper::monthRange($period);
+        $firstMonth = $start->copy()->subMonths(5)->startOfMonth();
+
+        $months = [];
+        $cursor = $firstMonth->copy();
+
+        for ($i = 0; $i < 6; $i++) {
+            $key = $cursor->format('Y-m');
+            $months[$key] = [
+                'period' => $key,
+                'income_cents' => 0,
+                'expense_cents' => 0,
+            ];
+            $cursor->addMonth();
+        }
+
+        $rows = Transaction::query()
+            ->where('family_id', $family->id)
+            ->whereBetween('occurred_at', [$firstMonth, $end])
+            ->whereIn('type', [
+                Transaction::TYPE_INCOME,
+                Transaction::TYPE_EXPENSE,
+                Transaction::TYPE_REFUND,
+            ])
+            ->get(['type', 'amount_cents', 'occurred_at']);
+
+        foreach ($rows as $row) {
+            $key = $row->occurred_at
+                ->copy()
+                ->setTimezone(config('app.timezone', 'Asia/Shanghai'))
+                ->format('Y-m');
+
+            if (! isset($months[$key])) {
+                continue;
+            }
+
+            $amount = (int) $row->amount_cents;
+
+            if ($row->type === Transaction::TYPE_INCOME) {
+                $months[$key]['income_cents'] += $amount;
+            } elseif ($row->type === Transaction::TYPE_EXPENSE) {
+                $months[$key]['expense_cents'] += $amount;
+            } else {
+                $months[$key]['expense_cents'] -= $amount;
+            }
+        }
+
+        return array_values($months);
     }
 
     /**

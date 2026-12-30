@@ -8,6 +8,7 @@ use App\Filament\Resources\AnnouncementResource\Pages\ListAnnouncements;
 use App\Models\Admin;
 use App\Models\User;
 use App\Modules\Notification\Models\Announcement;
+use App\Modules\Notification\Models\AnnouncementRead;
 use App\Modules\Notification\Services\AnnouncementService;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\RichEditor;
@@ -434,8 +435,15 @@ class AnnouncementTest extends TestCase
 
         Sanctum::actingAs($ownerA);
 
-        $this->getJson('/api/v1/announcements')
-            ->assertStatus(422);
+        $defaultList = $this->getJson('/api/v1/announcements')
+            ->assertOk()
+            ->assertJsonPath('code', 0)
+            ->assertJsonCount(2, 'data');
+
+        $this->assertSame(
+            ['API 甲家庭公告', 'API 全员公告'],
+            collect($defaultList->json('data'))->pluck('title')->all(),
+        );
 
         $this->getJson("/api/v1/announcements?family_id={$familyB->id}")
             ->assertStatus(403);
@@ -476,6 +484,136 @@ class AnnouncementTest extends TestCase
 
         $this->getJson("/api/v1/announcements/{$otherFamilyAnnouncement->id}")
             ->assertStatus(404);
+    }
+
+    public function test_api_announcement_read_is_idempotent_and_reflects_is_read(): void
+    {
+        $admin = $this->makeAdmin();
+        $owner = $this->makeUserWithEmail('已读用户', 'read-owner@example.com');
+        $family = $this->createFamilyAs($owner, '已读家庭');
+        $other = $this->makeUserWithEmail('其他成员', 'read-other@example.com');
+        $this->addMember($family, $other, 'member');
+
+        $global = $this->makeAnnouncement($admin, [
+            'title' => '全员已读公告',
+            'content' => '全员内容',
+            'status' => Announcement::STATUS_PUBLISHED,
+            'published_at' => now()->subHour(),
+        ]);
+        $familyAnnouncement = $this->makeAnnouncement($admin, [
+            'title' => '家庭已读公告',
+            'content' => '家庭内容',
+            'status' => Announcement::STATUS_PUBLISHED,
+            'published_at' => now()->subMinutes(30),
+            'family_id' => $family->id,
+        ]);
+
+        $this->postJson("/api/v1/announcements/{$global->id}/read")
+            ->assertStatus(401)
+            ->assertJsonPath('code', 10003);
+
+        Sanctum::actingAs($owner);
+
+        $this->getJson("/api/v1/announcements?family_id={$family->id}")
+            ->assertOk()
+            ->assertJsonPath('data.0.id', $familyAnnouncement->id)
+            ->assertJsonPath('data.0.is_read', false)
+            ->assertJsonPath('data.1.id', $global->id)
+            ->assertJsonPath('data.1.is_read', false);
+
+        $this->getJson("/api/v1/announcements/{$global->id}")
+            ->assertOk()
+            ->assertJsonPath('data.is_read', false);
+
+        $this->postJson("/api/v1/announcements/{$global->id}/read")
+            ->assertOk()
+            ->assertExactJson([
+                'code' => 0,
+                'message' => 'ok',
+                'data' => ['is_read' => true],
+            ]);
+
+        $read = AnnouncementRead::query()
+            ->where('announcement_id', $global->id)
+            ->where('user_id', $owner->id)
+            ->firstOrFail();
+        $firstReadAt = $read->read_at;
+
+        $this->postJson("/api/v1/announcements/{$global->id}/read")
+            ->assertOk()
+            ->assertExactJson([
+                'code' => 0,
+                'message' => 'ok',
+                'data' => ['is_read' => true],
+            ]);
+
+        $this->assertSame(1, AnnouncementRead::query()
+            ->where('announcement_id', $global->id)
+            ->where('user_id', $owner->id)
+            ->count());
+        $this->assertTrue($read->fresh()->read_at->equalTo($firstReadAt));
+
+        $this->getJson("/api/v1/announcements?family_id={$family->id}")
+            ->assertOk()
+            ->assertJsonPath('data.0.is_read', false)
+            ->assertJsonPath('data.1.is_read', true);
+
+        $this->getJson("/api/v1/announcements/{$global->id}")
+            ->assertOk()
+            ->assertJsonPath('data.is_read', true);
+
+        $this->postJson("/api/v1/announcements/{$familyAnnouncement->id}/read")
+            ->assertOk()
+            ->assertJsonPath('data.is_read', true);
+
+        $this->getJson("/api/v1/announcements/{$familyAnnouncement->id}?family_id={$family->id}")
+            ->assertOk()
+            ->assertJsonPath('data.is_read', true);
+
+        // 其他用户是否已读独立计算
+        Sanctum::actingAs($other);
+        $this->getJson("/api/v1/announcements/{$global->id}")
+            ->assertOk()
+            ->assertJsonPath('data.is_read', false);
+    }
+
+    public function test_api_announcement_read_returns_404_for_draft_future_and_other_family(): void
+    {
+        $admin = $this->makeAdmin();
+        $ownerA = $this->makeUserWithEmail('甲用户', 'read-a@example.com');
+        $familyA = $this->createFamilyAs($ownerA, '甲家庭');
+        $ownerB = $this->makeUserWithEmail('乙用户', 'read-b@example.com');
+        $familyB = $this->createFamilyAs($ownerB, '乙家庭');
+
+        $draft = $this->makeAnnouncement($admin, [
+            'title' => '草稿公告',
+            'status' => Announcement::STATUS_DRAFT,
+        ]);
+        $future = $this->makeAnnouncement($admin, [
+            'title' => '未来公告',
+            'status' => Announcement::STATUS_PUBLISHED,
+            'published_at' => now()->addHour(),
+        ]);
+        $otherFamily = $this->makeAnnouncement($admin, [
+            'title' => '乙家庭公告',
+            'status' => Announcement::STATUS_PUBLISHED,
+            'published_at' => now()->subMinute(),
+            'family_id' => $familyB->id,
+        ]);
+
+        Sanctum::actingAs($ownerA);
+
+        $this->postJson("/api/v1/announcements/{$draft->id}/read")
+            ->assertStatus(404)
+            ->assertJsonPath('code', 20001);
+        $this->postJson("/api/v1/announcements/{$future->id}/read")
+            ->assertStatus(404)
+            ->assertJsonPath('code', 20001);
+        $this->postJson("/api/v1/announcements/{$otherFamily->id}/read")
+            ->assertStatus(404)
+            ->assertJsonPath('code', 20001);
+
+        $this->assertSame(0, AnnouncementRead::query()->count());
     }
 
     public function test_published_scope_only_returns_due_published_announcements(): void

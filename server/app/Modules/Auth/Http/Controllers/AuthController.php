@@ -7,6 +7,7 @@ use App\Modules\Auth\Http\Requests\LoginRequest;
 use App\Modules\Auth\Services\AuthService;
 use App\Modules\Family\Services\FamilyService;
 use App\Support\ApiResponse;
+use App\Support\FamilyAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -39,6 +40,7 @@ class AuthController extends Controller
             'name' => $user->name,
             'avatar' => $user->avatar,
             'phone' => $user->phone,
+            'current_family_id' => FamilyAccess::defaultFamilyId($user),
             'families' => FamilyService::familiesOf($user),
         ]);
     }

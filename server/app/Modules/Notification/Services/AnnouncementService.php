@@ -125,6 +125,36 @@ class AnnouncementService
         ]);
     }
 
+    public static function isReadBy(Announcement $announcement, User $user): bool
+    {
+        return AnnouncementRead::query()
+            ->where('announcement_id', (int) $announcement->id)
+            ->where('user_id', (int) $user->id)
+            ->exists();
+    }
+
+    /**
+     * 当前用户指定公告集合中已读的公告 ID 列表。
+     *
+     * @param  array<int, int|string>  $announcementIds
+     * @return array<int, int>
+     */
+    public static function readIdsForUser(User $user, array $announcementIds): array
+    {
+        $ids = array_values(array_unique(array_map('intval', $announcementIds)));
+
+        if ($ids === []) {
+            return [];
+        }
+
+        return AnnouncementRead::query()
+            ->where('user_id', (int) $user->id)
+            ->whereIn('announcement_id', $ids)
+            ->pluck('announcement_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+    }
+
     public static function readCount(Announcement $announcement): int
     {
         if (array_key_exists('read_count', $announcement->getAttributes())) {
@@ -216,7 +246,7 @@ class AnnouncementService
         return self::$sanitizer;
     }
 
-    public static function present(Announcement $announcement): array
+    public static function present(Announcement $announcement, bool $isRead = false): array
     {
         $announcement->loadMissing('family');
 
@@ -228,6 +258,7 @@ class AnnouncementService
             'content' => self::sanitizeHtml($announcement->content),
             'status' => $announcement->status,
             'published_at' => DateHelper::iso($announcement->published_at),
+            'is_read' => $isRead,
             'created_at' => DateHelper::iso($announcement->created_at),
             'updated_at' => DateHelper::iso($announcement->updated_at),
         ];

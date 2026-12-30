@@ -2,11 +2,40 @@
 
 namespace App\Support;
 
+use App\Models\User;
 use App\Modules\Family\Models\Family;
 use App\Modules\Family\Models\FamilyMember;
 
 class FamilyAccess
 {
+    /**
+     * 当前家庭解析：users.current_family_id 仍是其成员则用它，否则回退第一个加入的家庭。
+     */
+    public static function defaultFamilyId(User $user): ?int
+    {
+        $userId = (int) $user->id;
+        $preferred = User::query()->whereKey($userId)->value('current_family_id');
+
+        if ($preferred !== null) {
+            $preferred = (int) $preferred;
+            $stillMember = FamilyMember::query()
+                ->where('family_id', $preferred)
+                ->where('user_id', $userId)
+                ->exists();
+
+            if ($stillMember) {
+                return $preferred;
+            }
+        }
+
+        $first = FamilyMember::query()
+            ->where('user_id', $userId)
+            ->orderBy('id')
+            ->value('family_id');
+
+        return $first !== null ? (int) $first : null;
+    }
+
     public static function resolveFamilyId(Family|int|string|null $family): ?int
     {
         if ($family instanceof Family) {
@@ -68,6 +97,11 @@ class FamilyAccess
     public static function isOwner(int $userId, Family $family): bool
     {
         return (int) $family->owner_id === $userId;
+    }
+
+    public static function isAdminOrOwner(int $userId, Family $family): bool
+    {
+        return self::isAdmin($userId, $family) || self::isOwner($userId, $family);
     }
 
     public static function canWrite(int $userId, Family|int|string|null $family): bool

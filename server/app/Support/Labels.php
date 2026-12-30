@@ -22,6 +22,7 @@ class Labels
     ];
 
     public const ROLES = [
+        'owner' => '创建者',
         'admin' => '管理员',
         'bookkeeper' => '记账员',
         'member' => '成员',
