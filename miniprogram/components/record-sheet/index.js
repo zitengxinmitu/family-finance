@@ -1,7 +1,36 @@
 const { request, upload, toastError } = require('../../utils/request')
 const prefs = require('../../utils/prefs')
 const { dateStr, dayTitle } = require('../../utils/format')
-const { tintClass } = require('../../utils/tint')
+
+
+function amountTextOf (tx) {
+  if (!tx) return ''
+  if (tx.amount_cents != null) {
+    const cents = Number(tx.amount_cents)
+    if (!isFinite(cents)) return ''
+    return String(Number((cents / 100).toFixed(2)))
+  }
+  if (tx.amount != null) return String(tx.amount)
+  return ''
+}
+
+function dateOf (tx) {
+  if (!tx) return dateStr(new Date())
+  if (tx.date) return String(tx.date).slice(0, 10)
+  if (tx.occurred_at) return String(tx.occurred_at).slice(0, 10)
+  return dateStr(new Date())
+}
+
+function normalizeAttachment (item) {
+  if (typeof item === 'string') return { url: item, local_path: '', file_id: null }
+  const a = item || {}
+  return {
+    url: a.url || '',
+    local_path: a.local_path || '',
+    file_id: a.file_id != null ? a.file_id : (a.id != null ? a.id : null)
+  }
+}
+
 
 Component({
   options: {
@@ -37,7 +66,8 @@ Component({
     note: '',
     noteOpen: false,
     attachments: [],
-    saving: false
+    saving: false,
+    optionsError: ''
   },
 
   lifetimes: {
@@ -45,6 +75,8 @@ Component({
       this._allCategories = []
       this._accounts = []
       this._members = []
+      this._familyId = ''
+      this._me = null
       this._loaded = false
       this.setData({ today: dateStr(new Date()) })
       this.loadOptions()
@@ -60,43 +92,45 @@ Component({
   methods: {
     noop () {},
 
-    /** 拉取账户 / 分类 / 成员（只在首次和家庭切换后拉取） */
+    /** 复用首页 loadMeta 的账户 / 分类 / 成员缓存，避免重复请求 */
     loadOptions () {
-      if (this._loading || this._loaded) return
+      if (this._loading || this._loaded) return Promise.resolve()
       this._loading = true
+      this.setData({ optionsError: '' })
       const app = getApp()
-      const ready = app && app.ensureReady ? app.ensureReady() : Promise.resolve()
-      ready
-        .then(function () { return request('/me') })
-        .then((me) => {
-          this._familyId = (me && me.family && me.family.id) || ''
-          return Promise.all([
-            request('/accounts'),
-            request('/categories'),
-            this._familyId
-              ? request('/families/' + this._familyId + '/members')
-              : Promise.resolve({ list: [] })
-          ])
-        })
-        .then((res) => {
-          this._allCategories = (res[1].list || []).map(function (c) {
-            return Object.assign({}, c, { tintClass: tintClass(c.id || c.name) })
-          })
-          this._accounts = res[0].list || []
-          this._members = res[2].list || []
+      const task = app && app.loadMeta
+        ? app.loadMeta()
+        : Promise.reject(new Error('家庭数据未就绪'))
+      return task
+        .then((meta) => {
+          const data = meta || {}
+          this._familyId = data.familyId || ''
+          this._me = data.me || null
+          this._allCategories = data.categories || []
+          this._accounts = data.accounts || []
+          this._members = data.members || []
           this._loaded = true
           this.setData({
             accountNames: this._accounts.map(function (a) { return a.name }),
-            memberNames: this._members.map(function (m) { return m.name })
+            memberNames: this._members.map(function (m) { return m.name }),
+            optionsError: ''
           })
           if (this.data.visible) this.initSheet()
         })
-        .catch(function (err) {
-          toastError(err)
+        .catch((err) => {
+          this._loaded = false
+          this.setData({
+            optionsError: (err && err.message) || '加载账户/分类失败'
+          })
         })
         .then(() => {
           this._loading = false
         })
+    },
+
+    retryOptions () {
+      this._loaded = false
+      this.loadOptions()
     },
 
     categoriesOf (type) {
@@ -135,21 +169,33 @@ Component({
       let accountIndex = this.indexById(this._accounts, accountId)
       if (accountIndex < 0) accountIndex = 0
 
-      const memberId = (tx && tx.member_id) || prefs.getLastMember()
+      // 新记一笔默认成员优先选当前用户本人，其次沿用上次选择
+      const selfId = this._me && this._me.id != null ? this._me.id : ''
+      let selfIndex = this.indexById(this._members, selfId)
+      if (selfIndex < 0 && this._me && this._me.name) {
+        for (let i = 0; i < this._members.length; i++) {
+          if (this._members[i].name === this._me.name) {
+            selfIndex = i
+            break
+          }
+        }
+      }
+      const fallbackMemberId = selfIndex >= 0
+        ? this._members[selfIndex].id
+        : prefs.getLastMember()
+      const memberId = (tx && tx.member_id) || fallbackMemberId
       let memberIndex = this.indexById(this._members, memberId)
       if (memberIndex < 0) memberIndex = 0
 
       let toAccountIndex = this.indexById(this._accounts, tx && tx.to_account_id)
       if (toAccountIndex < 0) toAccountIndex = accountIndex === 0 ? 1 : 0
 
-      const date = (tx && tx.date) || dateStr(new Date())
-      const attachments = ((tx && tx.attachments) || []).map(function (url) {
-        return { url: url, local_path: '' }
-      })
+      const date = dateOf(tx)
+      const attachments = ((tx && tx.attachments) || []).map(normalizeAttachment)
 
       this.setData({
         type: type,
-        amountText: tx ? String(tx.amount) : '',
+        amountText: amountTextOf(tx),
         categories: categories,
         categoryId: categoryId,
         currentCategory: categories.filter(function (c) { return c.id === categoryId })[0] || {},
@@ -237,6 +283,14 @@ Component({
     },
 
     chooseAttachment () {
+      if (this._loading) {
+        wx.showToast({ title: '数据加载中，请稍候', icon: 'none' })
+        return
+      }
+      if (!this._familyId) {
+        wx.showToast({ title: '家庭信息未就绪', icon: 'none' })
+        return
+      }
       const remain = 3 - this.data.attachments.length
       wx.chooseMedia({
         count: remain,
@@ -246,11 +300,19 @@ Component({
           const files = (res.tempFiles || []).map(function (f) { return f.tempFilePath })
           if (!files.length) return
           wx.showLoading({ title: '上传中', mask: true })
-          const tasks = files.map(function (path) { return upload(path) })
+          const familyId = this._familyId
+          const tasks = files.map(function (path) {
+            return upload(path, { family_id: familyId })
+          })
           Promise.all(tasks)
             .then((results) => {
               const added = results.map(function (r) {
-                return { url: r.url, local_path: r.local_path || '' }
+                const fileId = r && r.file_id != null ? r.file_id : (r && r.id != null ? r.id : null)
+                return {
+                  url: (r && r.url) || '',
+                  local_path: (r && r.local_path) || '',
+                  file_id: fileId
+                }
               })
               this.setData({ attachments: this.data.attachments.concat(added) })
             })
@@ -274,23 +336,37 @@ Component({
     onSubmit () {
       if (this.data.saving) return
       const amount = Number(this.data.amountText)
-      if (!amount || amount <= 0) {
+      const amountCents = Math.round(amount * 100)
+      if (!amount || amount <= 0 || !isFinite(amountCents) || amountCents <= 0) {
         wx.showToast({ title: '请输入金额', icon: 'none' })
+        return
+      }
+      if (!this._familyId) {
+        wx.showToast({ title: '家庭信息未就绪', icon: 'none' })
         return
       }
       const account = this._accounts[this.data.accountIndex]
       const toAccount = this._accounts[this.data.toAccountIndex]
       const member = this._members[this.data.memberIndex]
+      const editing = this.data.transaction || null
       const payload = {
         type: this.data.type,
-        amount: amount,
-        category_id: this.data.type === 'transfer' ? '' : this.data.categoryId,
-        account_id: account ? account.id : '',
-        to_account_id: this.data.type === 'transfer' ? (toAccount ? toAccount.id : '') : '',
-        member_id: this.data.type === 'transfer' ? '' : (member ? member.id : ''),
-        date: this.data.date,
+        amount_cents: amountCents,
+        account_id: account ? account.id : null,
+        occurred_at: this.data.date,
         note: (this.data.note || '').trim(),
-        attachments: this.data.attachments.map(function (a) { return a.url })
+        attachment_ids: this.data.attachments
+          .map(function (a) { return a.file_id })
+          .filter(function (id) { return id != null })
+      }
+      if (editing && editing.occurred_at && String(editing.occurred_at).slice(0, 10) === this.data.date) {
+        payload.occurred_at = editing.occurred_at
+      }
+      if (this.data.type === 'transfer') {
+        payload.to_account_id = toAccount ? toAccount.id : null
+      } else {
+        payload.category_id = this.data.categoryId
+        payload.member_id = member ? member.id : null
       }
       if (!payload.account_id) {
         wx.showToast({ title: '请选择账户', icon: 'none' })
@@ -309,8 +385,8 @@ Component({
         return
       }
 
-      const editing = this.data.transaction
-      const path = editing ? '/transactions/' + editing.id : '/transactions'
+      const basePath = '/families/' + this._familyId + '/transactions'
+      const path = editing ? basePath + '/' + editing.id : basePath
       this.setData({ saving: true })
       request(path, { method: editing ? 'PUT' : 'POST', data: payload })
         .then((res) => {
@@ -322,7 +398,8 @@ Component({
           })
           prefs.pushRecentCategory(payload.category_id)
           getApp().markDirty()
-          this.triggerEvent('saved', { transaction: res && res.transaction, editing: !!editing })
+          const saved = res && res.transaction ? res.transaction : res
+          this.triggerEvent('saved', { transaction: saved, editing: !!editing })
           this.triggerEvent('close')
           this.setData({ saving: false })
         })

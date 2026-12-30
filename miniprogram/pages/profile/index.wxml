@@ -4,7 +4,7 @@
     <view class="card profile__user">
       <view class="profile__avatar tint-4">{{user.initial}}</view>
       <view class="profile__info">
-        <text class="profile__name">{{user.nickname || '微信用户'}}</text>
+        <text class="profile__name">{{user.name || '微信用户'}}</text>
         <view class="profile__meta">
           <text class="tag">{{family.role_label || '成员'}}</text>
           <text class="muted profile__family">{{family.name || '未加入家庭'}}</text>
@@ -43,6 +43,12 @@
         <view class="cell__icon">预</view>
         <text class="cell__label">月预算</text>
         <text class="cell__extra">{{budgetText}}</text>
+        <text class="cell__arrow">›</text>
+      </view>
+      <view class="cell" bindtap="goVotes">
+        <view class="cell__icon">投</view>
+        <text class="cell__label">家庭投票</text>
+        <text class="cell__extra">{{voteOpenCount}} 个进行中</text>
         <text class="cell__arrow">›</text>
       </view>
       <view class="cell" bindtap="goExport">

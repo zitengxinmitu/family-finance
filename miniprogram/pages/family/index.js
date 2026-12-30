@@ -1,5 +1,11 @@
 const { request, toastError } = require('../../utils/request')
 const { tintClass } = require('../../utils/tint')
+const {
+  currentFamily,
+  familyRoleLabel,
+  memberCountText,
+  listOf
+} = require('../../utils/family')
 
 Page({
   data: {
@@ -13,17 +19,24 @@ Page({
   },
 
   load () {
-    request('/families')
+    Promise.all([request('/me'), request('/families')])
       .then((res) => {
-        const list = (res.list || []).map(function (item) {
+        const me = res[0] || {}
+        const current = currentFamily(me) || {}
+        const currentId = current.id != null ? String(current.id) : ''
+        const list = listOf(res[1]).map(function (item) {
+          const created = item.created_at ? String(item.created_at).slice(0, 10) : ''
           return Object.assign({}, item, {
             initial: String(item.name || '家').slice(0, 1),
+            role_label: familyRoleLabel(item, me),
+            metaText: memberCountText(item) + (created ? ' · 创建于 ' + created : ''),
+            isCurrent: currentId !== '' && String(item.id) === currentId,
             tintClass: tintClass(item.id || item.name)
           })
         })
         this.setData({
           families: list,
-          currentId: res.current_family_id || '',
+          currentId: currentId,
           loading: false
         })
       })
@@ -35,17 +48,20 @@ Page({
 
   onSwitch (e) {
     const id = e.currentTarget.dataset.id
-    if (!id || id === this.data.currentId) return
+    if (id === undefined || id === null || id === '') return
+    if (String(id) === String(this.data.currentId)) return
     wx.showLoading({ title: '切换中', mask: true })
     request('/families/' + id + '/switch', { method: 'POST' })
       .then(() => {
         wx.hideLoading()
-        this.setData({ currentId: id })
-        getApp().markDirty()
+        const app = getApp()
+        // 清空当前家庭的账户 / 分类 / 成员缓存
+        if (app.invalidateMeta) app.invalidateMeta()
+        if (app.globalData) app.globalData.family = null
+        if (app.markDirty) app.markDirty()
+        this.setData({ currentId: String(id) })
         wx.showToast({ title: '已切换家庭', icon: 'success' })
-        setTimeout(function () {
-          wx.navigateBack()
-        }, 500)
+        this.load()
       })
       .catch((err) => {
         wx.hideLoading()

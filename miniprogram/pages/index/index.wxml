@@ -14,112 +14,127 @@
       <view class="home__avatar tint-4" bindtap="goProfile">{{userInitial}}</view>
     </view>
 
-    <!-- 公告：只展示 1 条未读 -->
-    <view class="notice" wx:if="{{notice}}" bindtap="goNotice">
-      <text class="notice__badge">公告</text>
-      <text class="notice__title ellipsis">{{notice.title}}</text>
-      <view class="notice__dot"></view>
-      <text class="notice__arrow">›</text>
+    <!-- 加载失败：错误态 + 重试 -->
+    <view class="card error-state" wx:if="{{loadError}}">
+      <text class="error-state__text">{{loadError}}</text>
+      <view class="error-state__btn" bindtap="retry">重试</view>
     </view>
 
-    <!-- 本月收支：收入｜支出｜结余 -->
-    <view class="card hero">
-      <text class="hero__label">本月收支</text>
-      <view class="hero__split">
-        <view class="hero__col">
-          <text class="hero__col-label">收入</text>
-          <text class="hero__col-value num text-income">¥{{incomeText}}</text>
-        </view>
-        <view class="hero__vline"></view>
-        <view class="hero__col">
-          <text class="hero__col-label">支出</text>
-          <text class="hero__col-value num">¥{{expenseText}}</text>
-        </view>
-        <view class="hero__vline"></view>
-        <view class="hero__col">
-          <text class="hero__col-label">结余</text>
-          <text class="hero__col-value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+    <block wx:if="{{!loadError}}">
+      <!-- 公告：只展示 1 条未读 + 查看全部入口 -->
+      <view class="notice" wx:if="{{notice}}" bindtap="goNotice">
+        <text class="notice__badge">公告</text>
+        <text class="notice__title ellipsis">{{notice.title}}</text>
+        <view class="notice__dot"></view>
+        <text class="notice__more" catchtap="goAnnouncements">查看全部</text>
+        <text class="notice__arrow">›</text>
+      </view>
+      <view class="notice notice--all" wx:elif="{{!loading}}" bindtap="goAnnouncements">
+        <text class="notice__badge">公告</text>
+        <text class="notice__title ellipsis">暂无未读公告</text>
+        <text class="notice__more">查看全部</text>
+        <text class="notice__arrow">›</text>
+      </view>
+
+      <!-- 本月收支：收入｜支出｜结余 -->
+      <view class="card hero">
+        <text class="hero__label">本月收支</text>
+        <view class="hero__split">
+          <view class="hero__col">
+            <text class="hero__col-label">收入</text>
+            <text class="hero__col-value num text-income">¥{{incomeText}}</text>
+          </view>
+          <view class="hero__vline"></view>
+          <view class="hero__col">
+            <text class="hero__col-label">支出</text>
+            <text class="hero__col-value num">¥{{expenseText}}</text>
+          </view>
+          <view class="hero__vline"></view>
+          <view class="hero__col">
+            <text class="hero__col-label">结余</text>
+            <text class="hero__col-value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
+          </view>
         </view>
       </view>
-    </view>
 
-    <!-- 总预算 -->
-    <view class="card budget" wx:if="{{budgetLoaded}}">
-      <block wx:if="{{hasBudget}}">
-        <view class="row-between">
-          <text class="card-title">本月总预算</text>
-          <text class="muted">已用 {{budgetPercentText}}</text>
-        </view>
-        <view class="budget__numbers">
-          <text class="budget__used num">¥{{budgetUsedText}}</text>
-          <text class="budget__total">/ ¥{{budgetTotalText}}</text>
-        </view>
-        <view class="progress">
-          <view class="progress-bar {{budgetStatus === 'over' ? 'progress-bar--over' : budgetStatus === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{budgetBarWidth}}%"></view>
-        </view>
-        <view class="row-between budget__foot">
-          <text class="muted {{budgetStatus === 'over' ? 'text-danger' : ''}}">{{budgetTip}}</text>
-          <text class="muted" bindtap="goBudgets">管理预算 ›</text>
-        </view>
-      </block>
-      <block wx:else>
-        <view class="row-between">
-          <text class="card-title">本月总预算</text>
-          <text class="muted" bindtap="goBudgets">去设置 ›</text>
-        </view>
-        <text class="budget__empty">还没有设置本月预算，设置后可查看执行进度</text>
-      </block>
-    </view>
-
-    <!-- 分类预算 -->
-    <block wx:if="{{categoryBudgets.length}}">
-      <view class="section">
-        <text class="section-title">分类预算</text>
-        <text class="section-more">{{categoryBudgets.length}} 项</text>
-      </view>
-      <scroll-view class="catbudget" scroll-x enhanced show-scrollbar="{{false}}">
-        <view class="catbudget__item" wx:for="{{categoryBudgets}}" wx:key="category_id">
+      <!-- 总预算 -->
+      <view class="card budget" wx:if="{{budgetLoaded}}">
+        <block wx:if="{{hasBudget}}">
           <view class="row-between">
-            <view class="row catbudget__name">
-              <view class="catbudget__dot {{item.tintClass}}"></view>
-              <text class="ellipsis">{{item.category_name}}</text>
+            <text class="card-title">本月总预算</text>
+            <text class="muted">已用 {{budgetPercentText}}</text>
+          </view>
+          <view class="budget__numbers">
+            <text class="budget__used num">¥{{budgetUsedText}}</text>
+            <text class="budget__total">/ ¥{{budgetTotalText}}</text>
+          </view>
+          <view class="progress">
+            <view class="progress-bar {{budgetStatus === 'over' ? 'progress-bar--over' : budgetStatus === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{budgetBarWidth}}%"></view>
+          </view>
+          <view class="row-between budget__foot">
+            <text class="muted {{budgetStatus === 'over' ? 'text-danger' : ''}}">{{budgetTip}}</text>
+            <text class="muted" bindtap="goBudgets">管理预算 ›</text>
+          </view>
+        </block>
+        <block wx:else>
+          <view class="row-between">
+            <text class="card-title">本月总预算</text>
+            <text class="muted" bindtap="goBudgets">去设置 ›</text>
+          </view>
+          <text class="budget__empty">还没有设置本月预算，设置后可查看执行进度</text>
+        </block>
+      </view>
+
+      <!-- 分类预算 -->
+      <block wx:if="{{categoryBudgets.length}}">
+        <view class="section">
+          <text class="section-title">分类预算</text>
+          <text class="section-more">{{categoryBudgets.length}} 项</text>
+        </view>
+        <scroll-view class="catbudget" scroll-x enhanced show-scrollbar="{{false}}">
+          <view class="catbudget__item" wx:for="{{categoryBudgets}}" wx:key="category_id">
+            <view class="row-between">
+              <view class="row catbudget__name">
+                <view class="catbudget__dot {{item.tintClass}}"></view>
+                <text class="ellipsis">{{item.category_name}}</text>
+              </view>
+              <text class="catbudget__percent {{item.status === 'over' ? 'text-danger' : ''}}">{{item.percentText}}</text>
             </view>
-            <text class="catbudget__percent {{item.status === 'over' ? 'text-danger' : ''}}">{{item.percentText}}</text>
+            <text class="catbudget__used num">¥{{item.usedText}}</text>
+            <text class="catbudget__budget">预算 ¥{{item.amountText}}</text>
+            <view class="progress catbudget__progress">
+              <view class="progress-bar {{item.status === 'over' ? 'progress-bar--over' : item.status === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{item.barWidth}}%"></view>
+            </view>
           </view>
-          <text class="catbudget__used num">¥{{item.usedText}}</text>
-          <text class="catbudget__budget">预算 ¥{{item.amountText}}</text>
-          <view class="progress catbudget__progress">
-            <view class="progress-bar {{item.status === 'over' ? 'progress-bar--over' : item.status === 'warn' ? 'progress-bar--warn' : ''}}" style="width: {{item.barWidth}}%"></view>
+        </scroll-view>
+      </block>
+
+      <!-- 最近 5 笔 -->
+      <view class="section">
+        <text class="section-title">最近流水</text>
+        <text class="section-more" bindtap="goTransactions">全部 ›</text>
+      </view>
+
+      <view class="card card--list" wx:if="{{recent.length}}">
+        <view class="tx" wx:for="{{recent}}" wx:key="id" bindtap="goTransactions">
+          <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
+          <view class="tx__main">
+            <text class="tx__name ellipsis">{{item.category_name}}</text>
+            <text class="tx__sub ellipsis">{{item.note || item.account_name || '无备注'}}</text>
           </view>
-        </view>
-      </scroll-view>
-    </block>
-
-    <!-- 最近 5 笔 -->
-    <view class="section">
-      <text class="section-title">最近流水</text>
-      <text class="section-more" bindtap="goTransactions">全部 ›</text>
-    </view>
-
-    <view class="card card--list" wx:if="{{recent.length}}">
-      <view class="tx" wx:for="{{recent}}" wx:key="id" bindtap="goTransactions">
-        <view class="cat-icon {{item.tintClass}}">{{item.category_icon}}</view>
-        <view class="tx__main">
-          <text class="tx__name ellipsis">{{item.category_name}}</text>
-          <text class="tx__sub ellipsis">{{item.note || item.account_name || '无备注'}}</text>
-        </view>
-        <view class="tx__right">
-          <text class="tx__amount num {{item.type === 'income' ? 'text-income' : item.type === 'transfer' ? 'muted' : ''}}">{{item.amountText}}</text>
-          <text class="tx__date">{{item.dateShort}} · {{item.member_name}}</text>
+          <view class="tx__right">
+            <text class="tx__amount num {{item.type === 'income' ? 'text-income' : item.type === 'transfer' ? 'muted' : ''}}">{{item.amountText}}</text>
+            <text class="tx__date">{{item.dateShort}} · {{item.member_name}}</text>
+          </view>
         </view>
       </view>
-    </view>
 
-    <view class="card" wx:elif="{{!loading}}">
-      <empty-state text="这个月还没有流水" hint="点击右下角「记一笔」开始记录" mark="＋" />
-    </view>
+      <view class="card" wx:elif="{{!loading}}">
+        <empty-state text="这个月还没有流水" hint="点击右下角「记一笔」开始记录" mark="＋" />
+      </view>
 
-    <view class="loading" wx:if="{{loading}}">加载中…</view>
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+    </block>
   </view>
 
   <!-- 悬浮记一笔 -->
@@ -129,6 +144,7 @@
   </view>
 
   <record-sheet
+    id="record-sheet"
     visible="{{sheetVisible}}"
     transaction="{{editingTransaction}}"
     bind:close="closeRecord"

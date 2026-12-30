@@ -139,6 +139,22 @@ function shiftMonth (key, offset) {
   return monthKey(d)
 }
 
+/** 公告等场景的友好日期：2026年12月29日 23:24 */
+function friendlyDateTime (value) {
+  if (!value) return ''
+  const raw = String(value)
+  let d = new Date(raw.replace(' ', 'T'))
+  if (isNaN(d.getTime())) {
+    const head = raw.slice(0, 10)
+    const parts = head.split('-')
+    if (parts.length < 3) return raw
+    d = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+  }
+  if (isNaN(d.getTime())) return raw
+  return d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
+    pad2(d.getHours()) + ':' + pad2(d.getMinutes())
+}
+
 module.exports = {
   WEEK,
   dateStr,
@@ -156,5 +172,6 @@ module.exports = {
   percent,
   percentText,
   ratioText,
-  shiftMonth
+  shiftMonth,
+  friendlyDateTime
 }

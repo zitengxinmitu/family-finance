@@ -1,5 +1,6 @@
 const { request, toastError } = require('../../utils/request')
 const { tintClass } = require('../../utils/tint')
+const { currentFamily, listOf } = require('../../utils/family')
 
 const DESC = {
   owner: '创建者，拥有全部权限',
@@ -21,23 +22,35 @@ Page({
   load () {
     request('/me')
       .then(function (me) {
-        const familyId = (me && me.family && me.family.id) || ''
+        const family = currentFamily(me) || {}
+        const familyId = family.id != null ? family.id : ''
         return Promise.all([
-          Promise.resolve(me),
-          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] })
+          Promise.resolve({ family: family }),
+          familyId ? request('/families/' + familyId + '/members') : Promise.resolve([])
         ])
       })
       .then((res) => {
-        const me = res[0] || {}
-        const members = (res[1].list || []).map(function (m) {
+        const family = (res[0] && res[0].family) || {}
+        const members = listOf(res[1]).map(function (m) {
+          const role = m.role || 'member'
           return Object.assign({}, m, {
-            desc: DESC[m.role] || '家庭记账成员',
-            tintClass: tintClass(m.id || m.name)
+            id: m.user_id != null ? m.user_id : m.id,
+            initial: String(m.name || '?').slice(0, 1),
+            role: role,
+            role_label: m.is_owner
+              ? '创建者'
+              : role === 'admin'
+                ? '管理员'
+                : role === 'bookkeeper'
+                  ? '记账员'
+                  : '成员',
+            desc: DESC[role] || '家庭记账成员',
+            tintClass: tintClass(m.user_id || m.name)
           })
         })
         this.setData({
           members: members,
-          familyName: (me.family && me.family.name) || '',
+          familyName: family.name || '',
           loading: false
         })
       })

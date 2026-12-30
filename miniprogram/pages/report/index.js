@@ -1,4 +1,4 @@
-const { request, toastError } = require('../../utils/request')
+const { request } = require('../../utils/request')
 const {
   money,
   yuan,
@@ -9,6 +9,7 @@ const {
   ratioText
 } = require('../../utils/format')
 const { TINT_COLORS, tintClass, tintColor } = require('../../utils/tint')
+const { reportYuan } = require('../../utils/ledger')
 
 const COLORS = {
   income: '#12B76A',
@@ -36,11 +37,14 @@ Page({
     byCategory: [],
     trend: [],
     members: [],
+    accounts: [],
     hasMemberExpense: false,
     categoryConclusion: '',
     trendConclusion: '',
     memberConclusion: '',
-    loading: true
+    loading: true,
+    loadError: '',
+    trendPlaceholder: ''
   },
 
   onLoad () {
@@ -70,34 +74,81 @@ Page({
   },
 
   load (fromPullDown) {
-    if (!fromPullDown) this.setData({ loading: true })
-    request('/reports/monthly', { data: { month: this.data.month } })
+    if (!fromPullDown) this.setData({ loading: true, loadError: '' })
+    else this.setData({ loadError: '' })
+    const app = getApp()
+    const ready = app.ensureReady ? app.ensureReady() : Promise.resolve()
+    ready
+      .then(function () { return app.loadMeta ? app.loadMeta() : Promise.resolve(null) })
+      .then((meta) => {
+        const familyId = meta && meta.familyId ? meta.familyId : ''
+        if (!familyId) throw new Error('未找到当前家庭')
+        return request('/reports/monthly', {
+          data: { family_id: familyId, period: this.data.month }
+        })
+      })
       .then((report) => {
-        const expenseTotal = Number(report.expense) || 0
-        const byCategory = (report.by_category || [])
+        const incomeTotal = reportYuan(report, 'income')
+        const expenseTotal = reportYuan(report, 'expense')
+        const balance = report.balance_cents != null
+          ? Number(report.balance_cents) / 100
+          : (incomeTotal - expenseTotal)
+        const byCategory = (Array.isArray(report.by_category) ? report.by_category : [])
           .filter(function (item) { return item.type !== 'income' })
-          .slice()
-          .sort(function (a, b) { return Number(b.amount) - Number(a.amount) })
           .map(function (item) {
-            const key = item.category_id || item.name
-            const missing = item.category_missing || !item.category_id
+            const amount = item.amount_cents != null
+              ? Number(item.amount_cents) / 100
+              : (Number(item.amount) || 0)
+            const name = item.name || item.category_name || '未分类'
+            const key = item.category_id || name
+            const missing = item.category_missing != null ? item.category_missing : !item.category_id
             return Object.assign({}, item, {
-              amountText: money(item.amount),
-              percentText: percentText(item.amount, expenseTotal),
+              name: name,
+              amount: amount,
+              amountText: money(amount),
+              percentText: percentText(amount, expenseTotal),
               tintClass: tintClass(key, missing),
               tintColor: missing ? COLORS.muted : tintColor(key)
             })
           })
-        const trend = (report.trend || []).map(function (item) {
+          .sort(function (a, b) { return Number(b.amount) - Number(a.amount) })
+
+        const rawTrend = Array.isArray(report.trend) ? report.trend : []
+        const trend = rawTrend.map(function (item) {
+          const period = item.period || item.month || ''
+          const income = item.income_cents != null
+            ? Number(item.income_cents) / 100
+            : (Number(item.income) || 0)
+          const expense = item.expense_cents != null
+            ? Number(item.expense_cents) / 100
+            : (Number(item.expense) || 0)
           return Object.assign({}, item, {
-            label: shortMonth(item.month),
-            income: Number(item.income) || 0,
-            expense: Number(item.expense) || 0
+            period: period,
+            month: period,
+            label: shortMonth(period),
+            income: income,
+            expense: expense
           })
-        })
-        const rawMembers = (report.by_member || []).slice().sort(function (a, b) {
-          return Number(b.amount) - Number(a.amount)
-        })
+        }).sort(function (a, b) { return a.period < b.period ? -1 : (a.period > b.period ? 1 : 0) })
+
+        const rawMembers = (Array.isArray(report.by_member) ? report.by_member : []).map(function (item) {
+          const income = item.income_cents != null
+            ? Number(item.income_cents) / 100
+            : (Number(item.income) || 0)
+          const expense = item.expense_cents != null
+            ? Number(item.expense_cents) / 100
+            : (Number(item.amount) || 0)
+          const name = item.name || '未知成员'
+          return Object.assign({}, item, {
+            name: name,
+            initial: item.initial || String(name).slice(0, 1),
+            income: income,
+            expense: expense,
+            amount: expense,
+            incomeText: money(income),
+            expenseText: money(expense)
+          })
+        }).sort(function (a, b) { return Number(b.amount) - Number(a.amount) })
         const maxMember = rawMembers.reduce(function (acc, item) {
           return Math.max(acc, Number(item.amount) || 0)
         }, 0)
@@ -115,34 +166,81 @@ Page({
         const hasMemberExpense = expenseTotal > 0 && members.some(function (item) {
           return item.amount > 0
         })
-        const balance = Number(report.balance) || 0
+
+        const rawAccounts = (Array.isArray(report.by_account) ? report.by_account : []).map(function (item) {
+          const income = item.income_cents != null
+            ? Number(item.income_cents) / 100
+            : (Number(item.income) || 0)
+          const expense = item.expense_cents != null
+            ? Number(item.expense_cents) / 100
+            : (Number(item.expense) || 0)
+          const name = item.name || '未命名账户'
+          return Object.assign({}, item, {
+            name: name,
+            initial: String(name).slice(0, 1),
+            income: income,
+            expense: expense,
+            amount: expense
+          })
+        }).sort(function (a, b) {
+          return (Number(b.expense) - Number(a.expense)) || (Number(b.income) - Number(a.income))
+        })
+        const maxAccountExpense = rawAccounts.reduce(function (acc, item) {
+          return Math.max(acc, Number(item.expense) || 0)
+        }, 0)
+        const accounts = rawAccounts.map(function (item) {
+          const expense = Number(item.expense) || 0
+          const income = Number(item.income) || 0
+          const key = item.account_id != null ? item.account_id : item.name
+          return Object.assign({}, item, {
+            account_key: String(key),
+            income: income,
+            expense: expense,
+            incomeText: money(income),
+            expenseText: money(expense),
+            percentText: percentText(expense, expenseTotal),
+            barWidth: maxAccountExpense && expense > 0
+              ? Math.max(2, Math.round((expense / maxAccountExpense) * 100))
+              : 0,
+            tintClass: tintClass(key)
+          })
+        })
 
         this.setData({
-          count: report.count || 0,
-          incomeText: money(report.income),
-          expenseText: money(report.expense),
+          count: report.count != null ? Number(report.count) : 0,
+          incomeText: money(incomeTotal),
+          expenseText: money(expenseTotal),
           balance: balance,
           balanceText: yuan(balance),
           byCategory: byCategory,
           trend: trend,
           members: members,
+          accounts: accounts,
           hasMemberExpense: hasMemberExpense,
           categoryConclusion: this.buildCategoryConclusion(byCategory, expenseTotal),
           trendConclusion: this.buildTrendConclusion(trend),
           memberConclusion: this.buildMemberConclusion(members, hasMemberExpense),
-          loading: false
+          loading: false,
+          loadError: '',
+          trendPlaceholder: trend.length ? '' : '趋势数据暂未生成，稍后再看'
         }, () => {
           this.drawRing()
           this.drawTrend()
         })
       })
       .catch((err) => {
-        this.setData({ loading: false })
-        toastError(err)
+        this.setData({
+          loading: false,
+          loadError: (err && err.message) || '加载失败，请重试'
+        })
       })
       .then(function () {
         wx.stopPullDownRefresh()
       })
+  },
+
+  retryLoad () {
+    this.load()
   },
 
   /* ---------- 结论文案（完整展示，不截断） ---------- */

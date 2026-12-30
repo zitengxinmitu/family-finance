@@ -197,6 +197,124 @@ function defaultAnnouncements (familyId) {
   ]
 }
 
+function stamp (d) {
+  function p (n) { return n < 10 ? '0' + n : '' + n }
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' +
+    p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds())
+}
+
+function offsetHours (now, hours) {
+  return new Date(now.getTime() + hours * 3600 * 1000)
+}
+
+/**
+ * 演示投票数据：覆盖 2/3/4 个选项、0 票、平票、100%、已结束、过期自动结束等场景
+ * 仅给默认家庭「温馨小家」生成，其他家庭返回空列表
+ */
+function defaultVotes (familyId, members) {
+  if ((familyId || 'fam_home') !== 'fam_home') return []
+  const list = members && members.length ? members : MEMBERS
+  const hasSeedMembers = list.some(function (m) { return m.id === 'm_dad' })
+  if (!hasSeedMembers) return []
+
+  const now = new Date()
+  function byId (id) {
+    const hit = list.filter(function (m) { return m.id === id })[0]
+    return { id: id, name: hit ? hit.name : id }
+  }
+  function opts (labels) {
+    return labels.map(function (label, index) {
+      return { id: 'o' + (index + 1), label: label }
+    })
+  }
+  return [
+    {
+      id: 'v_1',
+      family_id: 'fam_home',
+      question: '周末家庭聚餐吃什么？',
+      description: '本周六晚上，想听听大家的意见。',
+      options: opts(['火锅', '日料']),
+      ballots: { m_dad: 'o1', m_mom: 'o1', m_girl: 'o2' },
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, 72)),
+      created_at: stamp(offsetHours(now, -24)),
+      status: 'open'
+    },
+    {
+      id: 'v_2',
+      family_id: 'fam_home',
+      question: '春节旅行更想去哪里？',
+      description: '',
+      options: opts(['云南', '海南']),
+      ballots: { m_mom: 'o1', m_girl: 'o2', m_boy: 'o2' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, 168)),
+      created_at: stamp(offsetHours(now, -48)),
+      status: 'open'
+    },
+    {
+      id: 'v_3',
+      family_id: 'fam_home',
+      question: '客厅要不要换投影仪？',
+      description: '预算 4000 元左右。',
+      options: opts(['换投影仪', '先不换', '再等等']),
+      ballots: { m_girl: 'o1', m_boy: 'o2', m_mom: 'o3' },
+      created_by: byId('m_dad'),
+      ends_at: null,
+      created_at: stamp(offsetHours(now, -72)),
+      status: 'open'
+    },
+    {
+      id: 'v_4',
+      family_id: 'fam_home',
+      question: '下个月家庭预算怎么分配？',
+      description: '',
+      options: opts(['多留餐饮', '多留教育', '多留娱乐', '多留储蓄']),
+      ballots: {},
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, 120)),
+      created_at: stamp(offsetHours(now, -4)),
+      status: 'open'
+    },
+    {
+      id: 'v_5',
+      family_id: 'fam_home',
+      question: '要不要买扫地机器人？',
+      description: '家里的旧吸尘器已经用了五年。',
+      options: opts(['买', '不买']),
+      ballots: { m_dad: 'o1', m_mom: 'o1', m_girl: 'o1', m_boy: 'o2' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, 48)),
+      created_at: stamp(offsetHours(now, -240)),
+      status: 'closed'
+    },
+    {
+      id: 'v_6',
+      family_id: 'fam_home',
+      question: '晚饭后要不要一起散步？',
+      description: '',
+      options: opts(['一起散步', '各自休息']),
+      ballots: { m_dad: 'o1', m_mom: 'o1', m_girl: 'o1', m_boy: 'o1' },
+      created_by: byId('m_dad'),
+      ends_at: stamp(offsetHours(now, -24)),
+      created_at: stamp(offsetHours(now, -192)),
+      status: 'open'
+    },
+    {
+      id: 'v_7',
+      family_id: 'fam_home',
+      question: '阳台要不要种花？',
+      description: '',
+      options: opts(['种花', '种菜']),
+      ballots: { m_dad: 'o1', m_mom: 'o2', m_girl: 'o1', m_boy: 'o2' },
+      created_by: byId('m_mom'),
+      ends_at: stamp(offsetHours(now, -120)),
+      created_at: stamp(offsetHours(now, -360)),
+      status: 'closed'
+    }
+  ]
+}
+
 function buildDb () {
   const now = new Date()
   const current = monthKey(now)
@@ -212,15 +330,17 @@ function buildDb () {
     version: 1,
     user: {
       id: 'u_1',
+      name: '陈小满',
       nickname: '陈小满',
+      avatar: null,
       phone: '138****6021',
       initial: '陈',
       color: '#0E7490'
     },
     current_family_id: 'fam_home',
     families: [
-      { id: 'fam_home', name: '温馨小家', role: 'owner', role_label: '创建者', member_count: MEMBERS.length, created_at: '2024-03-08' },
-      { id: 'fam_parents', name: '爸妈的家', role: 'member', role_label: '成员', member_count: 2, created_at: '2025-01-12' }
+      { id: 'fam_home', name: '温馨小家', owner_id: 'm_dad', role: 'owner', role_label: '创建者', member_count: MEMBERS.length, created_at: '2024-03-08', updated_at: '2024-03-08' },
+      { id: 'fam_parents', name: '爸妈的家', owner_id: 'm_gp1', role: 'member', role_label: '成员', member_count: 2, created_at: '2025-01-12', updated_at: '2025-01-12' }
     ],
     members: {
       fam_home: MEMBERS,
@@ -242,6 +362,7 @@ function buildDb () {
       }
     }),
     transactions: transactions,
+    votes: defaultVotes('fam_home', MEMBERS),
     announcements: defaultAnnouncements('fam_home'),
     budgets: {
       ['fam_home:' + current]: {
@@ -267,6 +388,7 @@ function buildDb () {
         content: '<p>本月餐饮预算已使用 <strong>80%</strong>，请合理规划接下来的家庭开支。</p><p>如需要调整预算，可在「预算」页面修改。</p>',
         status: 'published',
         published_at: day3 + ' 10:00:00',
+        is_read: true,
         created_at: day3 + ' 09:50:00',
         updated_at: day3 + ' 10:00:00'
       },
@@ -304,4 +426,4 @@ function buildDb () {
   }
 }
 
-module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements }
+module.exports = { buildDb, BUDGET_ITEMS, defaultAnnouncements, defaultVotes }

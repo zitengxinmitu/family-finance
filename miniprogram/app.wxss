@@ -196,6 +196,32 @@ view, text, scroll-view, input, textarea, button {
   color: #F04438;
 }
 
+/* 请求失败错误态 */
+.error-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 40rpx 28rpx;
+}
+
+.error-state__text {
+  font-size: 26rpx;
+  color: #8A9099;
+  line-height: 1.6;
+  text-align: center;
+}
+
+.error-state__btn {
+  margin-top: 20rpx;
+  height: 64rpx;
+  line-height: 64rpx;
+  padding: 0 40rpx;
+  border-radius: 32rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 25rpx;
+}
+
 /* 按钮 */
 .btn {
   height: 88rpx;

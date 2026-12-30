@@ -316,6 +316,10 @@
   margin: 20rpx 24rpx 0;
 }
 
+.flow__error {
+  margin: 20rpx 24rpx 0;
+}
+
 /* 悬浮新增：统一底部安全区 */
 .list-fab {
   position: fixed;

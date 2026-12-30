@@ -55,10 +55,20 @@ function unwrap (body) {
   return body
 }
 
+function hasChinese (text) {
+  return /[\u4e00-\u9fa5]/.test(String(text || ''))
+}
+
 function errorMessage (body, statusCode) {
   if (body && typeof body === 'object') {
-    if (body.message) return body.message
-    if (body.error) return body.error
+    const message = body.message || body.error
+    if (message) {
+      // 后端框架默认英文提示不直接展示给用户
+      if (hasChinese(message)) return message
+      if (statusCode === 403 || /unauthorized/i.test(String(message))) {
+        return '没有权限执行该操作'
+      }
+    }
   }
   if (statusCode === 403) return '没有权限执行该操作'
   if (statusCode === 404) return '数据不存在'
@@ -111,6 +121,17 @@ function login () {
     task = mock.request({ url: '/auth/login', method: 'POST', data: {}, delay: 120 }).then(function (data) {
       setToken(data.token)
       return data
+    })
+  } else if (getToken()) {
+    // 已有 token（含本地联调注入）时先校验复用，失效则清掉重新走 wx.login
+    task = request('/me', { retried: true }).then(function (me) {
+      return { token: getToken(), user: me, families: (me && me.families) || [] }
+    }, function (err) {
+      if (err && err.code === 401) {
+        setToken('')
+        return wxLogin()
+      }
+      throw err
     })
   } else {
     task = wxLogin()

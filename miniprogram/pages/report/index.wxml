@@ -14,103 +14,138 @@
       </view>
     </view>
 
-    <!-- 概览：收入｜支出｜结余 -->
-    <view class="card overview">
-      <view class="overview__col">
-        <text class="overview__label">收入</text>
-        <text class="overview__value num text-income">¥{{incomeText}}</text>
-      </view>
-      <view class="overview__vline"></view>
-      <view class="overview__col">
-        <text class="overview__label">支出</text>
-        <text class="overview__value num">¥{{expenseText}}</text>
-      </view>
-      <view class="overview__vline"></view>
-      <view class="overview__col">
-        <text class="overview__label">结余</text>
-        <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
-      </view>
+    <!-- 加载失败：错误态 + 重试 -->
+    <view class="card error-state" wx:if="{{loadError}}">
+      <text class="error-state__text">{{loadError}}</text>
+      <view class="error-state__btn" bindtap="retryLoad">重试</view>
     </view>
 
-    <!-- 分类占比 -->
-    <view class="card">
-      <view class="row-between">
-        <text class="card-title">支出分类占比</text>
-        <text class="muted">按金额排序</text>
-      </view>
-
-      <view class="ring" wx:if="{{byCategory.length}}">
-        <canvas type="2d" id="ring" class="ring__canvas"></canvas>
-        <view class="ring__center">
-          <text class="ring__center-label">总支出</text>
-          <text class="ring__center-value num">¥{{expenseText}}</text>
+    <block wx:if="{{!loadError}}">
+      <!-- 概览：收入｜支出｜结余 -->
+      <view class="card overview">
+        <view class="overview__col">
+          <text class="overview__label">收入</text>
+          <text class="overview__value num text-income">¥{{incomeText}}</text>
+        </view>
+        <view class="overview__vline"></view>
+        <view class="overview__col">
+          <text class="overview__label">支出</text>
+          <text class="overview__value num">¥{{expenseText}}</text>
+        </view>
+        <view class="overview__vline"></view>
+        <view class="overview__col">
+          <text class="overview__label">结余</text>
+          <text class="overview__value num {{balance < 0 ? 'text-danger' : ''}}">{{balanceText}}</text>
         </view>
       </view>
 
-      <view class="legend" wx:if="{{byCategory.length}}">
-        <view class="legend__item" wx:for="{{byCategory}}" wx:key="category_id">
-          <view class="legend__dot {{item.tintClass}}"></view>
-          <text class="legend__name ellipsis">{{item.name}}</text>
-          <text class="legend__percent num">{{item.percentText}}</text>
-          <text class="legend__amount num">¥{{item.amountText}}</text>
+      <!-- 分类占比 -->
+      <view class="card">
+        <view class="row-between">
+          <text class="card-title">支出分类占比</text>
+          <text class="muted">按金额排序</text>
         </view>
-      </view>
 
-      <view class="conclusion" wx:if="{{categoryConclusion}}">
-        <text class="conclusion__dot">·</text>
-        <text class="conclusion__text">{{categoryConclusion}}</text>
-      </view>
-
-      <empty-state wx:if="{{!byCategory.length && !loading}}" text="本月还没有支出" hint="记一笔后这里会出现分类占比" />
-    </view>
-
-    <!-- 6 个月趋势 -->
-    <view class="card">
-      <view class="row-between">
-        <text class="card-title">近 6 个月趋势</text>
-        <view class="legend-mini">
-          <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--income"></view><text>收入</text></view>
-          <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--expense"></view><text>支出</text></view>
-        </view>
-      </view>
-      <canvas type="2d" id="trend" class="trend__canvas"></canvas>
-      <view class="conclusion" wx:if="{{trendConclusion}}">
-        <text class="conclusion__dot">·</text>
-        <text class="conclusion__text">{{trendConclusion}}</text>
-      </view>
-    </view>
-
-    <!-- 成员支出对比 -->
-    <view class="card">
-      <view class="row-between">
-        <text class="card-title">成员支出对比</text>
-        <text class="muted">本月</text>
-      </view>
-
-      <view class="members" wx:if="{{hasMemberExpense}}">
-        <view class="member" wx:for="{{members}}" wx:key="member_id">
-          <view class="avatar avatar--sm member__avatar {{item.tintClass}}">{{item.initial}}</view>
-          <view class="member__main">
-            <view class="row-between member__row">
-              <text class="member__name ellipsis">{{item.name}}</text>
-              <text class="member__amount num">¥{{item.amountText}}</text>
-            </view>
-            <view class="progress member__progress">
-              <view class="progress-bar" style="width: {{item.barWidth}}%"></view>
-            </view>
-            <text class="member__percent">{{item.percentText}}</text>
+        <view class="ring" wx:if="{{byCategory.length}}">
+          <canvas type="2d" id="ring" class="ring__canvas"></canvas>
+          <view class="ring__center">
+            <text class="ring__center-label">总支出</text>
+            <text class="ring__center-value num">¥{{expenseText}}</text>
           </view>
         </view>
+
+        <view class="legend" wx:if="{{byCategory.length}}">
+          <view class="legend__item" wx:for="{{byCategory}}" wx:key="category_id">
+            <view class="legend__dot {{item.tintClass}}"></view>
+            <text class="legend__name ellipsis">{{item.name}}</text>
+            <text class="legend__percent num">{{item.percentText}}</text>
+            <text class="legend__amount num">¥{{item.amountText}}</text>
+          </view>
+        </view>
+
+        <view class="conclusion" wx:if="{{categoryConclusion}}">
+          <text class="conclusion__dot">·</text>
+          <text class="conclusion__text">{{categoryConclusion}}</text>
+        </view>
+
+        <empty-state wx:if="{{!byCategory.length && !loading}}" text="本月还没有支出" hint="记一笔后这里会出现分类占比" />
       </view>
 
-      <empty-state wx:elif="{{!loading}}" text="本月还没有成员支出" hint="记一笔后这里会出现成员对比" mark="人" />
-
-      <view class="conclusion" wx:if="{{memberConclusion}}">
-        <text class="conclusion__dot">·</text>
-        <text class="conclusion__text">{{memberConclusion}}</text>
+      <!-- 6 个月趋势 -->
+      <view class="card">
+        <view class="row-between">
+          <text class="card-title">近 6 个月趋势</text>
+          <view class="legend-mini">
+            <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--income"></view><text>收入</text></view>
+            <view class="legend-mini__item"><view class="legend-mini__block legend-mini__block--expense"></view><text>支出</text></view>
+          </view>
+        </view>
+        <canvas type="2d" id="trend" class="trend__canvas" wx:if="{{trend.length}}"></canvas>
+        <view class="trend__placeholder" wx:elif="{{!loading}}">{{trendPlaceholder || '趋势数据暂未生成'}}</view>
+        <view class="conclusion" wx:if="{{trendConclusion}}">
+          <text class="conclusion__dot">·</text>
+          <text class="conclusion__text">{{trendConclusion}}</text>
+        </view>
       </view>
-    </view>
 
-    <view class="loading" wx:if="{{loading}}">加载中…</view>
+      <!-- 成员支出对比 -->
+      <view class="card">
+        <view class="row-between">
+          <text class="card-title">成员收支对比</text>
+          <text class="muted">本月</text>
+        </view>
+
+        <view class="members" wx:if="{{members.length}}">
+          <view class="member" wx:for="{{members}}" wx:key="member_id">
+            <view class="avatar avatar--sm member__avatar {{item.tintClass}}">{{item.initial}}</view>
+            <view class="member__main">
+              <view class="row-between member__row">
+                <text class="member__name ellipsis">{{item.name}}</text>
+                <text class="member__amount num">支出 ¥{{item.expenseText}}</text>
+              </view>
+              <view class="progress member__progress">
+                <view class="progress-bar" style="width: {{item.barWidth}}%"></view>
+              </view>
+              <text class="member__percent">收入 ¥{{item.incomeText}} · 占家庭支出 {{item.percentText}}</text>
+            </view>
+          </view>
+        </view>
+
+        <empty-state wx:elif="{{!loading}}" text="本月还没有成员收支" hint="记一笔后这里会出现成员对比" mark="人" />
+
+        <view class="conclusion" wx:if="{{memberConclusion}}">
+          <text class="conclusion__dot">·</text>
+          <text class="conclusion__text">{{memberConclusion}}</text>
+        </view>
+      </view>
+
+      <!-- 按账户 -->
+      <view class="card">
+        <view class="row-between">
+          <text class="card-title">按账户</text>
+          <text class="muted">本月</text>
+        </view>
+
+        <view class="accounts" wx:if="{{accounts.length}}">
+          <view class="account-row" wx:for="{{accounts}}" wx:key="account_key">
+            <view class="avatar avatar--sm account-row__avatar {{item.tintClass}}">{{item.initial}}</view>
+            <view class="account-row__main">
+              <view class="row-between account-row__row">
+                <text class="account-row__name ellipsis">{{item.name}}</text>
+                <text class="account-row__expense num">支出 ¥{{item.expenseText}}</text>
+              </view>
+              <view class="progress account-row__progress">
+                <view class="progress-bar" style="width: {{item.barWidth}}%"></view>
+              </view>
+              <text class="account-row__income">收入 ¥{{item.incomeText}} · 占本月支出 {{item.percentText}}</text>
+            </view>
+          </view>
+        </view>
+
+        <empty-state wx:elif="{{!loading}}" text="本月还没有账户收支" hint="记一笔后这里会出现账户对比" mark="账" />
+      </view>
+
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+    </block>
   </view>
 </view>

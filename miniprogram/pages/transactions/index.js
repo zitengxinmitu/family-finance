@@ -8,6 +8,7 @@ const {
   signedMoney
 } = require('../../utils/format')
 const { tintClass } = require('../../utils/tint')
+const { reportYuan, normalizeTransaction } = require('../../utils/ledger')
 
 const ACTION_WIDTH = 264 // 左滑展开宽度（rpx）
 
@@ -32,6 +33,7 @@ Page({
     groups: [],
     loading: true,
     loadingMore: false,
+    loadError: '',
     hasMore: false,
     total: 0,
     page: 0,
@@ -69,6 +71,7 @@ Page({
     this._flat = []
     this._openIndex = ''
     this._touch = null
+    this._familyId = ''
     this._ratio = 750 / (wx.getWindowInfo ? wx.getWindowInfo().windowWidth : 375)
     this._version = -1
     this.setData({
@@ -83,19 +86,46 @@ Page({
         member_id: ''
       }
     })
-    this.loadMeta()
-    this.loadSummary()
-    this.loadList(true)
+    this.init()
   },
 
   onShow () {
     const app = getApp()
     if (this._version >= 0 && this._version !== app.globalData.dataVersion) {
       this._version = app.globalData.dataVersion
-      this.loadSummary()
-      this.loadList(true)
+      if (this._familyId) {
+        this.loadSummary()
+        this.loadList(true)
+      } else {
+        this.init()
+      }
     }
     this._version = app.globalData.dataVersion
+  },
+
+  init () {
+    this.setData({ loading: true, loadError: '' })
+    this.loadMeta()
+      .then(() => {
+        this.loadSummary()
+        this.loadList(true)
+      })
+      .catch((err) => {
+        this.setData({
+          loading: false,
+          loadError: (err && err.message) || '加载失败，请重试'
+        })
+      })
+  },
+
+  retryLoad () {
+    if (!this._familyId) {
+      this.init()
+      return
+    }
+    this.setData({ loadError: '' })
+    this.loadSummary()
+    this.loadList(true)
   },
 
   onReachBottom () {
@@ -104,41 +134,36 @@ Page({
     }
   },
 
-  /** 账户 / 分类 / 成员，用于筛选抽屉 */
+  /** 账户 / 分类 / 成员，与首页、record-sheet 复用同一份缓存 */
   loadMeta () {
     const app = getApp()
-    const ready = app.ensureReady ? app.ensureReady() : Promise.resolve()
-    ready
-      .then(function () { return request('/me') })
-      .then(function (me) {
-        const familyId = (me && me.family && me.family.id) || ''
-        return Promise.all([
-          request('/categories'),
-          request('/accounts'),
-          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] })
-        ])
+    const task = app.loadMeta ? app.loadMeta() : Promise.reject(new Error('家庭数据未就绪'))
+    return task.then((meta) => {
+      const familyId = meta && meta.familyId ? meta.familyId : ''
+      if (!familyId) throw new Error('未找到当前家庭')
+      this._familyId = familyId
+      this._me = meta.me || null
+      this.setData({
+        categories: meta.categories || [],
+        accounts: meta.accounts || [],
+        members: meta.members || []
       })
-      .then((res) => {
-        this.setData({
-          categories: res[0].list || [],
-          accounts: res[1].list || [],
-          members: res[2].list || []
-        })
-        this.refreshChips()
-      })
-      .catch(function () {
-        // 筛选项拉取失败不阻塞列表
-      })
+      this.refreshChips()
+      return meta
+    })
   },
 
   loadSummary () {
-    request('/reports/monthly', { data: { month: this.data.month } })
+    if (!this._familyId) return
+    request('/reports/monthly', {
+      data: { family_id: this._familyId, period: this.data.month }
+    })
       .then((report) => {
-        const balance = Number(report.balance) || 0
+        const balance = reportYuan(report, 'balance')
         this.setData({
           balance: balance,
-          incomeText: money(report.income),
-          expenseText: money(report.expense),
+          incomeText: money(reportYuan(report, 'income')),
+          expenseText: money(reportYuan(report, 'expense')),
           balanceText: yuan(balance)
         })
       })
@@ -148,29 +173,36 @@ Page({
   /** 拉取流水列表（分组展示） */
   loadList (reset) {
     if (this.data.loadingMore) return
+    if (!this._familyId) {
+      this.init()
+      return
+    }
     const page = reset ? 1 : this.data.page + 1
     const params = {
-      month: this.data.month,
+      period: this.data.month,
       page: page,
-      page_size: 30,
+      per_page: 30,
       keyword: this.data.keyword,
       category_id: this.data.applied.category_id,
       account_id: this.data.applied.account_id,
       member_id: this.data.applied.member_id
     }
-    if (reset) this.setData({ loading: true })
+    if (reset) this.setData({ loading: true, loadError: '' })
     else this.setData({ loadingMore: true })
 
-    request('/transactions', { data: params })
+    request('/families/' + this._familyId + '/transactions', { data: params })
       .then((res) => {
-        const items = (res.list || []).map(function (t) {
+        const rawItems = res && Array.isArray(res.items) ? res.items : []
+        const items = rawItems.map(function (raw) {
+          const t = normalizeTransaction(raw)
           const isTransfer = t.type === 'transfer'
+          const metaText = isTransfer
+            ? (t.account_name + (t.to_account_name ? ' → ' + t.to_account_name : ''))
+            : (t.member_name + (t.account_name ? ' · ' + t.account_name : ''))
           return Object.assign({}, t, {
             x: 0,
             amountText: signedMoney(t.amount, t.type),
-            metaText: isTransfer
-              ? t.account_name + ' → ' + t.to_account_name
-              : t.member_name + ' · ' + t.account_name,
+            metaText: metaText,
             tintClass: isTransfer || t.category_missing
               ? 'tint-muted'
               : tintClass(t.category_id || t.category_name)
@@ -180,18 +212,31 @@ Page({
         this._openIndex = ''
         const groups = this.groupList(this._flat)
         const empty = this.buildEmptyState(this._flat.length)
+        const currentPage = Number(res.current_page != null ? res.current_page : page) || page
+        const lastPage = Number(res.last_page != null ? res.last_page : currentPage) || currentPage
         this.setData(Object.assign({
           groups: groups,
-          page: page,
-          hasMore: !!res.has_more,
-          total: res.total || this._flat.length,
+          page: currentPage,
+          hasMore: currentPage < lastPage,
+          total: res.total != null ? Number(res.total) : this._flat.length,
           loading: false,
-          loadingMore: false
+          loadingMore: false,
+          loadError: ''
         }, empty))
       })
       .catch((err) => {
-        this.setData({ loading: false, loadingMore: false })
-        toastError(err)
+        if (reset) {
+          this._flat = []
+          this.setData({
+            groups: [],
+            loading: false,
+            loadingMore: false,
+            loadError: (err && err.message) || '加载失败，请重试'
+          })
+        } else {
+          this.setData({ loadingMore: false })
+          toastError(err)
+        }
       })
   },
 
@@ -603,7 +648,7 @@ Page({
           this._openIndex = ''
           return
         }
-        request('/transactions/' + item.id, { method: 'DELETE' })
+        request('/families/' + this._familyId + '/transactions/' + item.id, { method: 'DELETE' })
           .then(() => {
             getApp().markDirty()
             wx.showToast({ title: '已删除', icon: 'success' })
@@ -626,7 +671,8 @@ Page({
 
   onSaved (e) {
     const tx = e && e.detail && e.detail.transaction
-    const savedMonth = tx && tx.date ? String(tx.date).slice(0, 7) : ''
+    const savedRaw = tx ? (tx.occurred_at || tx.date || '') : ''
+    const savedMonth = savedRaw ? String(savedRaw).slice(0, 7) : ''
     this.setData({ sheetVisible: false })
     if (savedMonth && savedMonth !== this.data.month) {
       wx.showToast({ title: '已记入 ' + monthLabel(savedMonth), icon: 'none' })

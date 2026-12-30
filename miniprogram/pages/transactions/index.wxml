@@ -62,8 +62,14 @@
     <text class="flow__clear" bindtap="clearConditions">清除</text>
   </view>
 
+  <!-- 加载失败：错误态 + 重试 -->
+  <view class="card error-state flow__error" wx:if="{{loadError}}">
+    <text class="error-state__text">{{loadError}}</text>
+    <view class="error-state__btn" bindtap="retryLoad">重试</view>
+  </view>
+
   <!-- 按日分组 -->
-  <block wx:if="{{groups.length}}">
+  <block wx:if="{{groups.length && !loadError}}">
     <view class="group" wx:for="{{groups}}" wx:for-item="group" wx:for-index="gi" wx:key="date">
       <view class="group__head">
         <text class="group__date">{{group.title}}</text>
@@ -107,7 +113,7 @@
     <view class="flow__end" wx:elif="{{!hasMore}}">— 共 {{total}} 笔 —</view>
   </block>
 
-  <view class="card flow__empty" wx:elif="{{!loading}}">
+  <view class="card flow__empty" wx:elif="{{!loading && !loadError}}">
     <empty-state
       text="{{emptyText}}"
       hint="{{emptyHint}}"
@@ -123,6 +129,7 @@
 
   <!-- 记一笔 / 编辑 -->
   <record-sheet
+    id="record-sheet"
     visible="{{sheetVisible}}"
     transaction="{{editingTransaction}}"
     bind:close="closeRecord"

@@ -7,14 +7,14 @@
           <text class="budgets__caret">▾</text>
         </view>
       </picker>
-      <text class="muted">点击金额可修改</text>
+      <text class="muted">{{canEdit ? '点击金额可修改' : '仅管理员可修改'}}</text>
     </view>
 
     <!-- 总预算 -->
     <view class="card">
       <view class="row-between">
         <text class="card-title">月预算</text>
-        <text class="budgets__edit" wx:if="{{hasBudget}}" bindtap="editTotal">修改</text>
+        <text class="budgets__edit" wx:if="{{hasBudget && canEdit}}" bindtap="editTotal">修改</text>
       </view>
       <block wx:if="{{hasBudget}}">
         <view class="budgets__numbers">
@@ -31,7 +31,7 @@
       </block>
       <block wx:else>
         <text class="budgets__unset">本月还没有设置预算</text>
-        <view class="btn btn--primary budgets__set" bindtap="editTotal">设置月预算</view>
+        <view class="btn btn--primary budgets__set" wx:if="{{canEdit}}" bindtap="editTotal">设置月预算</view>
       </block>
     </view>
 

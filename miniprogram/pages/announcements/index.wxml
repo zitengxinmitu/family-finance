@@ -1,0 +1,38 @@
+<view class="page announcements">
+  <view class="container">
+    <view class="card error-state" wx:if="{{loadError && !list.length}}">
+      <text class="error-state__text">{{loadError}}</text>
+      <view class="error-state__btn" bindtap="retry">重试</view>
+    </view>
+
+    <block wx:else>
+      <text class="announcements__hint" wx:if="{{list.length}}">共 {{total}} 条公告</text>
+
+      <view class="card announcements__list" wx:if="{{list.length}}">
+        <view
+          class="ann-item {{item.is_read ? 'ann-item--read' : ''}}"
+          wx:for="{{list}}"
+          wx:key="key"
+          data-id="{{item.id}}"
+          bindtap="openDetail"
+        >
+          <view class="ann-item__head">
+            <view class="ann-item__dot" wx:if="{{!item.is_read}}"></view>
+            <text class="ann-item__title ellipsis">{{item.title}}</text>
+            <text class="ann-item__badge {{item.is_read ? 'ann-item__badge--read' : ''}}">{{item.readText}}</text>
+          </view>
+          <text class="ann-item__date" wx:if="{{item.dateText}}">{{item.dateText}}</text>
+          <text class="ann-item__summary ellipsis" wx:if="{{item.summary}}">{{item.summary}}</text>
+        </view>
+      </view>
+
+      <view class="card" wx:elif="{{!loading}}">
+        <empty-state text="还没有公告" hint="有新的家庭或系统公告时会显示在这里" mark="公" />
+      </view>
+
+      <view class="loading" wx:if="{{loading}}">加载中…</view>
+      <view class="loading" wx:if="{{loadingMore}}">加载更多…</view>
+      <view class="announcements__end" wx:if="{{!loading && !loadingMore && list.length && !hasMore}}">没有更多了</view>
+    </block>
+  </view>
+</view>

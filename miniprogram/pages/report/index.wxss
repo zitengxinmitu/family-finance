@@ -196,6 +196,18 @@
   margin-top: 16rpx;
 }
 
+.trend__placeholder {
+  margin-top: 16rpx;
+  height: 200rpx;
+  border-radius: 16rpx;
+  background: #F7F8FA;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
 .legend-mini {
   display: flex;
   align-items: center;
@@ -270,6 +282,58 @@
 }
 
 .member__percent {
+  display: block;
+  margin-top: 6rpx;
+  font-size: 20rpx;
+  color: #8A9099;
+}
+
+/* 按账户 */
+.accounts {
+  margin-top: 12rpx;
+}
+
+.account-row {
+  display: flex;
+  align-items: flex-start;
+  padding: 18rpx 0;
+}
+
+.account-row__avatar {
+  margin-top: 4rpx;
+}
+
+.account-row__main {
+  flex: 1;
+  min-width: 0;
+  margin-left: 18rpx;
+}
+
+.account-row__row {
+  margin-bottom: 10rpx;
+}
+
+.account-row__name {
+  font-size: 27rpx;
+  color: #1F2329;
+  max-width: 300rpx;
+}
+
+.account-row__expense {
+  font-size: 27rpx;
+  font-weight: 600;
+  color: #1F2329;
+}
+
+.account-row__progress {
+  height: 10rpx;
+}
+
+.account-row__progress .progress-bar {
+  background: #0E7490;
+}
+
+.account-row__income {
   display: block;
   margin-top: 6rpx;
   font-size: 20rpx;

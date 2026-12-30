@@ -76,6 +76,17 @@
   font-size: 26rpx;
 }
 
+.notice__more {
+  margin-left: 12rpx;
+  font-size: 22rpx;
+  color: #0E7490;
+  flex-shrink: 0;
+}
+
+.notice--all .notice__title {
+  color: #8A9099;
+}
+
 .home__avatar {
   width: 72rpx;
   height: 72rpx;

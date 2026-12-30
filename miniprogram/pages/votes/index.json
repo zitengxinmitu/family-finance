@@ -1,0 +1,8 @@
+{
+  "navigationBarTitleText": "家庭投票",
+  "enablePullDownRefresh": true,
+  "backgroundTextStyle": "dark",
+  "usingComponents": {
+    "empty-state": "../../components/empty-state/index"
+  }
+}

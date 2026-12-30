@@ -35,6 +35,11 @@
   </view>
 
   <scroll-view class="sheet__body" scroll-y enhanced show-scrollbar="{{false}}">
+    <view class="sheet__error" wx:if="{{optionsError}}">
+      <text class="sheet__error-text">{{optionsError}}</text>
+      <view class="sheet__error-btn" bindtap="retryOptions">重试</view>
+    </view>
+
     <block wx:if="{{type !== 'transfer'}}">
       <!-- 最近使用 -->
       <view class="recent" wx:if="{{recentCategories.length}}">

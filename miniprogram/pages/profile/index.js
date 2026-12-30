@@ -1,5 +1,6 @@
 const { request, toastError, useMock } = require('../../utils/request')
 const { yuan, monthKey } = require('../../utils/format')
+const { familiesOf, currentFamily, familyRoleLabel, listOf } = require('../../utils/family')
 const config = require('../../config/config')
 
 Page({
@@ -10,6 +11,7 @@ Page({
     memberCount: 0,
     accountCount: 0,
     categoryCount: 0,
+    voteOpenCount: 0,
     budgetText: '未设置',
     dataSource: '仅本机保存',
     appName: config.appName
@@ -37,31 +39,48 @@ Page({
     ready
       .then(function () { return request('/me') })
       .then(function (me) {
-        const familyId = (me && me.family && me.family.id) || ''
+        const family = currentFamily(me)
+        const familyId = family && family.id != null ? family.id : ''
         return Promise.all([
           Promise.resolve(me),
-          request('/accounts'),
-          request('/budgets', { data: { month: month } }),
-          familyId ? request('/families/' + familyId + '/members') : Promise.resolve({ list: [] }),
-          request('/families').catch(function () { return { list: [] } }),
-          request('/categories').catch(function () { return { list: [] } })
+          familyId ? request('/families/' + familyId + '/accounts').catch(function () { return [] }) : Promise.resolve([]),
+          familyId ? request('/budgets', { data: { family_id: familyId, period: month } }).catch(function () { return { items: [] } }) : Promise.resolve({ items: [] }),
+          familyId ? request('/families/' + familyId + '/members').catch(function () { return [] }) : Promise.resolve([]),
+          familyId ? request('/families/' + familyId + '/categories').catch(function () { return [] }) : Promise.resolve([]),
+          request('/votes', { data: { status: 'open', page: 1, page_size: 1 } }).catch(function () { return null })
         ])
       })
       .then((res) => {
         const me = res[0] || {}
-        const members = (res[3] && res[3].list) || []
+        const families = familiesOf(me)
+        const rawFamily = currentFamily(me) || {}
+        const family = Object.assign({}, rawFamily, { role_label: familyRoleLabel(rawFamily, me) })
+        const members = listOf(res[3])
         const budget = res[2] || {}
-        const families = (res[4] && res[4].list) || []
-        const categories = (res[5] && res[5].list) || []
-        const totalAmount = (budget.total && Number(budget.total.amount)) || 0
-        const family = me.family || {}
+        const accounts = listOf(res[1])
+        const categories = listOf(res[4])
+        const votes = res[5] || {}
+        const voteTotal = votes.pagination && votes.pagination.total != null
+          ? Number(votes.pagination.total) || 0
+          : 0
+        const totalItem = (budget.items || []).filter(function (item) { return item.scope === 'total' })[0]
+        const totalAmount = totalItem ? Number(totalItem.amount_cents || 0) / 100 : 0
+        const name = me.name || '微信用户'
         this.setData({
-          user: me.user || {},
+          user: {
+            id: me.id,
+            name: name,
+            nickname: name,
+            initial: String(name).slice(0, 1),
+            avatar: me.avatar || '',
+            phone: me.phone || ''
+          },
           family: family,
-          familyCount: families.length || (family.id ? 1 : 0),
+          familyCount: families.length,
           memberCount: members.length,
-          accountCount: (res[1] && res[1].list ? res[1].list.length : 0),
+          accountCount: accounts.length,
           categoryCount: categories.length,
+          voteOpenCount: voteTotal,
           budgetText: totalAmount > 0 ? '本月 ' + yuan(totalAmount) : '未设置',
           dataSource: useMock() ? '仅本机保存' : '云端同步'
         })
@@ -87,6 +106,10 @@ Page({
 
   goBudgets () {
     wx.navigateTo({ url: '/pages/budgets/index' })
+  },
+
+  goVotes () {
+    wx.navigateTo({ url: '/pages/votes/index' })
   },
 
   goExport () {

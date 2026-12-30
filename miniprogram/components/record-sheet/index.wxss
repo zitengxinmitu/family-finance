@@ -349,3 +349,29 @@
 .sheet__spacer {
   height: 16rpx;
 }
+
+.sheet__error {
+  margin: 12rpx 0 16rpx;
+  padding: 20rpx;
+  border-radius: 16rpx;
+  background: #F7F8FA;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet__error-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 24rpx;
+  color: #8A9099;
+}
+
+.sheet__error-btn {
+  margin-left: 16rpx;
+  padding: 8rpx 24rpx;
+  border-radius: 24rpx;
+  background: #0E7490;
+  color: #FFFFFF;
+  font-size: 23rpx;
+}

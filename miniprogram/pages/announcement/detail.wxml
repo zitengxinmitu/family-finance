@@ -1,8 +1,13 @@
 <view class="page announcement">
   <view class="container">
-    <view class="card" wx:if="{{item}}">
+    <view class="card error-state" wx:if="{{loadError}}">
+      <text class="error-state__text">{{loadError}}</text>
+      <view class="error-state__btn" bindtap="retry">重试</view>
+    </view>
+
+    <view class="card" wx:elif="{{item}}">
       <text class="announcement__title">{{titleText}}</text>
-      <text class="announcement__meta" wx:if="{{item.created_at}}">{{item.created_at}}</text>
+      <text class="announcement__meta" wx:if="{{metaText}}">{{metaText}}</text>
       <view class="announcement__body">
         <rich-text wx:if="{{hasContent}}" class="announcement__richtext" nodes="{{nodes}}"></rich-text>
         <text class="announcement__empty" wx:else>暂无正文内容</text>
